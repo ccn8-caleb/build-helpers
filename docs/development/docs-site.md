@@ -1,0 +1,80 @@
+# Docs site
+
+This site is served by a small Go program in the repository, `cmd/docs`.
+
+## Running it
+
+```sh
+make docs                      # same as: go run ./cmd/docs
+# open http://localhost:6060
+```
+
+Run it from the repository root. Flags: `-addr` (default `localhost:6060`), `-dir` (default `docs`),
+and `-watch=false` to disable rebuilding on code changes.
+
+Leave it running while you work: open pages reload by themselves when anything changes.
+
+## How it stays current
+
+| Content | Comes from | Updates when |
+| --- | --- | --- |
+| Guides and "how it works" pages | Markdown files in `docs/` | On save: files are re-read on every request |
+| [Command reference](/reference/ci) | The live Cobra command tree (`internal/app`) | When Go code or the layout changes: the server rebuilds and restarts itself |
+
+**Rebuilding on code changes.** Once a second, the server checks the size and modification time
+of every `.go` file, the embedded layout and assets in `cmd/docs/` (`.html`, `.css`, `.svg`, `.woff2`),
+and `go.mod` and `go.sum`.
+The top-level `docs/` and `bin/` directories are skipped. When something changes, it runs
+`go build ./cmd/docs` into `~/.cache/build-helpers-docs/` and replaces itself with the new binary,
+keeping the same flags and port. If the build fails, the previous version keeps serving and every
+page shows the compiler errors in a red banner until the code builds again.
+
+**Live reload.** Each page polls `/_reload` every second. The token it returns changes when the
+server restarts, a file in `docs/` changes, or the build status changes, and the page reloads when
+it does.
+
+**Command reference pages** are generated from each command's `Use`, `Short`, `Long`, `Aliases`,
+`Example`, flags and subcommands. There are no generated files to commit or forget to regenerate.
+Hidden commands (`__complete`) and `help` are left out.
+
+## Look and feel
+
+The site uses the visual style of Kanji Nexus (`site/css/base.css` in that project): the same slate
+and blue colour tokens for light and dark mode, the bundled Inter typeface for Latin text, and its
+menu, button, table and callout styles. The header brand is drawn as the end of a powerline
+prompt (agnoster style): the mark and `build-helpers`, then `/docs`, in Concatn8's ink, paper and green
+(`.powerline` in `site.css`). The light/dark toggle in the header is remembered
+per browser; until it's used, the site follows the OS setting.
+
+| File | Contents |
+| --- | --- |
+| `cmd/docs/layout.html` | Page skeleton: header, sidebar, theme toggle, phone drawer, live reload |
+| `cmd/docs/assets/site.css` | All styles. Colours are CSS variables at the top: light in `:root`, dark in `[data-theme='dark']` |
+| `cmd/docs/assets/badge.svg` | The favicon. The mark is three chevron-shaped pipeline stages, the last one passing in Concatn8 green (`#84cc16`), on Concatn8 ink. The same mark is inlined in the header in `layout.html` |
+| `cmd/docs/assets/inter-latin.woff2` | Inter, Latin subset, copied from Kanji Nexus. Licensed under the SIL OFL (`inter-LICENSE.txt`, served next to it) |
+
+To follow future Kanji Nexus style changes, copy the changed tokens or rules into `site.css`.
+
+## Writing pages
+
+- Every `.md` file under `docs/` is a page. `docs/a/b.md` is served at `/a/b`, and
+  `docs/a/index.md` at `/a/`.
+- The first `# Heading` is the page's title in the sidebar.
+- Top-level pages come first in the sidebar, then sections (subdirectories) in the order set by
+  `sectionOrder` in `cmd/docs/site.go`, with titles from `sectionTitles`. Pages within a section are
+  sorted by file name.
+- **Linking to other pages:** use relative links to the `.md` file, e.g.
+  `[Terraform](../helpers/terraform.md#plan-summaries)`. They work on GitHub and are rewritten to
+  site URLs here.
+- **Linking to the command reference:** use `/reference/ci/<group>/<command>`, e.g.
+  `/reference/ci/terraform/plan-summary`.
+- Headings get automatic anchors: `## Plan summaries` becomes `#plan-summaries`.
+- Markdown is GitHub-flavoured: tables, task lists and strikethrough work. A `> ` block quote
+  renders as a highlighted callout.
+- Images and other files placed in `docs/` are served at their path.
+
+## Checks
+
+`go test ./cmd/docs` renders every page and every reference page, then follows every internal
+link and `#anchor` on the site and fails on any that don't resolve. Renaming a command or a
+heading without updating the links that point to it fails the tests.

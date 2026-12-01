@@ -1,0 +1,538 @@
+/* build-helpers docs: styled after Kanji Nexus (site/css/base.css in kanji-nexus):
+   same colour tokens, typeface, header, menu, button, table and callout styles. */
+
+/* Latin text always comes from Inter (bundled, OFL; see inter-LICENSE.txt). */
+@font-face {
+  font-family: 'Nexus Latin';
+  src: url('inter-latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2010-2027, U+2030-203A,
+    U+2044, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+2248, U+2260, U+2264-2265;
+}
+
+:root {
+  --bg-page: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --text-main: #0f172a;
+  --text-muted: #64748b;
+  --border-color: #e2e8f0;
+  --accent-primary: #2563eb;
+  --accent-secondary: #10b981;
+  --accent-amber: #f59e0b;
+  --danger: #ef4444;
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08);
+  --shadow-md: 0 6px 18px rgba(15, 23, 42, 0.12);
+  --shadow-lg: 0 14px 34px rgba(15, 23, 42, 0.18);
+  --header-h: 54px;
+  --sidebar-w: 284px;
+  --font: 'Nexus Latin', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Noto Sans CJK JP', 'Yu Gothic UI',
+    'Yu Gothic', Meiryo, system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --bg-page: #0b1120;
+  --bg-surface: #0f172a;
+  --bg-elevated: #1e293b;
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
+  --border-color: #334155;
+  --accent-primary: #3b82f6;
+  --accent-secondary: #10b981;
+  --accent-amber: #fbbf24;
+  --danger: #f87171;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 14px 34px rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  /* Anchored headings land below the fixed header. */
+  scroll-padding-top: calc(var(--header-h) + 16px);
+}
+
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 15.5px;
+  /* Kanji Nexus sets tabular-nums on the whole page. Here it's limited to
+     tables: in Inter it also widens hyphens, and the docs are full of
+     hyphenated names (plan-summary, build-helpers). */
+  font-feature-settings: 'cv11' 1; /* Inter: single-storey a */
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  background: var(--bg-page);
+  color: var(--text-main);
+  line-height: 1.65;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  font-family: inherit;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ================= HEADER ================= */
+#top-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--header-h);
+  padding: 0 16px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  z-index: 1000;
+}
+
+/* Brand: the end of a powerline prompt (agnoster style):
+   [ mark build-helpers ][ /docs ]> in Concatn8 ink, paper and green. */
+.powerline {
+  display: inline-flex;
+  align-items: stretch;
+  height: 30px;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 30px;
+  white-space: nowrap;
+  text-decoration: none;
+  /* room for the final arrow */
+  margin-right: 15px;
+}
+.pl-seg {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px 0 21px;
+}
+.pl-seg:first-child {
+  padding-left: 11px;
+  border-radius: 6px 0 0 6px;
+}
+/* Each segment ends in an arrow of its own colour, drawn over the next one. */
+.pl-seg::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: -14px; /* 1px overlap: no antialiasing seam at the join */
+  width: 15px;
+  height: 100%;
+  background: inherit;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.pl-host {
+  z-index: 2;
+  background: #1a1f24;
+  color: #f4f5f0;
+}
+.pl-path {
+  z-index: 1;
+  background: #84cc16;
+  color: #1a1f24;
+}
+/* The mark: three pipeline stages, the last one passing in green. */
+.pl-mark {
+  width: 24px;
+  height: 13px;
+  margin-right: 8px;
+  flex-shrink: 0;
+}
+[data-theme='dark'] .pl-host {
+  /* a touch lighter, so the segment stands out from the dark header */
+  background: #262d35;
+}
+.powerline:hover .pl-path {
+  background: #a3e635;
+}
+.powerline:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.icon-btn:hover {
+  background: var(--bg-elevated);
+}
+.icon-btn:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+.icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Sun in dark mode, moon in light mode. */
+.icon-sun {
+  display: none;
+}
+[data-theme='dark'] .icon-sun {
+  display: block;
+}
+[data-theme='dark'] .icon-moon {
+  display: none;
+}
+
+#menu-btn {
+  display: none;
+}
+
+/* ================= LAYOUT ================= */
+.shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  padding-top: var(--header-h);
+  min-height: 100vh;
+}
+
+/* ================= SIDEBAR (Kanji Nexus menu styles) ================= */
+#sidebar {
+  position: sticky;
+  top: var(--header-h);
+  height: calc(100vh - var(--header-h));
+  overflow-y: auto;
+  padding: 10px 12px 48px;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-color);
+}
+
+.menu-heading {
+  padding: 16px 10px 5px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 5px 10px;
+  margin: 1px 0;
+  border-radius: 8px;
+  color: var(--text-main);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  transition: background 0.15s, color 0.15s;
+}
+.menu-item:hover {
+  background: var(--bg-elevated);
+}
+.menu-item:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+/* Current page: the active hub-pill look. */
+.menu-item.active {
+  background: var(--accent-primary);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.32);
+}
+.menu-item.mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 10px 4px 0;
+  background: var(--border-color);
+}
+
+/* ================= CONTENT ================= */
+main {
+  width: 100%;
+  max-width: 920px;
+  padding: 40px 56px 96px;
+}
+
+main h1 {
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  margin: 0 0 16px;
+}
+main h2 {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.005em;
+  line-height: 1.3;
+  margin: 44px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+main h3 {
+  font-size: 16.5px;
+  font-weight: 700;
+  margin: 28px 0 8px;
+}
+main p,
+main ul,
+main ol {
+  margin: 0 0 14px;
+}
+main ul,
+main ol {
+  padding-left: 22px;
+}
+main li {
+  margin: 4px 0;
+}
+main li > ul,
+main li > ol {
+  margin: 4px 0 0;
+}
+main strong {
+  font-weight: 700;
+}
+
+main a {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(37, 99, 235, 0.35);
+}
+main a:hover {
+  text-decoration-color: currentColor;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  padding: 0.08em 0.38em;
+  overflow-wrap: anywhere;
+}
+a code {
+  color: inherit;
+}
+
+pre {
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  overflow-x: auto;
+  line-height: 1.55;
+}
+pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 13px;
+  overflow-wrap: normal;
+}
+
+/* Tables: the anki-preview look, wrapped in a rounded frame. */
+table {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 6px 0 20px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-surface);
+}
+th {
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-elevated);
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+td {
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-color);
+  vertical-align: top;
+}
+th + th,
+td + td {
+  border-left: 1px solid var(--border-color);
+}
+td code {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+/* Callouts: the example-sentence block (emerald edge on an elevated panel). */
+blockquote {
+  margin: 18px 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent-secondary);
+  background: var(--bg-elevated);
+  border-radius: 0 8px 8px 0;
+}
+blockquote p {
+  margin: 4px 0;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid var(--border-color);
+  margin: 44px 0 14px;
+}
+hr + p {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+input[type='checkbox'] {
+  accent-color: var(--accent-primary);
+}
+
+.build-error {
+  margin-bottom: 28px;
+  padding: 12px 16px;
+  border: 1px solid var(--danger);
+  border-radius: 12px;
+  background: rgba(239, 68, 68, 0.08);
+  color: var(--danger);
+  font-size: 14px;
+  font-weight: 600;
+}
+.build-error pre {
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  white-space: pre-wrap;
+  font-weight: 500;
+}
+
+.source {
+  margin-top: 44px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+/* The drawer backdrop only exists on narrow screens. */
+.scrim {
+  display: none;
+}
+
+/* ================= PHONES & SMALL TABLETS ================= */
+@media (max-width: 860px) {
+  :root {
+    --header-h: 50px;
+  }
+  #top-bar {
+    padding: 0 max(12px, env(safe-area-inset-left, 0px));
+  }
+  #menu-btn {
+    display: inline-flex;
+  }
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .shell {
+    display: block;
+  }
+  /* The sidebar becomes a drawer. */
+  #sidebar {
+    position: fixed;
+    top: var(--header-h);
+    left: 0;
+    bottom: 0;
+    height: auto;
+    width: min(300px, 86vw);
+    z-index: 900;
+    box-shadow: var(--shadow-lg);
+    transform: translateX(-105%);
+    transition: transform 0.2s ease-out;
+  }
+  body.menu-open #sidebar {
+    transform: none;
+  }
+  .scrim {
+    display: block;
+    position: fixed;
+    inset: var(--header-h) 0 0 0;
+    background: rgba(15, 23, 42, 0.55);
+    backdrop-filter: blur(3px);
+    z-index: 800;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+  }
+  body.menu-open .scrim {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  main {
+    padding: 26px 16px 72px;
+  }
+  main h1 {
+    font-size: 26px;
+  }
+  main h2 {
+    font-size: 19px;
+  }
+  .menu-item {
+    min-height: 40px;
+    font-size: 15px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

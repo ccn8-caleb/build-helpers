@@ -1,0 +1,33 @@
+# build-helpers
+
+Go CLI (`ci`) of CI/CD helpers, grouped by tool under `tasks/<group>/`, built on Cobra.
+Architecture and conventions: `docs/development/architecture.md` and `docs/development/adding-commands.md`.
+
+## Commands
+
+- `make check`: `go vet` + `go test ./...` (includes the docs link checker)
+- `make build`: builds `bin/ci`
+- `make docs`: docs site on http://localhost:6060; rebuilds itself on code changes
+
+Go 1.27 lives at `/usr/local/go/bin`. `go.mod` targets 1.22, so don't use newer language or library features.
+
+## Keep the docs current
+
+Every change that adds or alters behaviour updates the docs **in the same change**:
+
+- The command reference (`/reference/...`) is generated from the code. Keep each command's `Short`,
+  `Long`, `Example` and flag help accurate. No backticks in flag help (pflag treats them as the
+  value placeholder).
+- `docs/helpers/<group>.md` explains how each command works: rules, edge cases, output, exit codes.
+  New group → new page.
+- `docs/guides/` when a workflow or setup step changes. `docs/index.md` when groups or install
+  steps change.
+- `docs/development/` when internals or conventions change.
+- Link pages with relative `.md` links and the reference with `/reference/ci/<group>/<command>`.
+  `go test ./cmd/docs` fails on broken links or anchors.
+
+## Conventions
+
+- Bad usage → `cli.Usagef` / `cli.Args(...)` (exit 2). A check that finds problems → `cli.Failf` (exit 1).
+- Output through `cmd.OutOrStdout()` / `cmd.ErrOrStderr()`. External tools via `internal/execx` with `cmd.Context()`.
+- Add shell completion for new args and flags. Completion that shells out must be fast and fail silently.

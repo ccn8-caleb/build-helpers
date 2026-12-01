@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{.Title}} · build-helpers docs</title>
+<link rel="icon" type="image/svg+xml" href="/_assets/badge.svg?v={{.AssetVersion}}">
+<meta name="theme-color" content="#ffffff">
+<script>
+  // Theme before first paint (no flash): saved choice, else the OS setting.
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem("build_helpers_docs_theme"); } catch (e) {}
+    if (t !== "light" && t !== "dark") {
+      t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    document.documentElement.dataset.theme = t;
+    document.querySelector('meta[name="theme-color"]').content = t === "dark" ? "#0f172a" : "#ffffff";
+  })();
+</script>
+<link rel="preload" href="/_assets/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/_assets/site.css?v={{.AssetVersion}}">
+</head>
+<body>
+<header id="top-bar">
+  <a class="powerline" href="/" aria-label="build-helpers docs home">
+    <span class="pl-seg pl-host"><svg class="pl-mark" viewBox="5 18 52 28" aria-hidden="true"><path d="M7 20H18L27 32L18 44H7L16 32Z" fill="#f4f5f0" fill-opacity="0.35"/><path d="M21 20H32L41 32L32 44H21L30 32Z" fill="#f4f5f0" fill-opacity="0.65"/><path d="M35 20H46L55 32L46 44H35L44 32Z" fill="#84cc16"/></svg>build-helpers</span>
+    <span class="pl-seg pl-path">/docs</span>
+  </a>
+  <div class="header-actions">
+    <button type="button" class="icon-btn" id="theme-btn" aria-label="Switch between light and dark mode" title="Light / dark">
+      <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="menu-btn" aria-label="Menu" aria-controls="sidebar" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="shell">
+  <nav id="sidebar" aria-label="Documentation">
+    {{- range .Nav}}
+    {{- if .Title}}<div class="menu-heading">{{.Title}}</div>{{end}}
+    {{- range .Items}}
+    <a class="menu-item{{if .Active}} active{{end}}{{if .Mono}} mono{{end}}" href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}{{if .Pad}} style="padding-left: {{.Pad}}px"{{end}}>{{.Title}}</a>
+    {{- end}}
+    {{- end}}
+  </nav>
+  <div class="scrim" id="scrim"></div>
+
+  <main>
+    {{- if .BuildErr}}
+    <div class="build-error" role="alert">The code doesn't build right now, so this page shows the last version that did.<pre>{{.BuildErr}}</pre></div>
+    {{- end}}
+    {{.Content}}
+    {{- if .Source}}<p class="source">Source: <code>{{.Source}}</code></p>{{end}}
+  </main>
+</div>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+
+    // Light / dark toggle, remembered per browser.
+    document.getElementById("theme-btn").addEventListener("click", function () {
+      var next = root.dataset.theme === "dark" ? "light" : "dark";
+      root.dataset.theme = next;
+      document.querySelector('meta[name="theme-color"]').content = next === "dark" ? "#0f172a" : "#ffffff";
+      try { localStorage.setItem("build_helpers_docs_theme", next); } catch (e) {}
+    });
+
+    // Phone drawer.
+    var btn = document.getElementById("menu-btn");
+    function setMenu(open) {
+      document.body.classList.toggle("menu-open", open);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+    btn.addEventListener("click", function () { setMenu(!document.body.classList.contains("menu-open")); });
+    document.getElementById("scrim").addEventListener("click", function () { setMenu(false); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") { setMenu(false); } });
+
+    // Keep the current page visible in a long sidebar.
+    var active = document.querySelector("#sidebar .active");
+    if (active && active.scrollIntoView) { active.scrollIntoView({ block: "nearest" }); }
+
+    // Live reload: the server's token changes when pages or code change.
+    var token = {{.Token}};
+    function poll() {
+      fetch("/_reload", { cache: "no-store" })
+        .then(function (r) { return r.text(); })
+        .then(function (t) { if (t !== token) { location.reload(); } else { setTimeout(poll, 1000); } })
+        .catch(function () { setTimeout(poll, 1000); });
+    }
+    setTimeout(poll, 1000);
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,127 @@
+# Adding commands
+
+## Add a command to an existing group
+
+Say you want `ci terraform lock-check` to verify `.terraform.lock.hcl` is committed for every root
+module.
+
+**1. Write the command** in a new file, e.g. `tasks/terraform/lock.go`:
+
+```go
+package terraform
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/spf13/cobra"
+
+	"github.com/concatn8/build-helpers/internal/cli"
+)
+
+func lockCheckCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "lock-check [ROOT]",
+		Short: "Fail if any module directory is missing .terraform.lock.hcl",
+		Long: "Find every directory under ROOT containing .tf files and check that\n" +
+			"a dependency lock file is committed next to it.",
+		Example:           "  ci terraform lock-check infra/",
+		Args:              cli.Args(cobra.MaximumNArgs(1)), // bad args exit 2
+		ValidArgsFunction: completeDirs,                    // Tab completes directories
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dirs, err := ModuleDirs(dirArg(args))
+			if err != nil {
+				return err // unexpected error: exit 1
+			}
+			var missing []string
+			for _, d := range dirs {
+				if _, err := os.Stat(filepath.Join(d, ".terraform.lock.hcl")); err != nil {
+					missing = append(missing, d)
+				}
+			}
+			for _, d := range missing {
+				fmt.Fprintln(cmd.OutOrStdout(), d) // results to stdout
+			}
+			if len(missing) > 0 {
+				return cli.Failf("%d director(ies) without a lock file", len(missing)) // exit 1
+			}
+			return nil
+		},
+	}
+}
+```
+
+**2. Register it** in the group's `Command()` in `tasks/terraform/terraform.go`:
+
+```go
+return cli.Group("terraform", "Terraform checks and plan summaries", []string{"tf"},
+	fmtCheckCmd(),
+	validateAllCmd(),
+	planSummaryCmd(),
+	lockCheckCmd(),
+)
+```
+
+**3. Test the logic.** Put the core work in plain functions that take inputs and return values,
+and test those in `tasks/terraform/terraform_test.go`. See `TestModuleDirs` for a test that builds
+a temporary directory tree.
+
+**4. Document it** (see the checklist below).
+
+## Add a new group
+
+For a new tool, e.g. Docker:
+
+1. Create `tasks/docker/docker.go`:
+
+    ```go
+    // Package docker holds Docker helpers.
+    package docker
+
+    import (
+    	"github.com/spf13/cobra"
+
+    	"github.com/concatn8/build-helpers/internal/cli"
+    )
+
+    // Command returns the `ci docker` command group.
+    func Command() *cobra.Command {
+    	return cli.Group("docker", "Docker build and push helpers", nil,
+    		// pushCmd(), ...
+    	)
+    }
+    ```
+
+2. Add `docker.Command()` to `NewRoot` in `internal/app/app.go`.
+3. Add `docs/helpers/docker.md` explaining how its commands work.
+
+That's all. The group appears in `ci --help`, in shell completion and in this site's command
+reference automatically.
+
+## Conventions checklist
+
+- **Arguments:** validate with `cli.Args(...)`. Return `cli.Usagef` for invalid input (exit 2)
+  and `cli.Failf` when a check finds problems (exit 1).
+- **I/O:** results to `cmd.OutOrStdout()`, progress and logs to `cmd.ErrOrStderr()`, input from
+  `cmd.InOrStdin()`.
+- **External tools:** call them through `execx`, passing `cmd.Context()` so Ctrl-C cancels them.
+- **Flags:** give frequently used flags a short form. Don't put backticks in flag help: pflag
+  treats backticked text as the value placeholder.
+- **Completion:** add a `ValidArgsFunction` for positional args, and `RegisterFlagCompletionFunc`
+  or `MarkFlagFilename` / `MarkFlagDirname` for flags. Completion functions that call other tools
+  must be fast and fail quietly. See `tasks/kubernetes/complete.go`.
+- **Help text:** fill in `Short`, `Long` and `Example`. They're shown by `--help` and on this
+  site's command reference page. In `Long`, lines indented by two spaces become code blocks on the
+  site.
+
+## Documentation checklist
+
+The [command reference](/reference/ci) updates itself from the code, so these are the only
+manual steps:
+
+- [ ] `Short`, `Long`, `Example` and flag help text are accurate.
+- [ ] `docs/helpers/<group>.md` explains how the new or changed command works: its rules, edge
+      cases and output.
+- [ ] Guides in `docs/guides/` are updated if a workflow changes.
+- [ ] `go test ./...` passes. It checks that every page renders and every internal link resolves.
