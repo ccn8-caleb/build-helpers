@@ -8,6 +8,8 @@ Architecture and conventions: `docs/development/architecture.md` and `docs/devel
 - `make check`: `go vet` + `go test ./...` (includes the docs link checker)
 - `make build`: builds `bin/ci`
 - `make docs`: docs site on http://localhost:6060; rebuilds itself on code changes
+- Pushes to `master` deploy the docs to https://build-docs.concatn8.com (`.github/workflows/docs.yml`).
+  PRs run gofmt, vet and tests only.
 
 Go 1.27 lives at `/usr/local/go/bin`. `go.mod` targets 1.22, so don't use newer language or library features.
 
@@ -23,7 +25,7 @@ Every change that adds or alters behaviour updates the docs **in the same change
 - `docs/guides/` when a workflow or setup step changes. `docs/index.md` when groups or install
   steps change.
 - `docs/development/` when internals or conventions change.
-- Link pages with relative `.md` links and the reference with `/reference/ci/<group>/<command>`.
+- Link pages with relative `.md` links and the reference with `/reference/ci/<group>/<command>/`.
   `go test ./cmd/docs` fails on broken links or anchors.
 
 ## Conventions

@@ -6,10 +6,10 @@ package app
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/concatn8/build-helpers/internal/cli"
-	"github.com/concatn8/build-helpers/tasks/github"
-	"github.com/concatn8/build-helpers/tasks/kubernetes"
-	"github.com/concatn8/build-helpers/tasks/terraform"
+	"github.com/ccn8-caleb/build-helpers/internal/cli"
+	"github.com/ccn8-caleb/build-helpers/tasks/github"
+	"github.com/ccn8-caleb/build-helpers/tasks/kubernetes"
+	"github.com/ccn8-caleb/build-helpers/tasks/terraform"
 )
 
 // NewRoot builds the root `ci` command with every task group attached.

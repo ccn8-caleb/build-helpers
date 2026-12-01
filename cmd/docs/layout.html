@@ -18,7 +18,7 @@
     document.querySelector('meta[name="theme-color"]').content = t === "dark" ? "#0f172a" : "#ffffff";
   })();
 </script>
-<link rel="preload" href="/_assets/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/_assets/inter-latin.woff2?v={{.AssetVersion}}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/_assets/site.css?v={{.AssetVersion}}">
 </head>
 <body>
@@ -50,7 +50,7 @@
   <div class="scrim" id="scrim"></div>
 
   <main>
-    {{- if .BuildErr}}
+    {{- if and .Live .BuildErr}}
     <div class="build-error" role="alert">The code doesn't build right now, so this page shows the last version that did.<pre>{{.BuildErr}}</pre></div>
     {{- end}}
     {{.Content}}
@@ -84,7 +84,8 @@
     var active = document.querySelector("#sidebar .active");
     if (active && active.scrollIntoView) { active.scrollIntoView({ block: "nearest" }); }
 
-    // Live reload: the server's token changes when pages or code change.
+    {{- if .Live}}
+    // Live reload (dev server only): the token changes when pages or code change.
     var token = {{.Token}};
     function poll() {
       fetch("/_reload", { cache: "no-store" })
@@ -93,6 +94,7 @@
         .catch(function () { setTimeout(poll, 1000); });
     }
     setTimeout(poll, 1000);
+    {{- end}}
   })();
 </script>
 </body>

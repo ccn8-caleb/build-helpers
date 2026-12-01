@@ -1,5 +1,6 @@
 # Build output
 /bin/
+/_site/
 
 # Terraform files from local runs
 .terraform/

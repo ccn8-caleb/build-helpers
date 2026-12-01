@@ -6,7 +6,7 @@ Source: `tasks/terraform/`.
 
 ## Formatting check
 
-[`ci terraform fmt-check [DIR]`](/reference/ci/terraform/fmt-check) runs
+[`ci terraform fmt-check [DIR]`](/reference/ci/terraform/fmt-check/) runs
 `terraform fmt -check -recursive -diff` in `DIR` (default `.`). The diff of what would change is
 streamed to the log. If anything needs formatting, the command fails with exit `1` and the fix:
 
@@ -16,7 +16,7 @@ ci terraform fmt-check: files need formatting; run: terraform fmt -recursive inf
 
 ## Validate every module
 
-[`ci terraform validate-all [ROOT]`](/reference/ci/terraform/validate-all) validates every
+[`ci terraform validate-all [ROOT]`](/reference/ci/terraform/validate-all/) validates every
 Terraform configuration under `ROOT`, not only the root module.
 
 **How it works**
@@ -41,7 +41,7 @@ they share a provider plugin cache.
 
 ## Plan summaries
 
-[`ci terraform plan-summary`](/reference/ci/terraform/plan-summary) reads a plan and reports which
+[`ci terraform plan-summary`](/reference/ci/terraform/plan-summary/) reads a plan and reports which
 resources it adds, changes, replaces and destroys.
 
 ```sh

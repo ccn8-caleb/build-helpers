@@ -2,7 +2,7 @@
 
 These workflows show the helpers working together. Copy the pieces you need.
 
-> Action versions here (`actions/checkout@v4`, ...) were current when this page was written. Use
+> Action versions here (`actions/checkout@v7`, ...) were current when this page was written. Use
 > the latest major versions when you copy them.
 
 ## Installing ci in a job
@@ -10,18 +10,17 @@ These workflows show the helpers working together. Copy the pieces you need.
 `ci` is a plain Go program, so the simplest install is `go install`:
 
 ```yaml
-- uses: actions/setup-go@v5
+- uses: actions/setup-go@v7
   with:
-    go-version: "1.22"
-- run: go install github.com/concatn8/build-helpers/cmd/ci@latest
+    go-version: stable
+- run: go install github.com/ccn8-caleb/build-helpers/cmd/ci@latest
 ```
 
 `setup-go` puts `$(go env GOPATH)/bin` on the `PATH`, so later steps can run `ci` directly. Pin
 a tag instead of `@latest` once the repository has releases.
 
-> This assumes the repository is published at `github.com/concatn8/build-helpers`, the module path
-> in `go.mod`. If it lives somewhere else, change both. To use it from the same repository, build
-> from the checkout instead: `go build -o "$RUNNER_TEMP/ci" ./cmd/ci && echo "$RUNNER_TEMP" >> "$GITHUB_PATH"`.
+To use `ci` from a checkout of this repository instead (for example to test unreleased changes),
+build it in place: `go build -o "$RUNNER_TEMP/ci" ./cmd/ci && echo "$RUNNER_TEMP" >> "$GITHUB_PATH"`.
 
 ## Terraform plan on pull requests
 
@@ -43,14 +42,14 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.22"
+          go-version: stable
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false   # keep `terraform show -json` output clean
-      - run: go install github.com/concatn8/build-helpers/cmd/ci@latest
+      - run: go install github.com/ccn8-caleb/build-helpers/cmd/ci@latest
 
       - run: ci tf fmt-check infra
       - run: ci tf validate-all infra
@@ -86,11 +85,11 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.22"
-      - run: go install github.com/concatn8/build-helpers/cmd/ci@latest
+          go-version: stable
+      - run: go install github.com/ccn8-caleb/build-helpers/cmd/ci@latest
 
       # (configure kubectl credentials for your cluster here)
 

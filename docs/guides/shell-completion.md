@@ -26,7 +26,7 @@ ci completion fish > ~/.config/fish/completions/ci.fish
 ```
 
 `ci completion <shell> --help` shows the setup for each shell, including system-wide locations.
-See the [`ci completion`](/reference/ci/completion) reference.
+See the [`ci completion`](/reference/ci/completion/) reference.
 
 The script calls `ci` itself to compute completions, so you don't need to regenerate it when `ci`
 gains commands or flags. Regenerate only after upgrading Cobra, the CLI library.

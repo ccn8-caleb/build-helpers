@@ -56,8 +56,15 @@ type site struct {
 	buildErr string
 }
 
+// page is one Markdown file. Every URL ends in "/" (docs/a/b.md is
+// /a/b/, docs/a/index.md is /a/), so an export can store each page as
+// <url>/index.html and any static host serves it.
 type page struct {
-	URL, File, Title, Section string
+	URL     string // site URL
+	File    string // path on disk
+	Rel     string // path relative to the docs dir, e.g. "helpers/terraform.md"
+	Title   string
+	Section string
 }
 
 type navItem struct {
@@ -72,13 +79,22 @@ type navSection struct {
 }
 
 type view struct {
-	AssetVersion string // busts browser caches after a rebuild
+	AssetVersion string // busts browser and CDN caches after a rebuild or deploy
+	Live         bool   // dev server: live reload and build-error banner
 	Title        string
 	Nav          []navSection
 	Content      template.HTML
 	Token        string
 	BuildErr     string
 	Source       string
+}
+
+// content is what renderHTML needs to produce one page.
+type content struct {
+	Title, URL string
+	Markdown   []byte
+	Source     string // shown as "Source: ..." under hand-written pages
+	PageDir    string // docs-relative directory of the source file, for resolving relative links
 }
 
 func newSite(dir string, root *cobra.Command) *site {
@@ -122,91 +138,129 @@ func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sub, _ := fs.Sub(assets, "assets")
 		w.Header().Set("Cache-Control", "no-cache")
 		http.StripPrefix("/_assets/", http.FileServer(http.FS(sub))).ServeHTTP(w, r)
-	case p == "/reference" || p == "/reference/":
-		http.Redirect(w, r, refURL(s.root), http.StatusFound)
-	case strings.HasPrefix(p, "/reference/"):
-		s.serveReference(w, r)
 	default:
-		s.servePage(w, r)
+		s.serveContent(w, r)
 	}
 }
 
-func (s *site) servePage(w http.ResponseWriter, r *http.Request) {
-	pages, err := s.pages()
+func (s *site) serveContent(w http.ResponseWriter, r *http.Request) {
+	all, pages, err := s.contents()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	for _, pg := range pages {
-		switch r.URL.Path {
-		case pg.URL:
-			src, err := os.ReadFile(pg.File)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			s.render(w, http.StatusOK, pg.Title, pg.URL, src, filepath.ToSlash(pg.File), pages)
+	p := r.URL.Path
+	for _, c := range all {
+		switch p {
+		case c.URL:
+			s.serve(w, http.StatusOK, c, pages)
 			return
-		case strings.TrimSuffix(pg.URL, "/"):
-			http.Redirect(w, r, pg.URL, http.StatusMovedPermanently)
+		case strings.TrimSuffix(c.URL, "/"):
+			// Static hosts redirect /a/b to /a/b/ too; behave the same.
+			http.Redirect(w, r, c.URL, http.StatusMovedPermanently)
 			return
 		}
 	}
-	// Non-Markdown assets (images, ...) stored alongside the pages.
-	if asset := filepath.Join(s.dir, filepath.FromSlash(path.Clean(r.URL.Path))); !strings.HasSuffix(asset, ".md") {
-		if fi, err := os.Stat(asset); err == nil && !fi.IsDir() {
-			http.ServeFile(w, r, asset)
+	if p == "/reference/" || p == "/reference" {
+		http.Redirect(w, r, refURL(s.root), http.StatusFound)
+		return
+	}
+	// Non-Markdown files (images, ...) stored alongside the pages.
+	if file := filepath.Join(s.dir, filepath.FromSlash(path.Clean(p))); !strings.HasSuffix(file, ".md") {
+		if fi, err := os.Stat(file); err == nil && !fi.IsDir() {
+			http.ServeFile(w, r, file)
 			return
 		}
 	}
-	s.render(w, http.StatusNotFound, "Not found", r.URL.Path,
-		[]byte("# Not found\n\nNo page at `"+r.URL.Path+"`. Pick one from the sidebar.\n"), "", pages)
+	s.serve(w, http.StatusNotFound, notFound(p), pages)
 }
 
-func (s *site) serveReference(w http.ResponseWriter, r *http.Request) {
-	pages, err := s.pages()
+func (s *site) serve(w http.ResponseWriter, status int, c content, pages []page) {
+	html, err := s.renderHTML(c, pages, true)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	for _, c := range commands(s.root) {
-		if refURL(c) == r.URL.Path {
-			s.render(w, http.StatusOK, c.CommandPath(), r.URL.Path, []byte(commandMarkdown(c)), "", pages)
-			return
-		}
-	}
-	s.render(w, http.StatusNotFound, "Not found", r.URL.Path,
-		[]byte("# Unknown command\n\nNo command matches `"+r.URL.Path+"`. It may have been renamed; see the sidebar.\n"), "", pages)
-}
-
-func (s *site) render(w http.ResponseWriter, status int, title, url string, src []byte, source string, pages []page) {
-	var body bytes.Buffer
-	if err := s.md.Convert(src, &body); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	v := view{
-		AssetVersion: fmt.Sprint(s.start),
-		Title:        title,
-		Nav:          s.nav(pages, url),
-		Content:      template.HTML(body.String()),
-		Token:        s.token(),
-		BuildErr:     s.getBuildErr(),
-		Source:       source,
-	}
-	var out bytes.Buffer
-	if err := layout.Execute(&out, v); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_, _ = out.WriteTo(w)
+	_, _ = w.Write(html)
 }
 
-// pages lists the Markdown files under s.dir. docs/a/b.md is served at
-// /a/b and docs/a/index.md at /a/.
+func notFound(p string) content {
+	md := "# Not found\n\nThere's no page here. Pick one from the menu, or start at the [overview](/).\n"
+	if p != "" {
+		md = "# Not found\n\nNo page at `" + p + "`. Pick one from the menu, or start at the [overview](/).\n"
+	}
+	return content{Title: "Not found", URL: p, Markdown: []byte(md)}
+}
+
+// contents lists every page on the site: the Markdown pages followed by one
+// generated reference page per command.
+func (s *site) contents() ([]content, []page, error) {
+	pages, err := s.pages()
+	if err != nil {
+		return nil, nil, err
+	}
+	var all []content
+	for _, pg := range pages {
+		src, err := os.ReadFile(pg.File)
+		if err != nil {
+			return nil, nil, err
+		}
+		all = append(all, content{
+			Title:    pg.Title,
+			URL:      pg.URL,
+			Markdown: src,
+			Source:   "docs/" + pg.Rel,
+			PageDir:  path.Dir(pg.Rel),
+		})
+	}
+	for _, c := range commands(s.root) {
+		all = append(all, content{Title: c.CommandPath(), URL: refURL(c), Markdown: []byte(commandMarkdown(c))})
+	}
+	return all, pages, nil
+}
+
+// renderHTML renders one page into the layout. live adds the dev-server
+// extras (live reload, build-error banner) and is false for exports.
+func (s *site) renderHTML(c content, pages []page, live bool) ([]byte, error) {
+	ctx := parser.NewContext()
+	ctx.Set(pageDirKey, c.PageDir)
+	var body bytes.Buffer
+	if err := s.md.Convert(c.Markdown, &body, parser.WithContext(ctx)); err != nil {
+		return nil, err
+	}
+	v := view{
+		AssetVersion: s.assetVersion(),
+		Live:         live,
+		Title:        c.Title,
+		Nav:          s.nav(pages, c.URL),
+		Content:      template.HTML(body.String()),
+		Source:       c.Source,
+	}
+	if live {
+		v.Token = s.token()
+		v.BuildErr = s.getBuildErr()
+	}
+	var out bytes.Buffer
+	if err := layout.Execute(&out, v); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// assetVersionOverride is set for exports (e.g. to the commit SHA).
+var assetVersionOverride string
+
+func (s *site) assetVersion() string {
+	if assetVersionOverride != "" {
+		return assetVersionOverride
+	}
+	return fmt.Sprint(s.start)
+}
+
+// pages lists the Markdown files under s.dir, in sidebar order.
 func (s *site) pages() ([]page, error) {
 	var pages []page
 	err := filepath.WalkDir(s.dir, func(p string, d fs.DirEntry, err error) error {
@@ -217,16 +271,18 @@ func (s *site) pages() ([]page, error) {
 			return nil
 		}
 		rel, _ := filepath.Rel(s.dir, p)
-		rel = filepath.ToSlash(strings.TrimSuffix(rel, ".md"))
-		url := "/" + rel
-		if path.Base(rel) == "index" {
-			url = strings.TrimSuffix(url, "index")
-		}
+		rel = filepath.ToSlash(rel)
 		section := ""
 		if i := strings.Index(rel, "/"); i >= 0 {
 			section = rel[:i]
 		}
-		pages = append(pages, page{URL: url, File: p, Title: titleOf(p, rel), Section: section})
+		pages = append(pages, page{
+			URL:     pageURL(rel),
+			File:    p,
+			Rel:     rel,
+			Title:   titleOf(p, strings.TrimSuffix(rel, ".md")),
+			Section: section,
+		})
 		return nil
 	})
 	slices.SortStableFunc(pages, func(a, b page) int {
@@ -236,8 +292,8 @@ func (s *site) pages() ([]page, error) {
 		if a.Section != b.Section {
 			return strings.Compare(a.Section, b.Section)
 		}
-		// index pages first, then by URL.
-		ai, bi := strings.HasSuffix(a.URL, "/"), strings.HasSuffix(b.URL, "/")
+		// Section index pages first, then by URL.
+		ai, bi := path.Base(a.Rel) == "index.md", path.Base(b.Rel) == "index.md"
 		if ai != bi {
 			if ai {
 				return -1
@@ -247,6 +303,20 @@ func (s *site) pages() ([]page, error) {
 		return strings.Compare(a.URL, b.URL)
 	})
 	return pages, err
+}
+
+// pageURL maps a docs-relative Markdown path to its site URL:
+// "index.md" → "/", "helpers/index.md" → "/helpers/",
+// "helpers/terraform.md" → "/helpers/terraform/".
+func pageURL(rel string) string {
+	rel = strings.TrimSuffix(rel, ".md")
+	if path.Base(rel) == "index" {
+		rel = path.Dir(rel)
+	}
+	if rel == "." || rel == "" {
+		return "/"
+	}
+	return "/" + rel + "/"
 }
 
 func sectionRank(section string) int {
@@ -319,36 +389,50 @@ func (s *site) token() string {
 	return fmt.Sprintf("%x", h.Sum64())
 }
 
-// mdLinks rewrites relative links to Markdown files ("../guides/x.md#y")
-// into site URLs ("../guides/x#y"), so the same files read correctly on
-// GitHub and on the site.
+// pageDirKey carries the current page's docs-relative directory to mdLinks.
+var pageDirKey = parser.NewContextKey()
+
+// mdLinks rewrites relative links into absolute site URLs, resolved against
+// the page's own location, so the same Markdown reads correctly on GitHub
+// and on the site: from helpers/terraform.md, "github.md#job-summary"
+// becomes "/helpers/github/#job-summary" and "../index.md" becomes "/".
+// Links to images and other files resolve the same way, minus the ".md" rule.
 type mdLinks struct{}
 
-func (mdLinks) Transform(doc *ast.Document, _ text.Reader, _ parser.Context) {
+func (mdLinks) Transform(doc *ast.Document, _ text.Reader, pc parser.Context) {
+	dir, _ := pc.Get(pageDirKey).(string)
+	if dir == "" {
+		dir = "."
+	}
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		link, ok := n.(*ast.Link)
-		if !entering || !ok {
+		if !entering {
 			return ast.WalkContinue, nil
 		}
-		dest := string(link.Destination)
-		if strings.Contains(dest, "://") || strings.HasPrefix(dest, "/") || strings.HasPrefix(dest, "#") {
+		var dest *[]byte
+		switch n := n.(type) {
+		case *ast.Link:
+			dest = &n.Destination
+		case *ast.Image:
+			dest = &n.Destination
+		default:
 			return ast.WalkContinue, nil
 		}
-		target, frag, _ := strings.Cut(dest, "#")
-		if !strings.HasSuffix(target, ".md") {
+		d := string(*dest)
+		if d == "" || strings.Contains(d, "://") || strings.HasPrefix(d, "/") ||
+			strings.HasPrefix(d, "#") || strings.HasPrefix(d, "mailto:") {
 			return ast.WalkContinue, nil
 		}
-		target = strings.TrimSuffix(target, ".md")
-		if path.Base(target) == "index" {
-			target = strings.TrimSuffix(target, "index")
-			if target == "" {
-				target = "./"
-			}
+		target, frag, hasFrag := strings.Cut(d, "#")
+		var abs string
+		if strings.HasSuffix(target, ".md") {
+			abs = pageURL(path.Join(dir, target))
+		} else {
+			abs = path.Join("/", dir, target)
 		}
-		if frag != "" {
-			target += "#" + frag
+		if hasFrag {
+			abs += "#" + frag
 		}
-		link.Destination = []byte(target)
+		*dest = []byte(abs)
 		return ast.WalkContinue, nil
 	})
 }

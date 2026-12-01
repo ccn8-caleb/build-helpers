@@ -1,0 +1,85 @@
+# Checks every push and pull request; deploys the docs site from master to
+# GitHub Pages at https://build-docs.concatn8.com. Mirrors kanji-nexus's
+# static.yml. How it works: docs/development/docs-site.md#deployment
+name: Check and deploy docs
+
+on:
+  push:
+    branches: ["master"]
+  # Pull requests run the checks only
+  pull_request:
+    branches: ["master"]
+  # Manual runs (Actions tab); they only deploy when run on master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  # gofmt, vet and the full test suite (which also renders the whole docs
+  # site and fails on any broken link or anchor in the static export).
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::These files need gofmt: $unformatted"
+            exit 1
+          fi
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+
+  # Export the site as static files and package it as the Pages artifact.
+  build:
+    needs: check
+    # Only master is ever built and deployed; pull requests stop after check.
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Asset URLs carry the commit SHA so Cloudflare and browsers never mix
+      # two deploys' stylesheets and pages.
+      - name: Export site
+        run: go run ./cmd/docs -export _site -cname build-docs.concatn8.com -asset-version "${GITHUB_SHA::12}"
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ./_site
+
+  # Deploy in its own job: deploy-pages can miss an artifact uploaded moments
+  # earlier in the same job (actions/deploy-pages#451). Separate jobs give the
+  # artifact time to become listable, and "Re-run failed jobs" retries only
+  # this job without uploading a duplicate.
+  deploy:
+    needs: build
+    # One deployment at a time; never cancel one that's in progress.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

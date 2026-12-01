@@ -17,7 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/concatn8/build-helpers/internal/cli"
+	"github.com/ccn8-caleb/build-helpers/internal/cli"
 )
 
 func lockCheckCmd() *cobra.Command {
@@ -82,7 +82,7 @@ For a new tool, e.g. Docker:
     import (
     	"github.com/spf13/cobra"
 
-    	"github.com/concatn8/build-helpers/internal/cli"
+    	"github.com/ccn8-caleb/build-helpers/internal/cli"
     )
 
     // Command returns the `ci docker` command group.
@@ -117,7 +117,7 @@ reference automatically.
 
 ## Documentation checklist
 
-The [command reference](/reference/ci) updates itself from the code, so these are the only
+The [command reference](/reference/ci/) updates itself from the code, so these are the only
 manual steps:
 
 - [ ] `Short`, `Long`, `Example` and flag help text are accurate.

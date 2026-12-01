@@ -1,4 +1,4 @@
-module github.com/concatn8/build-helpers
+module github.com/ccn8-caleb/build-helpers
 
 go 1.22
 

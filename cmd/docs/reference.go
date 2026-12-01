@@ -20,9 +20,9 @@ func commands(root *cobra.Command) []*cobra.Command {
 	return out
 }
 
-// refURL maps "ci terraform plan-summary" to /reference/ci/terraform/plan-summary.
+// refURL maps "ci terraform plan-summary" to /reference/ci/terraform/plan-summary/.
 func refURL(c *cobra.Command) string {
-	return "/reference/" + strings.Join(strings.Fields(c.CommandPath()), "/")
+	return "/reference/" + strings.Join(strings.Fields(c.CommandPath()), "/") + "/"
 }
 
 // commandMarkdown renders a command's reference page from its Cobra

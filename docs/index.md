@@ -1,5 +1,8 @@
 # build-helpers
 
+> These docs are published at [build-docs.concatn8.com](https://build-docs.concatn8.com) from the
+> `docs/` folder and the code of [ccn8-caleb/build-helpers](https://github.com/ccn8-caleb/build-helpers).
+
 `ci` is a single Go binary of CI/CD helper tasks, grouped by the tool they work with:
 
 ```text
@@ -8,9 +11,9 @@ ci <group> <command> [flags] [args]
 
 | Group | Alias | What it's for |
 | --- | --- | --- |
-| [`ci github`](/reference/ci/github) | `gh` | Step outputs, env vars, job summaries and update-in-place PR comments in GitHub Actions |
-| [`ci terraform`](/reference/ci/terraform) | `tf` | Formatting and validation checks, plan summaries and a "no destroys" gate |
-| [`ci kubernetes`](/reference/ci/kubernetes) | `k8s` | Waiting on rollouts and linting container image references in manifests |
+| [`ci github`](/reference/ci/github/) | `gh` | Step outputs, env vars, job summaries and update-in-place PR comments in GitHub Actions |
+| [`ci terraform`](/reference/ci/terraform/) | `tf` | Formatting and validation checks, plan summaries and a "no destroys" gate |
+| [`ci kubernetes`](/reference/ci/kubernetes/) | `k8s` | Waiting on rollouts and linting container image references in manifests |
 
 Each helper wraps a chore that pipelines usually do with fragile shell snippets, and gives it clear
 output, consistent [exit codes](#exit-codes) and `--help` text.
@@ -24,10 +27,15 @@ make install          # installs ci into $(go env GOPATH)/bin, usually ~/go/bin
 ci --version
 ```
 
-Or build a binary in place with `make build` (writes `bin/ci`). Once the repository is pushed to
-`github.com/concatn8/build-helpers`, pipelines can install it with
-`go install github.com/concatn8/build-helpers/cmd/ci@latest`. See
-[Using ci in GitHub Actions](guides/github-actions.md).
+Or build a binary in place with `make build` (writes `bin/ci`). Anywhere with Go installed,
+including pipelines:
+
+```sh
+go install github.com/ccn8-caleb/build-helpers/cmd/ci@latest
+```
+
+See [Using ci in GitHub Actions](guides/github-actions.md). The source is at
+[github.com/ccn8-caleb/build-helpers](https://github.com/ccn8-caleb/build-helpers).
 
 ## Quick start
 
@@ -70,6 +78,6 @@ have written, so you can preview them.
 - **How the helpers work:** what each command does under the hood, with its rules and edge cases:
   [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md).
 - **Guides:** [GitHub Actions workflows](guides/github-actions.md) and [shell completion](guides/shell-completion.md).
-- **Command reference:** every command and flag, generated from the code. Start at [`ci`](/reference/ci).
+- **Command reference:** every command and flag, generated from the code. Start at [`ci`](/reference/ci/).
 - **Development:** [architecture](development/architecture.md), [adding commands](development/adding-commands.md)
   and [this docs site](development/docs-site.md).

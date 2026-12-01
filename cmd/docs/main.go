@@ -1,6 +1,7 @@
 // Command docs serves the build-helpers documentation site:
 //
-//	go run ./cmd/docs            # http://localhost:6060
+//	go run ./cmd/docs                    # http://localhost:6060
+//	go run ./cmd/docs -export _site      # static files for deployment
 //
 // Hand-written pages are Markdown files under docs/, re-read on every
 // request. The command reference is generated from the live Cobra command
@@ -19,19 +20,32 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/concatn8/build-helpers/internal/app"
+	"github.com/ccn8-caleb/build-helpers/internal/app"
 )
 
 func main() {
 	addr := flag.String("addr", "localhost:6060", "listen address")
 	dir := flag.String("dir", "docs", "directory of Markdown pages")
 	watch := flag.Bool("watch", true, "rebuild and restart when Go sources change (run from the module root)")
+	exportDir := flag.String("export", "", "write the site as static files into this (empty) directory and exit")
+	cname := flag.String("cname", "", "with -export: custom domain to write to a CNAME file")
+	version := flag.String("asset-version", "", "with -export: cache-busting version for asset URLs (default: build time)")
 	flag.Parse()
 
 	if _, err := os.Stat(*dir); err != nil {
 		log.Fatalf("docs: %v (run from the repository root, or pass -dir)", err)
 	}
 	s := newSite(*dir, app.NewRoot("dev"))
+
+	if *exportDir != "" {
+		assetVersionOverride = *version
+		n, err := s.export(*exportDir, *cname)
+		if err != nil {
+			log.Fatalf("docs: export: %v", err)
+		}
+		log.Printf("docs: exported %d pages to %s", n, *exportDir)
+		return
+	}
 	if *watch {
 		go newWatcher(".", s).run()
 	}

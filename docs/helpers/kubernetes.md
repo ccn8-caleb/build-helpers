@@ -5,7 +5,7 @@ unpinned container images before they ship. Source: `tasks/kubernetes/`.
 
 ## Wait for rollouts
 
-[`ci kubernetes rollout-wait KIND/NAME...`](/reference/ci/kubernetes/rollout-wait) waits until each
+[`ci kubernetes rollout-wait KIND/NAME...`](/reference/ci/kubernetes/rollout-wait/) waits until each
 workload has finished rolling out, or fails.
 
 ```sh
@@ -42,7 +42,7 @@ respects any `-n` and `--context` you've already typed, and skips workloads alre
 
 ## Lint image references
 
-[`ci kubernetes image-lint [FILE|DIR...]`](/reference/ci/kubernetes/image-lint) scans YAML files
+[`ci kubernetes image-lint [FILE|DIR...]`](/reference/ci/kubernetes/image-lint/) scans YAML files
 for container images that aren't pinned.
 
 ```sh

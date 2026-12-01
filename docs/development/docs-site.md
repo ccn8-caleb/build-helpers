@@ -1,6 +1,8 @@
 # Docs site
 
-This site is served by a small Go program in the repository, `cmd/docs`.
+This site is served by a small Go program in the repository, `cmd/docs`. It runs locally as a
+live preview while you work, and every push to `master` publishes it to
+**[build-docs.concatn8.com](https://build-docs.concatn8.com)**.
 
 ## Running it
 
@@ -10,7 +12,8 @@ make docs                      # same as: go run ./cmd/docs
 ```
 
 Run it from the repository root. Flags: `-addr` (default `localhost:6060`), `-dir` (default `docs`),
-and `-watch=false` to disable rebuilding on code changes.
+`-watch=false` to disable rebuilding on code changes, and `-export DIR` to write static files
+instead of serving (see [Deployment](#deployment)).
 
 Leave it running while you work: open pages reload by themselves when anything changes.
 
@@ -19,7 +22,7 @@ Leave it running while you work: open pages reload by themselves when anything c
 | Content | Comes from | Updates when |
 | --- | --- | --- |
 | Guides and "how it works" pages | Markdown files in `docs/` | On save: files are re-read on every request |
-| [Command reference](/reference/ci) | The live Cobra command tree (`internal/app`) | When Go code or the layout changes: the server rebuilds and restarts itself |
+| [Command reference](/reference/ci/) | The live Cobra command tree (`internal/app`) | When Go code or the layout changes: the server rebuilds and restarts itself |
 
 **Rebuilding on code changes.** Once a second, the server checks the size and modification time
 of every `.go` file, the embedded layout and assets in `cmd/docs/` (`.html`, `.css`, `.svg`, `.woff2`),
@@ -57,24 +60,71 @@ To follow future Kanji Nexus style changes, copy the changed tokens or rules int
 
 ## Writing pages
 
-- Every `.md` file under `docs/` is a page. `docs/a/b.md` is served at `/a/b`, and
-  `docs/a/index.md` at `/a/`.
+- Every `.md` file under `docs/` is a page. `docs/a/b.md` is served at `/a/b/`, and
+  `docs/a/index.md` at `/a/`. Every URL ends in `/`, so the static export can store each page as
+  `<url>/index.html`.
 - The first `# Heading` is the page's title in the sidebar.
 - Top-level pages come first in the sidebar, then sections (subdirectories) in the order set by
   `sectionOrder` in `cmd/docs/site.go`, with titles from `sectionTitles`. Pages within a section are
   sorted by file name.
 - **Linking to other pages:** use relative links to the `.md` file, e.g.
-  `[Terraform](../helpers/terraform.md#plan-summaries)`. They work on GitHub and are rewritten to
-  site URLs here.
-- **Linking to the command reference:** use `/reference/ci/<group>/<command>`, e.g.
-  `/reference/ci/terraform/plan-summary`.
+  `[Terraform](../helpers/terraform.md#plan-summaries)`. They work on GitHub, and on the site
+  they're rewritten to absolute URLs (`/helpers/terraform/#plan-summaries`).
+- **Linking to the command reference:** use `/reference/ci/<group>/<command>/`, e.g.
+  `/reference/ci/terraform/plan-summary/`.
 - Headings get automatic anchors: `## Plan summaries` becomes `#plan-summaries`.
 - Markdown is GitHub-flavoured: tables, task lists and strikethrough work. A `> ` block quote
   renders as a highlighted callout.
 - Images and other files placed in `docs/` are served at their path.
 
+## Deployment
+
+`.github/workflows/docs.yml` publishes the site with GitHub Pages, set up the same way as Kanji
+Nexus:
+
+| Trigger | What runs |
+| --- | --- |
+| Pull request into `master` | **check**: `gofmt`, `go vet`, `go test ./...` |
+| Push to `master` (or a manual run on `master`) | **check**, then **build**: export the site, then **deploy** it to Pages |
+
+**Export.** The build job runs:
+
+```sh
+go run ./cmd/docs -export _site -cname build-docs.concatn8.com -asset-version "${GITHUB_SHA::12}"
+```
+
+This writes every page and reference page as `<url>/index.html`, plus `404.html`, the assets under
+`_assets/`, any non-Markdown files from `docs/`, a `CNAME` file and `.nojekyll`, which stops Pages
+from hiding the `_assets/` folder. Exported pages leave out the dev-server extras (live reload,
+build-error banner). Asset URLs carry the commit SHA (`site.css?v=<sha>`), so Cloudflare and
+browsers never mix files from two deploys. To preview an export locally:
+
+```sh
+go run ./cmd/docs -export /tmp/site && python3 -m http.server -d /tmp/site 8000
+```
+
+**Hosting.**
+
+- **Pages:** the repository's Pages source is "GitHub Actions", with the custom domain
+  `build-docs.concatn8.com` set in *Settings → Pages*. That setting is what counts for Actions
+  deployments; the exported `CNAME` file just keeps the export self-describing.
+- **DNS:** `concatn8.com` is on Cloudflare. `build-docs` is a `CNAME` record pointing to
+  `ccn8-caleb.github.io`, like `kanjinexus`.
+
+**If a deploy fails:**
+
+- If **check** failed, fix the code. The run's log shows which test or file.
+- If **deploy** failed to find the artifact, use *Re-run failed jobs*. That retries only the
+  deploy, without rebuilding.
+
 ## Checks
 
-`go test ./cmd/docs` renders every page and every reference page, then follows every internal
-link and `#anchor` on the site and fails on any that don't resolve. Renaming a command or a
-heading without updating the links that point to it fails the tests.
+`go test ./cmd/docs` covers both ways the site is served:
+
+- **Dev server:** every page and reference page renders.
+- **Static export:** the site is exported and checked the way a static host serves it. Every
+  internal link, stylesheet, font and image must be an actual file, with no redirects, and every
+  `#anchor` must exist on its target page.
+
+Renaming a command or a heading without updating the links that point to it fails the tests, and
+so does the deploy, because the workflow runs the tests first.

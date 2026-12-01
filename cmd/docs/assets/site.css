@@ -4,7 +4,7 @@
 /* Latin text always comes from Inter (bundled, OFL; see inter-LICENSE.txt). */
 @font-face {
   font-family: 'Nexus Latin';
-  src: url('inter-latin.woff2') format('woff2');
+  src: url('inter-latin.woff2') format('woff2'); /* matches the preload in layout.html */
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;

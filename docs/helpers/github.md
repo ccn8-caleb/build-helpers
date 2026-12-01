@@ -6,7 +6,7 @@ comment on a pull request. Source: `tasks/github/`.
 
 ## Step outputs and env vars
 
-[`ci github output`](/reference/ci/github/output) and [`ci github env`](/reference/ci/github/env)
+[`ci github output`](/reference/ci/github/output/) and [`ci github env`](/reference/ci/github/env/)
 take `KEY=VALUE` pairs and append them to the files GitHub Actions reads between steps:
 
 | Command | File (from env var) | Later steps read it as |
@@ -34,7 +34,7 @@ git log -5 --oneline | ci gh output changes=-      # KEY=- reads the value from 
 
 ## Job summary
 
-[`ci github summary`](/reference/ci/github/summary) appends Markdown to `$GITHUB_STEP_SUMMARY`,
+[`ci github summary`](/reference/ci/github/summary/) appends Markdown to `$GITHUB_STEP_SUMMARY`,
 which GitHub renders on the workflow run's summary page. It reads the files you pass, or stdin
 when there are none, and makes sure the content ends with a newline so the next addition starts
 on its own line.
@@ -46,7 +46,7 @@ ci gh summary report.md coverage.md
 
 ## Pull request comments
 
-[`ci github comment`](/reference/ci/github/comment) posts a comment on a pull request through the
+[`ci github comment`](/reference/ci/github/comment/) posts a comment on a pull request through the
 GitHub REST API. Its main feature is **sticky comments** with `--marker`:
 
 ```sh

@@ -11,8 +11,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/concatn8/build-helpers/internal/app"
-	"github.com/concatn8/build-helpers/internal/cli"
+	"github.com/ccn8-caleb/build-helpers/internal/app"
+	"github.com/ccn8-caleb/build-helpers/internal/cli"
 )
 
 // version is set at build time: -ldflags "-X main.version=v1.2.3".

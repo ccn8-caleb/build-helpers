@@ -2,9 +2,10 @@
 
 One Go binary, `ci`, with CI/CD helper tasks grouped by tool.
 
-**Full documentation:** run `make docs` and open http://localhost:6060. It covers how each helper
-works, workflow guides, and a command reference generated from the code. The pages are also
-readable as Markdown in [`docs/`](docs/index.md).
+**Full documentation: [build-docs.concatn8.com](https://build-docs.concatn8.com)**, published from
+`master` on every push. It covers how each helper works, workflow guides, and a command reference
+generated from the code. Locally, `make docs` serves a live preview on http://localhost:6060, and
+the pages are readable as Markdown in [`docs/`](docs/index.md).
 
 ```
 ci <group> <command> [flags] [args]
@@ -96,4 +97,5 @@ Conventions for commands:
 make check   # go vet + go test
 make build   # bin/ci (version stamped from git describe)
 make docs    # documentation site on http://localhost:6060
+make docs-export  # static site in _site/, as deployed
 ```
