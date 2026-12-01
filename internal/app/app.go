@@ -1,4 +1,4 @@
-// Package app assembles the `ci` root command. It is shared by the ci
+// Package app assembles the `bh` root command. It is shared by the bh
 // binary and the docs server, which generates the command reference from
 // the same tree.
 package app
@@ -12,10 +12,10 @@ import (
 	"github.com/ccn8-caleb/build-helpers/tasks/terraform"
 )
 
-// NewRoot builds the root `ci` command with every task group attached.
+// NewRoot builds the root `bh` command with every task group attached.
 // To add a group, create tasks/<name>/ and add its Command() here.
 func NewRoot(version string) *cobra.Command {
-	root := cli.Group("ci", "CI/CD helper tasks", nil,
+	root := cli.Group("bh", "CI/CD helper tasks", nil,
 		github.Command(),
 		terraform.Command(),
 		kubernetes.Command(),
@@ -24,9 +24,9 @@ func NewRoot(version string) *cobra.Command {
 	root.Long = `CI/CD helper tasks, grouped by tool.
 
 Enable shell completion with, for example:
-  source <(ci completion bash)        # bash
-  ci completion zsh > "${fpath[1]}/_ci"  # zsh
-  ci completion fish | source         # fish
-Run 'ci completion <shell> --help' for persistent setup instructions.`
+  source <(bh completion bash)        # bash
+  bh completion zsh > "${fpath[1]}/_bh"  # zsh
+  bh completion fish | source         # fish
+Run 'bh completion <shell> --help' for persistent setup instructions.`
 	return root
 }

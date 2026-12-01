@@ -23,7 +23,7 @@ func imageLintCmd() *cobra.Command {
 		Long: "Scan .yaml/.yml files (default: current directory, recursively) for container images\n" +
 			"that use :latest or no tag. With --require-digest, every image must be pinned with @sha256:...\n" +
 			"Templated values (Helm {{ }}, ${VAR}) are skipped.",
-		Example: "  ci k8s image-lint k8s/\n  ci k8s image-lint --require-digest deploy.yaml",
+		Example: "  bh k8s image-lint k8s/\n  bh k8s image-lint --require-digest deploy.yaml",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				args = []string{"."}

@@ -36,7 +36,7 @@ comment (e.g. the latest Terraform plan).
 
 Requires GITHUB_TOKEN (or GH_TOKEN). In a pull_request workflow, --pr and
 --repo default to the event's PR number and repository.`,
-		Example: "  ci github comment --marker tf-plan --body-file plan.md\n  echo 'Deployed :rocket:' | ci github comment --pr 42 --repo acme/app",
+		Example: "  bh github comment --marker tf-plan --body-file plan.md\n  echo 'Deployed :rocket:' | bh github comment --pr 42 --repo acme/app",
 		Args:    cli.Args(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if pr <= 0 {
@@ -95,7 +95,7 @@ type issueComment struct {
 func (c *Client) UpsertComment(ctx context.Context, repo string, pr int, body, marker string) (string, error) {
 	var existing *issueComment
 	if marker != "" {
-		tag := fmt.Sprintf("<!-- ci-comment:%s -->", marker)
+		tag := fmt.Sprintf("<!-- bh-comment:%s -->", marker)
 		body = tag + "\n" + body
 		var err error
 		if existing, err = c.findComment(ctx, repo, pr, tag); err != nil {

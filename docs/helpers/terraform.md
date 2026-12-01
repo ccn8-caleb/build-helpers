@@ -1,22 +1,22 @@
 # Terraform helpers
 
-`ci terraform` (alias `tf`) runs the checks most Terraform pipelines need and turns plans into
+`bh terraform` (alias `tf`) runs the checks most Terraform pipelines need and turns plans into
 something a reviewer can read at a glance. All commands call the `terraform` binary on your `PATH`.
 Source: `tasks/terraform/`.
 
 ## Formatting check
 
-[`ci terraform fmt-check [DIR]`](/reference/ci/terraform/fmt-check/) runs
+[`bh terraform fmt-check [DIR]`](/reference/bh/terraform/fmt-check/) runs
 `terraform fmt -check -recursive -diff` in `DIR` (default `.`). The diff of what would change is
 streamed to the log. If anything needs formatting, the command fails with exit `1` and the fix:
 
 ```text
-ci terraform fmt-check: files need formatting; run: terraform fmt -recursive infra (exit status 3)
+bh terraform fmt-check: files need formatting; run: terraform fmt -recursive infra (exit status 3)
 ```
 
 ## Validate every module
 
-[`ci terraform validate-all [ROOT]`](/reference/ci/terraform/validate-all/) validates every
+[`bh terraform validate-all [ROOT]`](/reference/bh/terraform/validate-all/) validates every
 Terraform configuration under `ROOT`, not only the root module.
 
 **How it works**
@@ -31,7 +31,7 @@ Terraform configuration under `ROOT`, not only the root module.
    the list:
 
 ```text
-ci terraform validate-all: 2 of 7 directories failed validation:
+bh terraform validate-all: 2 of 7 directories failed validation:
   modules/network
   envs/staging
 ```
@@ -41,15 +41,15 @@ they share a provider plugin cache.
 
 ## Plan summaries
 
-[`ci terraform plan-summary`](/reference/ci/terraform/plan-summary/) reads a plan and reports which
+[`bh terraform plan-summary`](/reference/bh/terraform/plan-summary/) reads a plan and reports which
 resources it adds, changes, replaces and destroys.
 
 ```sh
 terraform plan -out tfplan
-ci tf plan-summary -p tfplan                    # text, for logs
-ci tf plan-summary -p tfplan -o markdown        # for PR comments and job summaries
-ci tf plan-summary -p tfplan --deny-destroy     # policy gate
-terraform show -json tfplan | ci tf plan-summary --json -
+bh tf plan-summary -p tfplan                    # text, for logs
+bh tf plan-summary -p tfplan -o markdown        # for PR comments and job summaries
+bh tf plan-summary -p tfplan --deny-destroy     # policy gate
+terraform show -json tfplan | bh tf plan-summary --json -
 ```
 
 **Input:** pass exactly one of `-p, --plan FILE` (a binary plan; `terraform show -json FILE` is run
@@ -73,8 +73,8 @@ rejected.
   per resource address. A plan with no changes prints `No changes.`
 - `markdown`: a `### Terraform plan` heading, the counts in bold, a warning callout when anything
   is destroyed or replaced, and a collapsible `<details>` list per category. Pipe it to
-  [`ci gh comment --marker tf-plan`](github.md#pull-request-comments) or
-  [`ci gh summary`](github.md#job-summary).
+  [`bh gh comment --marker tf-plan`](github.md#pull-request-comments) or
+  [`bh gh summary`](github.md#job-summary).
 
 **`--deny-destroy`** prints the summary first, then exits `1` if any resource is destroyed **or
 replaced**. Replacement counts because it deletes the existing object, for example a database

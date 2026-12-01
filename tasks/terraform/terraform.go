@@ -15,7 +15,7 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/execx"
 )
 
-// Command returns the `ci terraform` command group.
+// Command returns the `bh terraform` command group.
 func Command() *cobra.Command {
 	return cli.Group("terraform", "Terraform checks and plan summaries", []string{"tf"},
 		fmtCheckCmd(),

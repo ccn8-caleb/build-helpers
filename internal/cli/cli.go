@@ -1,10 +1,10 @@
-// Package cli holds the shared conventions for the `ci` binary, which is
+// Package cli holds the shared conventions for the `bh` binary, which is
 // built on Cobra:
 //
-//	ci <group> <command> [flags] [args]
+//	bh <group> <command> [flags] [args]
 //
 // Each task directory under tasks/ exposes a Command() returning a group
-// built with Group(), and cmd/ci/main.go adds the groups to the root.
+// built with Group(), and cmd/bh/main.go adds the groups to the root.
 //
 // Exit codes: 0 success, 1 a task failed or found problems, 2 bad usage.
 package cli

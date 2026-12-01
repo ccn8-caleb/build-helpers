@@ -22,7 +22,7 @@ Leave it running while you work: open pages reload by themselves when anything c
 | Content | Comes from | Updates when |
 | --- | --- | --- |
 | Guides and "how it works" pages | Markdown files in `docs/` | On save: files are re-read on every request |
-| [Command reference](/reference/ci/) | The live Cobra command tree (`internal/app`) | When Go code or the layout changes: the server rebuilds and restarts itself |
+| [Command reference](/reference/bh/) | The live Cobra command tree (`internal/app`) | When Go code or the layout changes: the server rebuilds and restarts itself |
 
 **Rebuilding on code changes.** Once a second, the server checks the size and modification time
 of every `.go` file, the embedded layout and assets in `cmd/docs/` (`.html`, `.css`, `.svg`, `.woff2`),
@@ -70,8 +70,8 @@ To follow future Kanji Nexus style changes, copy the changed tokens or rules int
 - **Linking to other pages:** use relative links to the `.md` file, e.g.
   `[Terraform](../helpers/terraform.md#plan-summaries)`. They work on GitHub, and on the site
   they're rewritten to absolute URLs (`/helpers/terraform/#plan-summaries`).
-- **Linking to the command reference:** use `/reference/ci/<group>/<command>/`, e.g.
-  `/reference/ci/terraform/plan-summary/`.
+- **Linking to the command reference:** use `/reference/bh/<group>/<command>/`, e.g.
+  `/reference/bh/terraform/plan-summary/`.
 - Headings get automatic anchors: `## Plan summaries` becomes `#plan-summaries`.
 - Markdown is GitHub-flavoured: tables, task lists and strikethrough work. A `> ` block quote
   renders as a highlighted callout.

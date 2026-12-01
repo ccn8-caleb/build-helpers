@@ -1,26 +1,26 @@
-# Using ci in GitHub Actions
+# Using bh in GitHub Actions
 
 These workflows show the helpers working together. Copy the pieces you need.
 
 > Action versions here (`actions/checkout@v7`, ...) were current when this page was written. Use
 > the latest major versions when you copy them.
 
-## Installing ci in a job
+## Installing bh in a job
 
-`ci` is a plain Go program, so the simplest install is `go install`:
+`bh` is a plain Go program, so the simplest install is `go install`:
 
 ```yaml
 - uses: actions/setup-go@v7
   with:
     go-version: stable
-- run: go install github.com/ccn8-caleb/build-helpers/cmd/ci@latest
+- run: go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest
 ```
 
-`setup-go` puts `$(go env GOPATH)/bin` on the `PATH`, so later steps can run `ci` directly. Pin
+`setup-go` puts `$(go env GOPATH)/bin` on the `PATH`, so later steps can run `bh` directly. Pin
 a tag instead of `@latest` once the repository has releases.
 
-To use `ci` from a checkout of this repository instead (for example to test unreleased changes),
-build it in place: `go build -o "$RUNNER_TEMP/ci" ./cmd/ci && echo "$RUNNER_TEMP" >> "$GITHUB_PATH"`.
+To use `bh` from a checkout of this repository instead (for example to test unreleased changes),
+build it in place: `go build -o "$RUNNER_TEMP/bh" ./cmd/bh && echo "$RUNNER_TEMP" >> "$GITHUB_PATH"`.
 
 ## Terraform plan on pull requests
 
@@ -36,7 +36,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write          # for ci gh comment
+  pull-requests: write          # for bh gh comment
 
 jobs:
   plan:
@@ -49,10 +49,10 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false   # keep `terraform show -json` output clean
-      - run: go install github.com/ccn8-caleb/build-helpers/cmd/ci@latest
+      - run: go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest
 
-      - run: ci tf fmt-check infra
-      - run: ci tf validate-all infra
+      - run: bh tf fmt-check infra
+      - run: bh tf validate-all infra
 
       - name: Plan
         working-directory: infra
@@ -62,12 +62,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ci tf plan-summary -p tfplan -C infra -o markdown > plan.md
-          ci gh summary plan.md
-          ci gh comment --marker tf-plan -F plan.md
+          bh tf plan-summary -p tfplan -C infra -o markdown > plan.md
+          bh gh summary plan.md
+          bh gh comment --marker tf-plan -F plan.md
 
       - name: Block destroys
-        run: ci tf plan-summary -p tfplan -C infra --deny-destroy
+        run: bh tf plan-summary -p tfplan -C infra --deny-destroy
 ```
 
 Notes:
@@ -89,17 +89,17 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-      - run: go install github.com/ccn8-caleb/build-helpers/cmd/ci@latest
+      - run: go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest
 
       # (configure kubectl credentials for your cluster here)
 
       - name: Lint manifests
-        run: ci k8s image-lint --require-digest k8s/
+        run: bh k8s image-lint --require-digest k8s/
 
       - run: kubectl apply -n prod -f k8s/
 
       - name: Wait for rollouts
-        run: ci k8s rollout-wait -n prod --timeout 10m deploy/api deploy/worker sts/db
+        run: bh k8s rollout-wait -n prod --timeout 10m deploy/api deploy/worker sts/db
 ```
 
 `rollout-wait` waits on all three in parallel and fails the job if any of them doesn't finish in
@@ -109,7 +109,7 @@ time. See [how it works](../helpers/kubernetes.md#wait-for-rollouts).
 
 ```yaml
 - id: meta
-  run: ci gh output image-tag=${GITHUB_SHA::7} build-date=$(date -u +%F)
+  run: bh gh output image-tag=${GITHUB_SHA::7} build-date=$(date -u +%F)
 - run: docker build -t app:${{ steps.meta.outputs.image-tag }} .
 ```
 
@@ -117,5 +117,5 @@ Multi-line values, like release notes, are safe too:
 
 ```yaml
 - id: notes
-  run: git log --oneline "$(git describe --tags --abbrev=0)"..HEAD | ci gh output notes=-
+  run: git log --oneline "$(git describe --tags --abbrev=0)"..HEAD | bh gh output notes=-
 ```

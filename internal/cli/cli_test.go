@@ -17,7 +17,7 @@ func leaf(use string, run func() error) *cobra.Command {
 }
 
 func testRoot() *cobra.Command {
-	root := Group("ci", "test root", nil,
+	root := Group("bh", "test root", nil,
 		Group("demo", "demo group", []string{"d"},
 			leaf("ok", func() error { return nil }),
 			leaf("usage", func() error { return Usagef("bad args") }),
@@ -37,16 +37,16 @@ func TestExecuteExitCodes(t *testing.T) {
 		{nil, 2, ""},
 		{[]string{"--help"}, 0, ""},
 		{[]string{"help"}, 0, ""},
-		{[]string{"nope"}, 2, `unknown command "nope" for "ci"`},
+		{[]string{"nope"}, 2, `unknown command "nope" for "bh"`},
 		{[]string{"demo"}, 2, ""},
 		{[]string{"d", "ok"}, 0, ""},
 		{[]string{"demo", "ok", "--x"}, 0, ""},
 		{[]string{"demo", "okk"}, 2, "Did you mean this?\n\tok"},
-		{[]string{"demo", "usage"}, 2, "ci demo usage: bad args"},
-		{[]string{"demo", "fail"}, 1, "ci demo fail: check failed"},
-		{[]string{"demo", "boom"}, 1, "ci demo boom: boom"},
+		{[]string{"demo", "usage"}, 2, "bh demo usage: bad args"},
+		{[]string{"demo", "fail"}, 1, "bh demo fail: check failed"},
+		{[]string{"demo", "boom"}, 1, "bh demo boom: boom"},
 		{[]string{"demo", "ok", "--bogus"}, 2, "unknown flag: --bogus"},
-		{[]string{"demo", "ok", "extra"}, 2, `unknown command "extra" for "ci demo ok"`},
+		{[]string{"demo", "ok", "extra"}, 2, `unknown command "extra" for "bh demo ok"`},
 	}
 	for _, tt := range tests {
 		root := testRoot()
@@ -55,10 +55,10 @@ func TestExecuteExitCodes(t *testing.T) {
 		var errOut bytes.Buffer
 		got := Execute(context.Background(), root, &errOut)
 		if got != tt.want {
-			t.Errorf("ci %q: exit %d, want %d (stderr: %s)", tt.args, got, tt.want, errOut.String())
+			t.Errorf("bh %q: exit %d, want %d (stderr: %s)", tt.args, got, tt.want, errOut.String())
 		}
 		if tt.wantErr != "" && !strings.Contains(errOut.String(), tt.wantErr) {
-			t.Errorf("ci %q: stderr = %q, want it to contain %q", tt.args, errOut.String(), tt.wantErr)
+			t.Errorf("bh %q: stderr = %q, want it to contain %q", tt.args, errOut.String(), tt.wantErr)
 		}
 	}
 }

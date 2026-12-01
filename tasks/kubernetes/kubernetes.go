@@ -15,7 +15,7 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/execx"
 )
 
-// Command returns the `ci kubernetes` command group.
+// Command returns the `bh kubernetes` command group.
 func Command() *cobra.Command {
 	return cli.Group("kubernetes", "Kubernetes rollout gating and manifest checks", []string{"k8s"},
 		rolloutWaitCmd(),
@@ -33,8 +33,8 @@ func rolloutWaitCmd() *cobra.Command {
 		Short: "Wait for several deployments/statefulsets/daemonsets to roll out, in parallel",
 		Long: "Run `kubectl rollout status` for every resource at once and report each result.\n" +
 			"Fails if any rollout does not complete within --timeout.",
-		Example: "  ci k8s rollout-wait -n prod deploy/api deploy/worker sts/db\n" +
-			"  ci k8s rollout-wait deploy/api --context staging --timeout 10m",
+		Example: "  bh k8s rollout-wait -n prod deploy/api deploy/worker sts/db\n" +
+			"  bh k8s rollout-wait deploy/api --context staging --timeout 10m",
 		Args: cli.Args(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			for _, res := range args {

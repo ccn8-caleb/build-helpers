@@ -2,7 +2,7 @@
 
 ## Add a command to an existing group
 
-Say you want `ci terraform lock-check` to verify `.terraform.lock.hcl` is committed for every root
+Say you want `bh terraform lock-check` to verify `.terraform.lock.hcl` is committed for every root
 module.
 
 **1. Write the command** in a new file, e.g. `tasks/terraform/lock.go`:
@@ -26,7 +26,7 @@ func lockCheckCmd() *cobra.Command {
 		Short: "Fail if any module directory is missing .terraform.lock.hcl",
 		Long: "Find every directory under ROOT containing .tf files and check that\n" +
 			"a dependency lock file is committed next to it.",
-		Example:           "  ci terraform lock-check infra/",
+		Example:           "  bh terraform lock-check infra/",
 		Args:              cli.Args(cobra.MaximumNArgs(1)), // bad args exit 2
 		ValidArgsFunction: completeDirs,                    // Tab completes directories
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -85,7 +85,7 @@ For a new tool, e.g. Docker:
     	"github.com/ccn8-caleb/build-helpers/internal/cli"
     )
 
-    // Command returns the `ci docker` command group.
+    // Command returns the `bh docker` command group.
     func Command() *cobra.Command {
     	return cli.Group("docker", "Docker build and push helpers", nil,
     		// pushCmd(), ...
@@ -96,7 +96,7 @@ For a new tool, e.g. Docker:
 2. Add `docker.Command()` to `NewRoot` in `internal/app/app.go`.
 3. Add `docs/helpers/docker.md` explaining how its commands work.
 
-That's all. The group appears in `ci --help`, in shell completion and in this site's command
+That's all. The group appears in `bh --help`, in shell completion and in this site's command
 reference automatically.
 
 ## Conventions checklist
@@ -117,7 +117,7 @@ reference automatically.
 
 ## Documentation checklist
 
-The [command reference](/reference/ci/) updates itself from the code, so these are the only
+The [command reference](/reference/bh/) updates itself from the code, so these are the only
 manual steps:
 
 - [ ] `Short`, `Long`, `Example` and flag help text are accurate.

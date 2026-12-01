@@ -1,12 +1,12 @@
 # GitHub helpers
 
-`ci github` (alias `gh`) covers the parts of GitHub Actions that are easy to get subtly wrong in
+`bh github` (alias `gh`) covers the parts of GitHub Actions that are easy to get subtly wrong in
 shell: writing step outputs and env vars, adding to the job summary, and keeping one up-to-date
 comment on a pull request. Source: `tasks/github/`.
 
 ## Step outputs and env vars
 
-[`ci github output`](/reference/ci/github/output/) and [`ci github env`](/reference/ci/github/env/)
+[`bh github output`](/reference/bh/github/output/) and [`bh github env`](/reference/bh/github/env/)
 take `KEY=VALUE` pairs and append them to the files GitHub Actions reads between steps:
 
 | Command | File (from env var) | Later steps read it as |
@@ -15,8 +15,8 @@ take `KEY=VALUE` pairs and append them to the files GitHub Actions reads between
 | `env` | `$GITHUB_ENV` | `$KEY` in every later step of the job |
 
 ```sh
-ci gh output version=v1.4.0 sha=$GITHUB_SHA
-git log -5 --oneline | ci gh output changes=-      # KEY=- reads the value from stdin
+bh gh output version=v1.4.0 sha=$GITHUB_SHA
+git log -5 --oneline | bh gh output changes=-      # KEY=- reads the value from stdin
 ```
 
 **How it works**
@@ -34,28 +34,28 @@ git log -5 --oneline | ci gh output changes=-      # KEY=- reads the value from 
 
 ## Job summary
 
-[`ci github summary`](/reference/ci/github/summary/) appends Markdown to `$GITHUB_STEP_SUMMARY`,
+[`bh github summary`](/reference/bh/github/summary/) appends Markdown to `$GITHUB_STEP_SUMMARY`,
 which GitHub renders on the workflow run's summary page. It reads the files you pass, or stdin
 when there are none, and makes sure the content ends with a newline so the next addition starts
 on its own line.
 
 ```sh
-ci tf plan-summary -p tfplan -o markdown | ci gh summary
-ci gh summary report.md coverage.md
+bh tf plan-summary -p tfplan -o markdown | bh gh summary
+bh gh summary report.md coverage.md
 ```
 
 ## Pull request comments
 
-[`ci github comment`](/reference/ci/github/comment/) posts a comment on a pull request through the
+[`bh github comment`](/reference/bh/github/comment/) posts a comment on a pull request through the
 GitHub REST API. Its main feature is **sticky comments** with `--marker`:
 
 ```sh
-ci gh comment --marker tf-plan -F plan.md
+bh gh comment --marker tf-plan -F plan.md
 ```
 
 **How `--marker` works**
 
-1. The body gets a hidden first line: `<!-- ci-comment:tf-plan -->`. HTML comments don't show up
+1. The body gets a hidden first line: `<!-- bh-comment:tf-plan -->`. HTML comments don't show up
    in the rendered comment.
 2. Before posting, it lists the PR's comments, 100 per page, and looks for one containing that
    exact marker line.

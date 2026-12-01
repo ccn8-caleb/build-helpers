@@ -1,11 +1,11 @@
 GO      ?= go
-BIN     ?= bin/ci
+BIN     ?= bin/bh
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
 .PHONY: build test vet fmt check install clean docs docs-export
 
 build:
-	$(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/ci
+	$(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/bh
 
 test:
 	$(GO) test ./...
@@ -19,7 +19,7 @@ fmt:
 check: vet test
 
 install:
-	$(GO) install ./cmd/ci
+	$(GO) install ./cmd/bh
 
 docs:
 	$(GO) run ./cmd/docs

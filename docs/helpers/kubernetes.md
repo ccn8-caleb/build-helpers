@@ -1,16 +1,16 @@
 # Kubernetes helpers
 
-`ci kubernetes` (alias `k8s`) gates deployments on rollouts actually finishing, and catches
+`bh kubernetes` (alias `k8s`) gates deployments on rollouts actually finishing, and catches
 unpinned container images before they ship. Source: `tasks/kubernetes/`.
 
 ## Wait for rollouts
 
-[`ci kubernetes rollout-wait KIND/NAME...`](/reference/ci/kubernetes/rollout-wait/) waits until each
+[`bh kubernetes rollout-wait KIND/NAME...`](/reference/bh/kubernetes/rollout-wait/) waits until each
 workload has finished rolling out, or fails.
 
 ```sh
 kubectl apply -f k8s/
-ci k8s rollout-wait -n prod --timeout 10m deploy/api deploy/worker sts/db
+bh k8s rollout-wait -n prod --timeout 10m deploy/api deploy/worker sts/db
 ```
 
 **How it works**
@@ -30,7 +30,7 @@ ci k8s rollout-wait -n prod --timeout 10m deploy/api deploy/worker sts/db
     deployment "api" successfully rolled out
 ==> deploy/worker: FAILED
     error: timed out waiting for the condition
-ci kubernetes rollout-wait: 1 of 2 rollouts did not complete: deploy/worker
+bh kubernetes rollout-wait: 1 of 2 rollouts did not complete: deploy/worker
 ```
 
 The command exits `1` if any rollout fails or times out, and `2` if an argument isn't `KIND/NAME`.
@@ -42,12 +42,12 @@ respects any `-n` and `--context` you've already typed, and skips workloads alre
 
 ## Lint image references
 
-[`ci kubernetes image-lint [FILE|DIR...]`](/reference/ci/kubernetes/image-lint/) scans YAML files
+[`bh kubernetes image-lint [FILE|DIR...]`](/reference/bh/kubernetes/image-lint/) scans YAML files
 for container images that aren't pinned.
 
 ```sh
-ci k8s image-lint k8s/
-ci k8s image-lint --require-digest k8s/ charts/rendered.yaml
+bh k8s image-lint k8s/
+bh k8s image-lint --require-digest k8s/ charts/rendered.yaml
 ```
 
 **Rules**
@@ -80,5 +80,5 @@ A digest always passes, whatever the tag, because it pins the exact image.
 ```text
 k8s/deploy.yaml:7: busybox: no tag (defaults to :latest)
 k8s/deploy.yaml:12: envoyproxy/envoy:latest: uses :latest
-ci kubernetes image-lint: 2 image problem(s) in 4 file(s) scanned
+bh kubernetes image-lint: 2 image problem(s) in 4 file(s) scanned
 ```

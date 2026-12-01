@@ -81,7 +81,7 @@ func TestUpsertCommentSticky(t *testing.T) {
 	if len(fake.comments) != 2 {
 		t.Fatalf("got %d comments, want 2 (sticky comment should be updated, not duplicated)", len(fake.comments))
 	}
-	if body := fake.comments[1].Body; !strings.Contains(body, "plan v2") || !strings.Contains(body, "ci-comment:tf-plan") {
+	if body := fake.comments[1].Body; !strings.Contains(body, "plan v2") || !strings.Contains(body, "bh-comment:tf-plan") {
 		t.Errorf("sticky comment body = %q", body)
 	}
 	if url != "https://example/c/2" {

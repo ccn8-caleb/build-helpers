@@ -3,14 +3,14 @@
 ## Layout
 
 ```text
-cmd/ci/            the ci binary: main() only
-cmd/docs/          this documentation server (not shipped in ci)
+cmd/bh/            the bh binary: main() only
+cmd/docs/          this documentation server (not shipped in bh)
 internal/app/      assembles the root command from every task group
 internal/cli/      shared conventions: groups, exit codes, arg validation, completion helpers
 internal/execx/    running external tools (terraform, kubectl, ...)
-tasks/github/      ci github     (alias gh)
-tasks/terraform/   ci terraform  (alias tf)
-tasks/kubernetes/  ci kubernetes (alias k8s)
+tasks/github/      bh github     (alias gh)
+tasks/terraform/   bh terraform  (alias tf)
+tasks/kubernetes/  bh kubernetes (alias k8s)
 docs/              hand-written pages for this site
 ```
 
@@ -19,7 +19,7 @@ directory. See [adding commands](adding-commands.md).
 
 ## How a command runs
 
-1. `cmd/ci/main.go` builds the command tree with `app.NewRoot(version)` and hands it to
+1. `cmd/bh/main.go` builds the command tree with `app.NewRoot(version)` and hands it to
    `cli.Execute`, with a context that is cancelled on Ctrl-C or `SIGTERM`.
 2. [Cobra](https://github.com/spf13/cobra) parses the arguments, finds the command, parses its
    flags and validates its positional arguments.
@@ -30,9 +30,9 @@ directory. See [adding commands](adding-commands.md).
 | Returned error | Exit | Printed as |
 | --- | --- | --- |
 | `nil` | `0` | (nothing) |
-| `cli.Usagef(...)`, a bad flag, failed `cli.Args` validation, unknown subcommand | `2` | `ci tf plan-summary: <message>` |
-| `cli.Failf(...)` / `*cli.ExitError` | `1` (or `ExitError.Code`) | `ci tf fmt-check: <message>` |
-| Any other error | `1` | `ci gh comment: <error>` |
+| `cli.Usagef(...)`, a bad flag, failed `cli.Args` validation, unknown subcommand | `2` | `bh tf plan-summary: <message>` |
+| `cli.Failf(...)` / `*cli.ExitError` | `1` (or `ExitError.Code`) | `bh tf fmt-check: <message>` |
+| Any other error | `1` | `bh gh comment: <error>` |
 
 Cobra's own error and usage printing is turned off (`SilenceErrors`, `SilenceUsage`), so every
 error looks the same and the full help text isn't dumped after runtime failures.
@@ -86,7 +86,7 @@ wrappers over `execx`, and their logic is split into testable functions.
 
 | Module | Used by | Why |
 | --- | --- | --- |
-| `github.com/spf13/cobra` (+ `pflag`) | `ci` | Commands, GNU-style flags, help, completion |
+| `github.com/spf13/cobra` (+ `pflag`) | `bh` | Commands, GNU-style flags, help, completion |
 | `github.com/yuin/goldmark` | `cmd/docs` only | Markdown rendering for this site |
 
 Everything else is the standard library. `go.mod` targets Go 1.22, so it builds with both the

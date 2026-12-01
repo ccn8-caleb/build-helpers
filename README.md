@@ -1,6 +1,6 @@
 # build-helpers
 
-One Go binary, `ci`, with CI/CD helper tasks grouped by tool.
+One Go binary, `bh`, with CI/CD helper tasks grouped by tool.
 
 **Full documentation: [build-docs.concatn8.com](https://build-docs.concatn8.com)**, published from
 `master` on every push. It covers how each helper works, workflow guides, and a command reference
@@ -8,11 +8,11 @@ generated from the code. Locally, `make docs` serves a live preview on http://lo
 the pages are readable as Markdown in [`docs/`](docs/index.md).
 
 ```
-ci <group> <command> [flags] [args]
-ci --help                    # list groups
-ci terraform --help          # list a group's commands
-ci tf plan-summary --help    # a command's flags and examples
-ci --version
+bh <group> <command> [flags] [args]
+bh --help                    # list groups
+bh terraform --help          # list a group's commands
+bh tf plan-summary --help    # a command's flags and examples
+bh --version
 ```
 
 Built on [Cobra](https://github.com/spf13/cobra): GNU-style flags (`-n prod`, `--timeout=5m`) work
@@ -21,12 +21,12 @@ anywhere on the line, and typos get "did you mean" suggestions.
 ## Shell completion
 
 ```
-source <(ci completion bash)              # bash, current shell
-ci completion zsh > "${fpath[1]}/_ci"     # zsh, persistent (then restart the shell)
-ci completion fish | source               # fish
+source <(bh completion bash)              # bash, current shell
+bh completion zsh > "${fpath[1]}/_bh"     # zsh, persistent (then restart the shell)
+bh completion fish | source               # fish
 ```
 
-`ci completion <shell> --help` shows persistent setup for each shell. Completion covers groups,
+`bh completion <shell> --help` shows persistent setup for each shell. Completion covers groups,
 commands and flags, plus: `--format` values, directories for Terraform paths, `.yaml`/`.yml` for
 `image-lint`, and live namespaces, contexts and workloads from `kubectl` for `rollout-wait`
 (respecting `-n`/`--context` already typed; gives up after 1.5s if the cluster is unreachable).
@@ -34,14 +34,14 @@ commands and flags, plus: `--format` values, directories for Terraform paths, `.
 ## Layout
 
 ```
-cmd/ci/            entry point for the ci binary
+cmd/bh/            entry point for the bh binary
 cmd/docs/          documentation server (make docs)
 internal/app/      root command: lists the enabled groups
 internal/cli/      Cobra helpers: groups, exit codes, completion helpers
 internal/execx/    running external tools (terraform, kubectl, ...)
-tasks/github/      ci github     (alias: gh)
-tasks/terraform/   ci terraform  (alias: tf)
-tasks/kubernetes/  ci kubernetes (alias: k8s)
+tasks/github/      bh github     (alias: gh)
+tasks/terraform/   bh terraform  (alias: tf)
+tasks/kubernetes/  bh kubernetes (alias: k8s)
 ```
 
 Exit codes: `0` success, `1` the task ran and found a problem (or errored), `2` bad usage.
@@ -50,15 +50,15 @@ Exit codes: `0` success, `1` the task ran and found a problem (or errored), `2` 
 
 | Command | What it does |
 | --- | --- |
-| `ci github output k=v ...` | Append step outputs to `$GITHUB_OUTPUT` (multi-line safe, `k=-` reads stdin) |
-| `ci github env K=v ...` | Append env vars to `$GITHUB_ENV` |
-| `ci github summary [file ...]` | Append markdown to the job summary |
-| `ci github comment --marker NAME` | Post a PR comment, or update the previous one with the same marker |
-| `ci terraform fmt-check [dir]` | `terraform fmt -check -recursive -diff` with a clear failure message |
-| `ci terraform validate-all [root]` | `init -backend=false` + `validate` in every directory with `.tf` files |
-| `ci terraform plan-summary` | Count/list plan changes as text or markdown; `--deny-destroy` gate |
-| `ci kubernetes rollout-wait KIND/NAME ...` | `kubectl rollout status` for several resources in parallel |
-| `ci kubernetes image-lint [paths]` | Flag `:latest`/untagged images; `--require-digest` for strict pinning |
+| `bh github output k=v ...` | Append step outputs to `$GITHUB_OUTPUT` (multi-line safe, `k=-` reads stdin) |
+| `bh github env K=v ...` | Append env vars to `$GITHUB_ENV` |
+| `bh github summary [file ...]` | Append markdown to the job summary |
+| `bh github comment --marker NAME` | Post a PR comment, or update the previous one with the same marker |
+| `bh terraform fmt-check [dir]` | `terraform fmt -check -recursive -diff` with a clear failure message |
+| `bh terraform validate-all [root]` | `init -backend=false` + `validate` in every directory with `.tf` files |
+| `bh terraform plan-summary` | Count/list plan changes as text or markdown; `--deny-destroy` gate |
+| `bh kubernetes rollout-wait KIND/NAME ...` | `kubectl rollout status` for several resources in parallel |
+| `bh kubernetes image-lint [paths]` | Flag `:latest`/untagged images; `--require-digest` for strict pinning |
 
 Outside GitHub Actions, the `github output/env/summary` commands print to stdout instead.
 
@@ -67,12 +67,12 @@ Outside GitHub Actions, the `github output/env/summary` commands print to stdout
 ```yaml
 - run: terraform plan -out tfplan
   working-directory: infra
-- run: ci tf plan-summary --plan tfplan --dir infra --format markdown > plan.md
-- run: ci gh summary plan.md
-- run: ci gh comment --marker tf-plan --body-file plan.md
+- run: bh tf plan-summary --plan tfplan --dir infra --format markdown > plan.md
+- run: bh gh summary plan.md
+- run: bh gh comment --marker tf-plan --body-file plan.md
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-- run: ci tf plan-summary --plan tfplan --dir infra --deny-destroy
+- run: bh tf plan-summary --plan tfplan --dir infra --deny-destroy
 ```
 
 ## Adding a group
@@ -95,7 +95,7 @@ Conventions for commands:
 
 ```
 make check   # go vet + go test
-make build   # bin/ci (version stamped from git describe)
+make build   # bin/bh (version stamped from git describe)
 make docs    # documentation site on http://localhost:6060
 make docs-export  # static site in _site/, as deployed
 ```

@@ -29,9 +29,9 @@ and destroyed, with their addresses. Read a binary plan with --plan (runs
 
 Use --format markdown for PR comments and job summaries, and --deny-destroy
 as a policy gate that fails when anything would be deleted or replaced.`,
-		Example: `  ci terraform plan-summary --plan tfplan --dir infra
-  ci terraform plan-summary --plan tfplan --format markdown | ci github comment --marker tf-plan
-  terraform show -json tfplan | ci terraform plan-summary --json - --deny-destroy`,
+		Example: `  bh terraform plan-summary --plan tfplan --dir infra
+  bh terraform plan-summary --plan tfplan --format markdown | bh github comment --marker tf-plan
+  terraform show -json tfplan | bh terraform plan-summary --json - --deny-destroy`,
 		Args: cli.Args(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if (plan == "") == (jsonFile == "") {

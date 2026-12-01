@@ -123,7 +123,7 @@ func TestExportLinks(t *testing.T) {
 	}
 
 	for _, f := range []string{"index.html", "404.html", ".nojekyll", "CNAME", "_assets/site.css",
-		"_assets/inter-LICENSE.txt", "helpers/terraform/index.html", "reference/ci/terraform/plan-summary/index.html"} {
+		"_assets/inter-LICENSE.txt", "helpers/terraform/index.html", "reference/bh/terraform/plan-summary/index.html"} {
 		if _, err := os.Stat(filepath.Join(out, f)); err != nil {
 			t.Errorf("export is missing %s", f)
 		}
@@ -152,8 +152,8 @@ func TestEveryCommandHasReference(t *testing.T) {
 		paths = append(paths, c.CommandPath())
 	}
 	for _, want := range []string{
-		"ci", "ci github comment", "ci terraform plan-summary",
-		"ci kubernetes rollout-wait", "ci completion zsh",
+		"bh", "bh github comment", "bh terraform plan-summary",
+		"bh kubernetes rollout-wait", "bh completion zsh",
 	} {
 		found := false
 		for _, p := range paths {
@@ -164,18 +164,18 @@ func TestEveryCommandHasReference(t *testing.T) {
 		}
 	}
 	for _, p := range paths {
-		if strings.Contains(p, "__complete") || p == "ci help" {
+		if strings.Contains(p, "__complete") || p == "bh help" {
 			t.Errorf("reference should skip %q", p)
 		}
 	}
 
-	body := get(s, "/reference/ci/terraform/plan-summary/").Body.String()
+	body := get(s, "/reference/bh/terraform/plan-summary/").Body.String()
 	for _, want := range []string{"--deny-destroy", "-p, --plan string", "Examples"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("plan-summary reference missing %q", want)
 		}
 	}
-	if body := get(s, "/reference/ci/terraform/").Body.String(); !strings.Contains(body, "<code>tf</code>") {
+	if body := get(s, "/reference/bh/terraform/").Body.String(); !strings.Contains(body, "<code>tf</code>") {
 		t.Error("terraform group reference should list its alias")
 	}
 }
@@ -199,7 +199,7 @@ func TestMarkdownLinkRewrite(t *testing.T) {
 		{".", "[x](helpers/terraform.md)", `href="/helpers/terraform/"`},
 		{".", "![d](img/diagram.png)", `src="/img/diagram.png"`},
 		{"helpers", "[x](https://e.com/x.md)", `href="https://e.com/x.md"`},
-		{"helpers", "[x](/reference/ci/)", `href="/reference/ci/"`},
+		{"helpers", "[x](/reference/bh/)", `href="/reference/bh/"`},
 		{"helpers", "[x](#local)", `href="#local"`},
 	} {
 		if got := render(tc.dir, tc.src); !strings.Contains(got, tc.want) {
@@ -210,7 +210,7 @@ func TestMarkdownLinkRewrite(t *testing.T) {
 
 func TestNotFound(t *testing.T) {
 	s := newTestSite(t)
-	for _, u := range []string{"/nope/", "/reference/ci/nope/", "/../go.mod"} {
+	for _, u := range []string{"/nope/", "/reference/bh/nope/", "/../go.mod"} {
 		if rec := get(s, u); rec.Code != http.StatusNotFound {
 			t.Errorf("GET %s: status %d, want 404", u, rec.Code)
 		}
@@ -244,7 +244,7 @@ func TestGoFingerprintWatchesSources(t *testing.T) {
 		{"tasks/new/new.go", true}, // new file
 		{"docs/index.md", false},   // content is read live, no rebuild
 		{"docs/extra.go", false},
-		{"bin/ci.go", false},
+		{"bin/bh.go", false},
 	} {
 		write(tc.rel, "changed "+tc.rel)
 		got := goFingerprint(root)

@@ -21,7 +21,7 @@ func kvFileCmd(name, envVar, short string) *cobra.Command {
 		Short: short,
 		Long: short + "\n\nAppends to $" + envVar + ". Multi-line values are written in heredoc form.\n" +
 			"Use KEY=- to read the value from stdin. Outside GitHub Actions the entries are printed instead.",
-		Example:           fmt.Sprintf("  ci github %s version=v1.2.3 sha=$GITHUB_SHA\n  git log -5 --oneline | ci github %s changes=-", name, name),
+		Example:           fmt.Sprintf("  bh github %s version=v1.2.3 sha=$GITHUB_SHA\n  git log -5 --oneline | bh github %s changes=-", name, name),
 		Args:              cli.Args(cobra.MinimumNArgs(1)),
 		ValidArgsFunction: cli.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -51,7 +51,7 @@ func summaryCmd() *cobra.Command {
 		Short: "Append markdown (files or stdin) to the job summary",
 		Long: "Append markdown to $GITHUB_STEP_SUMMARY, from the given files or from stdin when none are given.\n" +
 			"Outside GitHub Actions the markdown is printed instead.",
-		Example: "  ci github summary report.md\n  ci terraform plan-summary --plan tfplan --format markdown | ci github summary",
+		Example: "  bh github summary report.md\n  bh terraform plan-summary --plan tfplan --format markdown | bh github summary",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var b strings.Builder
 			if len(args) == 0 {

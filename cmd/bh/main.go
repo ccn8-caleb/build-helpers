@@ -1,6 +1,6 @@
-// Command ci bundles CI/CD helper tasks into one binary:
+// Command bh bundles CI/CD helper tasks into one binary:
 //
-//	ci <group> <command> [flags] [args]
+//	bh <group> <command> [flags] [args]
 //
 // The command tree is assembled in internal/app.
 package main
