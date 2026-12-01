@@ -9,6 +9,23 @@ flags may still change; see [CHANGELOG.md](CHANGELOG.md). Releases follow
 generated from the code. Locally, `make docs` serves a live preview on http://localhost:6060, and
 the pages are readable as Markdown in [`docs/`](docs/index.md).
 
+## Install
+
+Needs Go 1.22 or newer. `go install` puts `bh` in `$(go env GOPATH)/bin` (usually `~/go/bin`),
+so make sure that's on your `PATH`.
+
+```sh
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest    # newest release (master)
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.1    # a specific release
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@development  # unreleased work
+bh --version
+```
+
+From a checkout, `make install` does the same, and `make build` writes `bin/bh`. In GitHub
+Actions, see [Using bh in GitHub Actions](docs/guides/github-actions.md).
+
+## Usage
+
 ```
 bh <group> <command> [flags] [args]
 bh --help                    # list groups
