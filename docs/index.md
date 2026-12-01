@@ -16,6 +16,7 @@ bh <group> <command> [flags] [args]
 | [`bh github`](/reference/bh/github/) | `gh` | Step outputs, env vars, job summaries and update-in-place PR comments in GitHub Actions |
 | [`bh terraform`](/reference/bh/terraform/) | `tf` | Formatting and validation checks, plan summaries and a "no destroys" gate |
 | [`bh kubernetes`](/reference/bh/kubernetes/) | `k8s` | Waiting on rollouts and linting container image references in manifests |
+| [`bh static`](/reference/bh/static/) | `web` | Stamping a static PWA for deployment and checking its version has a changelog entry |
 
 Each helper wraps a chore that pipelines usually do with fragile shell snippets, and gives it clear
 output, consistent [exit codes](#exit-codes) and `--help` text.
@@ -79,7 +80,7 @@ have written, so you can preview them.
 ## Where to next
 
 - **How the helpers work:** what each command does under the hood, with its rules and edge cases:
-  [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md).
+  [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md), [Static sites](helpers/static.md).
 - **Guides:** [GitHub Actions workflows](guides/github-actions.md) and [shell completion](guides/shell-completion.md).
 - **Command reference:** every command and flag, generated from the code. Start at [`bh`](/reference/bh/).
 - **Development:** [architecture](development/architecture.md), [adding commands](development/adding-commands.md)

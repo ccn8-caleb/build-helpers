@@ -8,6 +8,22 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.2] — 2026-12-01 — Static site helpers
+
+A new `bh static` group (alias `web`) takes over the `tools/stamp-deploy.sh` script that the
+concatn8 apps each carried a copy of.
+
+### Added
+
+- **`bh static stamp SITE_DIR BUILD`** prepares a static PWA for deployment: `?v=BUILD` on page
+  assets, the manifest and every relative ES module import (including bare and dynamic
+  imports), the build and date in the version file, an `app-version` meta on every page, and
+  the service worker's version and precache list. `--exclude` leaves large folders out of the
+  precache and `--version-ext` picks which precached files get `?v=`. On Reibun, Kanji Nexus,
+  Avalon and Shaberi it produces the same files as their scripts did.
+- **`bh static version-check`** fails if the app's `APP_VERSION` has no `## [x.y.z]` entry in
+  CHANGELOG.md, and prints the version.
+
 ## [0.1.1] — 2026-12-01 — Tagged releases
 
 Every release is now a git tag, made automatically, so `go install …/cmd/bh@latest` always installs
