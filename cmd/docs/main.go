@@ -29,16 +29,18 @@ func main() {
 	watch := flag.Bool("watch", true, "rebuild and restart when Go sources change (run from the module root)")
 	exportDir := flag.String("export", "", "write the site as static files into this (empty) directory and exit")
 	cname := flag.String("cname", "", "with -export: custom domain to write to a CNAME file")
-	version := flag.String("asset-version", "", "with -export: cache-busting version for asset URLs (default: build time)")
+	assetVersion := flag.String("asset-version", "", "with -export: the commit hash; versions asset URLs and is shown as the build")
+	buildDate := flag.String("build-date", "", "with -export: the commit date (YYYY-MM-DD), shown with the build")
 	flag.Parse()
 
 	if _, err := os.Stat(*dir); err != nil {
 		log.Fatalf("docs: %v (run from the repository root, or pass -dir)", err)
 	}
-	s := newSite(*dir, app.NewRoot("dev"))
+	s := newSite(*dir, app.NewRoot())
 
 	if *exportDir != "" {
-		assetVersionOverride = *version
+		assetVersionOverride = *assetVersion
+		exportBuildDate = *buildDate
 		n, err := s.export(*exportDir, *cname)
 		if err != nil {
 			log.Fatalf("docs: export: %v", err)

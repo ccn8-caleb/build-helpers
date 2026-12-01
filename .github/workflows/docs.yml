@@ -1,14 +1,15 @@
-# Checks every push and pull request; deploys the docs site from master to
+# Checks pushes and pull requests; deploys the docs site from master to
 # GitHub Pages at https://build-docs.concatn8.com. Mirrors kanji-nexus's
 # static.yml. How it works: docs/development/docs-site.md#deployment
 name: Check and deploy docs
 
+# Branches: feature branches → development (checked, not deployed) → master (deployed).
 on:
   push:
-    branches: ["master"]
-  # Pull requests run the checks only
+    branches: ["master", "development"]
+  # Pull requests into either branch run the checks only
   pull_request:
-    branches: ["master"]
+    branches: ["master", "development"]
   # Manual runs (Actions tab); they only deploy when run on master
   workflow_dispatch:
 
@@ -44,7 +45,7 @@ jobs:
   # Export the site as static files and package it as the Pages artifact.
   build:
     needs: check
-    # Only master is ever built and deployed; pull requests stop after check.
+    # Only master is ever built and deployed; development and PRs stop after check.
     if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -59,7 +60,9 @@ jobs:
       # Asset URLs carry the commit SHA so Cloudflare and browsers never mix
       # two deploys' stylesheets and pages.
       - name: Export site
-        run: go run ./cmd/docs -export _site -cname build-docs.concatn8.com -asset-version "${GITHUB_SHA::12}"
+        run: |
+          go run ./cmd/docs -export _site -cname build-docs.concatn8.com \
+            -asset-version "${GITHUB_SHA::12}" -build-date "$(git log -1 --format=%cs)"
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:

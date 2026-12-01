@@ -23,6 +23,8 @@ import (
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+
+	"github.com/ccn8-caleb/build-helpers/internal/version"
 )
 
 //go:embed layout.html
@@ -65,6 +67,7 @@ type page struct {
 	Rel     string // path relative to the docs dir, e.g. "helpers/terraform.md"
 	Title   string
 	Section string
+	Source  string // repository path, shown under the page
 }
 
 type navItem struct {
@@ -80,6 +83,7 @@ type navSection struct {
 
 type view struct {
 	AssetVersion string // busts browser and CDN caches after a rebuild or deploy
+	VersionLabel string // "0.1.0 alpha (build 1dfb4b8, 2026-12-01)"
 	Live         bool   // dev server: live reload and build-error banner
 	Title        string
 	Nav          []navSection
@@ -212,7 +216,7 @@ func (s *site) contents() ([]content, []page, error) {
 			Title:    pg.Title,
 			URL:      pg.URL,
 			Markdown: src,
-			Source:   "docs/" + pg.Rel,
+			Source:   pg.Source,
 			PageDir:  path.Dir(pg.Rel),
 		})
 	}
@@ -233,6 +237,7 @@ func (s *site) renderHTML(c content, pages []page, live bool) ([]byte, error) {
 	}
 	v := view{
 		AssetVersion: s.assetVersion(),
+		VersionLabel: versionLabel(),
 		Live:         live,
 		Title:        c.Title,
 		Nav:          s.nav(pages, c.URL),
@@ -252,6 +257,18 @@ func (s *site) renderHTML(c content, pages []page, live bool) ([]byte, error) {
 
 // assetVersionOverride is set for exports (e.g. to the commit SHA).
 var assetVersionOverride string
+
+// exportBuildDate is the commit date passed to exports (YYYY-MM-DD).
+var exportBuildDate string
+
+// versionLabel is the release shown at the foot of the sidebar. Exports run
+// under `go run`, which carries no VCS stamp, so they pass the commit in.
+func versionLabel() string {
+	if assetVersionOverride != "" {
+		return version.LabelFor(assetVersionOverride, exportBuildDate)
+	}
+	return version.Label()
+}
 
 func (s *site) assetVersion() string {
 	if assetVersionOverride != "" {
@@ -282,9 +299,16 @@ func (s *site) pages() ([]page, error) {
 			Rel:     rel,
 			Title:   titleOf(p, strings.TrimSuffix(rel, ".md")),
 			Section: section,
+			Source:  "docs/" + rel,
 		})
 		return nil
 	})
+	// The changelog lives at the repository root, next to the docs folder.
+	if cl := filepath.Join(s.dir, "..", "CHANGELOG.md"); err == nil {
+		if _, statErr := os.Stat(cl); statErr == nil {
+			pages = append(pages, page{URL: "/changelog/", File: cl, Rel: "changelog.md", Title: "Changelog", Source: "CHANGELOG.md"})
+		}
+	}
 	slices.SortStableFunc(pages, func(a, b page) int {
 		if c := sectionRank(a.Section) - sectionRank(b.Section); c != 0 {
 			return c

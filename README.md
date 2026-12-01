@@ -1,6 +1,8 @@
 # build-helpers
 
-One Go binary, `bh`, with CI/CD helper tasks grouped by tool.
+One Go binary, `bh`, with CI/CD helper tasks grouped by tool. **Alpha (0.x):** commands and
+flags may still change; see [CHANGELOG.md](CHANGELOG.md). Releases follow
+[docs/development/releasing.md](docs/development/releasing.md).
 
 **Full documentation: [build-docs.concatn8.com](https://build-docs.concatn8.com)**, published from
 `master` on every push. It covers how each helper works, workflow guides, and a command reference
@@ -95,7 +97,7 @@ Conventions for commands:
 
 ```
 make check   # go vet + go test
-make build   # bin/bh (version stamped from git describe)
+make build   # bin/bh (bh --version shows the version and commit)
 make docs    # documentation site on http://localhost:6060
 make docs-export  # static site in _site/, as deployed
 ```

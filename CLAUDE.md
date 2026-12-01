@@ -9,7 +9,15 @@ Architecture and conventions: `docs/development/architecture.md` and `docs/devel
 - `make build`: builds `bin/bh`
 - `make docs`: docs site on http://localhost:6060; rebuilds itself on code changes
 - Pushes to `master` deploy the docs to https://build-docs.concatn8.com (`.github/workflows/docs.yml`).
-  PRs run gofmt, vet and tests only.
+  `development` and PRs run gofmt, vet and tests only.
+
+## Releases
+
+- Versioning: patch bump per release (0.1.1, 0.1.2, …) in `internal/version/version.go` plus a
+  `## [x.y.z] — YYYY-MM-DD — Title` entry at the top of CHANGELOG.md (a test enforces it, so CI
+  does too). Minor bumps only when the user calls a milestone. 0.x is alpha (`Stage`).
+- Branches: feature → `development` (checks only) → `master` (deploys).
+- Details: `docs/development/releasing.md`.
 
 Go 1.27 lives at `/usr/local/go/bin`. `go.mod` targets 1.22, so don't use newer language or library features.
 

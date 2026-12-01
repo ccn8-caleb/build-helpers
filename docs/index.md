@@ -3,7 +3,9 @@
 > These docs are published at [build-docs.concatn8.com](https://build-docs.concatn8.com) from the
 > `docs/` folder and the code of [ccn8-caleb/build-helpers](https://github.com/ccn8-caleb/build-helpers).
 
-`bh` is a single Go binary of CI/CD helper tasks, grouped by the tool they work with:
+`bh` is a single Go binary of CI/CD helper tasks, grouped by the tool they work with. It's in
+**alpha** (0.x): commands and flags may still change between releases. See the
+[changelog](/changelog/).
 
 ```text
 bh <group> <command> [flags] [args]

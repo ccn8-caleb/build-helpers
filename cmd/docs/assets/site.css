@@ -277,6 +277,22 @@ button {
   font-weight: 500;
 }
 
+/* Version and build at the foot of the sidebar, linking to the changelog. */
+.sidebar-foot {
+  display: block;
+  margin: 18px 10px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-decoration: none;
+}
+.sidebar-foot:hover {
+  color: var(--accent-primary);
+}
+
 .menu-sep {
   height: 1px;
   margin: 10px 4px 0;

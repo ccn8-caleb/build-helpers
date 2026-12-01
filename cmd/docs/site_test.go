@@ -18,7 +18,7 @@ import (
 
 func newTestSite(t *testing.T) *site {
 	t.Helper()
-	return newSite("../../docs", app.NewRoot("test"))
+	return newSite("../../docs", app.NewRoot())
 }
 
 func get(s *site, target string) *httptest.ResponseRecorder {

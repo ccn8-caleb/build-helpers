@@ -15,6 +15,9 @@ Run it from the repository root. Flags: `-addr` (default `localhost:6060`), `-di
 `-watch=false` to disable rebuilding on code changes, and `-export DIR` to write static files
 instead of serving (see [Deployment](#deployment)).
 
+Besides the pages in `docs/`, the site renders the repository's `CHANGELOG.md` as
+[Changelog](/changelog/), and the foot of the sidebar shows the current version and build.
+
 Leave it running while you work: open pages reload by themselves when anything changes.
 
 ## How it stays current
@@ -84,20 +87,23 @@ Nexus:
 
 | Trigger | What runs |
 | --- | --- |
-| Pull request into `master` | **check**: `gofmt`, `go vet`, `go test ./...` |
+| Pull request into `master` or `development` | **check**: `gofmt`, `go vet`, `go test ./...` |
+| Push to `development` | **check** only |
 | Push to `master` (or a manual run on `master`) | **check**, then **build**: export the site, then **deploy** it to Pages |
 
 **Export.** The build job runs:
 
 ```sh
-go run ./cmd/docs -export _site -cname build-docs.concatn8.com -asset-version "${GITHUB_SHA::12}"
+go run ./cmd/docs -export _site -cname build-docs.concatn8.com \
+  -asset-version "${GITHUB_SHA::12}" -build-date "$(git log -1 --format=%cs)"
 ```
 
 This writes every page and reference page as `<url>/index.html`, plus `404.html`, the assets under
 `_assets/`, any non-Markdown files from `docs/`, a `CNAME` file and `.nojekyll`, which stops Pages
 from hiding the `_assets/` folder. Exported pages leave out the dev-server extras (live reload,
 build-error banner). Asset URLs carry the commit SHA (`site.css?v=<sha>`), so Cloudflare and
-browsers never mix files from two deploys. To preview an export locally:
+browsers never mix files from two deploys. The same SHA and the commit date are shown as the build
+in the sidebar, since `go run` can't read them itself. To preview an export locally:
 
 ```sh
 go run ./cmd/docs -export /tmp/site && python3 -m http.server -d /tmp/site 8000

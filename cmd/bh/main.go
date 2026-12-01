@@ -15,12 +15,9 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 )
 
-// version is set at build time: -ldflags "-X main.version=v1.2.3".
-var version = "dev"
-
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := cli.Execute(ctx, app.NewRoot(version), os.Stderr)
+	code := cli.Execute(ctx, app.NewRoot(), os.Stderr)
 	stop()
 	os.Exit(code)
 }

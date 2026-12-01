@@ -6,6 +6,7 @@
 cmd/bh/            the bh binary: main() only
 cmd/docs/          this documentation server (not shipped in bh)
 internal/app/      assembles the root command from every task group
+internal/version/  the release version and build details (bh --version)
 internal/cli/      shared conventions: groups, exit codes, arg validation, completion helpers
 internal/execx/    running external tools (terraform, kubectl, ...)
 tasks/github/      bh github     (alias gh)

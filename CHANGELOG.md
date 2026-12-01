@@ -1,0 +1,41 @@
+# Changelog
+
+Versions follow [semver](https://semver.org/). The version lives in
+`internal/version/version.go`. Every release needs an entry here; a test checks it, so CI fails
+without one. `bh --version` and the docs site also show the build (commit hash).
+
+**Numbering:** every release bumps the patch number (0.1.1, 0.1.2, …). The minor number only
+moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
+output may still change between releases.
+
+## [0.1.0] — 2026-12-01 — Alpha
+
+The first release of `bh` and its documentation site. The commands below work today. Much of
+the internals is still to be built out, so expect changes between 0.1.x releases.
+
+### Added
+
+- **`bh github`** (alias `gh`), for GitHub Actions:
+  - `output` and `env` write step outputs and env vars, with multi-line values in heredoc form
+    and `KEY=-` to read a value from stdin.
+  - `summary` appends Markdown to the job summary.
+  - `comment` posts a PR comment, and with `--marker` keeps a single comment that later runs
+    edit in place.
+- **`bh terraform`** (alias `tf`):
+  - `fmt-check` fails with a fix hint when files need formatting.
+  - `validate-all` runs `init -backend=false` and `validate` in every directory with `.tf` files.
+  - `plan-summary` lists a plan's creates, updates, replacements and destroys as text or
+    Markdown, and `--deny-destroy` fails the run when anything would be deleted or replaced.
+- **`bh kubernetes`** (alias `k8s`):
+  - `rollout-wait` waits on several deployments, statefulsets and daemonsets in parallel.
+  - `image-lint` flags `:latest` and untagged images, and with `--require-digest` any image not
+    pinned to a digest.
+- **The command line:** the same exit codes everywhere (`0` success, `1` a check failed, `2`
+  invalid usage), "did you mean" suggestions for typos, and `bh --version`.
+- **Shell completion** for bash, zsh, fish and PowerShell, including live Kubernetes namespaces,
+  contexts and workloads.
+- **Documentation site** at [build-docs.concatn8.com](https://build-docs.concatn8.com): guides,
+  "how it works" pages for each group, and a command reference generated from the code.
+  `make docs` runs a live preview that rebuilds itself as the code changes.
+- **CI and deployment:** formatting, vet and tests on every push and pull request. Pushes to
+  `master` also publish the docs site. Tests fail on any broken link or anchor in the docs.

@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
+	"github.com/ccn8-caleb/build-helpers/internal/version"
 	"github.com/ccn8-caleb/build-helpers/tasks/github"
 	"github.com/ccn8-caleb/build-helpers/tasks/kubernetes"
 	"github.com/ccn8-caleb/build-helpers/tasks/terraform"
@@ -14,13 +15,13 @@ import (
 
 // NewRoot builds the root `bh` command with every task group attached.
 // To add a group, create tasks/<name>/ and add its Command() here.
-func NewRoot(version string) *cobra.Command {
+func NewRoot() *cobra.Command {
 	root := cli.Group("bh", "CI/CD helper tasks", nil,
 		github.Command(),
 		terraform.Command(),
 		kubernetes.Command(),
 	)
-	root.Version = version
+	root.Version = version.Label()
 	root.Long = `CI/CD helper tasks, grouped by tool.
 
 Enable shell completion with, for example:
