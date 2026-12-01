@@ -44,6 +44,7 @@ internal/execx/    running external tools (terraform, kubectl, ...)
 tasks/github/      bh github     (alias: gh)
 tasks/terraform/   bh terraform  (alias: tf)
 tasks/kubernetes/  bh kubernetes (alias: k8s)
+tasks/static/      bh static     (alias: web)
 ```
 
 Exit codes: `0` success, `1` the task ran and found a problem (or errored), `2` bad usage.
@@ -61,6 +62,8 @@ Exit codes: `0` success, `1` the task ran and found a problem (or errored), `2` 
 | `bh terraform plan-summary` | Count/list plan changes as text or markdown; `--deny-destroy` gate |
 | `bh kubernetes rollout-wait KIND/NAME ...` | `kubectl rollout status` for several resources in parallel |
 | `bh kubernetes image-lint [paths]` | Flag `:latest`/untagged images; `--require-digest` for strict pinning |
+| `bh static stamp SITE_DIR BUILD` | Versioned asset URLs, build stamp and service worker precache for a static PWA |
+| `bh static version-check` | Fail if the app version has no CHANGELOG.md entry |
 
 Outside GitHub Actions, the `github output/env/summary` commands print to stdout instead.
 
