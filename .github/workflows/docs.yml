@@ -1,7 +1,10 @@
-# Checks pushes and pull requests; deploys the docs site from master to
-# GitHub Pages at https://build-docs.concatn8.com. Mirrors kanji-nexus's
-# static.yml. How it works: docs/development/docs-site.md#deployment
-name: Check and deploy docs
+# Checks pushes and pull requests. Every push to master is a release: it
+# deploys the docs site to GitHub Pages at https://build-docs.concatn8.com
+# and tags the commit v<Version>, so `go install …@latest` always matches
+# master. Mirrors kanji-nexus's static.yml.
+# How it works: docs/development/docs-site.md#deployment and
+# docs/development/releasing.md
+name: Check, deploy docs and tag release
 
 # Branches: feature branches → development (checked, not deployed) → master (deployed).
 on:
@@ -41,6 +44,11 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test ./...
+      # Every change to master is a release, so it needs a version that hasn't
+      # been released yet. Fails before anything is deployed or tagged.
+      - name: Check the version is a new release
+        if: github.ref == 'refs/heads/master' || github.base_ref == 'master'
+        run: tools/release-tag.sh check "${{ github.event.pull_request.head.sha || github.sha }}"
 
   # Export the site as static files and package it as the Pages artifact.
   build:
@@ -86,3 +94,25 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+
+  # Tag the release, so `go install …/cmd/bh@latest` (the newest tag) is
+  # always what's on master and earlier releases stay installable. Runs next
+  # to the docs deploy, so a Pages hiccup can't hold up a release. Re-running
+  # is safe: an existing tag on this commit is left alone.
+  tag:
+    needs: check
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    concurrency:
+      group: release-tag
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Tag the release
+        env:
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: tools/release-tag.sh create "$GITHUB_SHA"

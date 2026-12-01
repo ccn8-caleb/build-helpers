@@ -17,8 +17,9 @@ Architecture and conventions: `docs/development/architecture.md` and `docs/devel
   `## [x.y.z] — YYYY-MM-DD — Title` entry at the top of CHANGELOG.md (a test enforces it, so CI
   does too). Minor bumps only when the user calls a milestone. 0.x is alpha (`Stage`).
 - Branches: feature → `development` (checks only) → `master` (deploys).
-- Tag every release on its `master` commit: `git tag -a vX.Y.Z -m "bh X.Y.Z alpha"`, then push the tag.
-  `go install …@latest` resolves to the newest tag, so an untagged release isn't installable as latest.
+- Every push to `master` is a release: CI fails it if `v<Version>` is already released (bump first),
+  then tags it `v<Version>` automatically (`tools/release-tag.sh`), so `go install …@latest` = master.
+  Don't tag by hand.
 - Details: `docs/development/releasing.md`.
 
 Go 1.27 lives at `/usr/local/go/bin`. `go.mod` targets 1.22, so don't use newer language or library features.

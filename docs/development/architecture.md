@@ -13,6 +13,7 @@ tasks/github/      bh github     (alias gh)
 tasks/terraform/   bh terraform  (alias tf)
 tasks/kubernetes/  bh kubernetes (alias k8s)
 docs/              hand-written pages for this site
+tools/             repository scripts (release-tag.sh: the release tag and version gate)
 ```
 
 Each directory under `tasks/` is one group of commands for one tool. New tools get a new

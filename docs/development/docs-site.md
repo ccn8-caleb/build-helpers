@@ -87,9 +87,9 @@ Nexus:
 
 | Trigger | What runs |
 | --- | --- |
-| Pull request into `master` or `development` | **check**: `gofmt`, `go vet`, `go test ./...` |
+| Pull request into `master` or `development` | **check**: `gofmt`, `go vet`, `go test ./...` (and the version gate when targeting `master`) |
 | Push to `development` | **check** only |
-| Push to `master` (or a manual run on `master`) | **check**, then **build**: export the site, then **deploy** it to Pages |
+| Push to `master` (or a manual run on `master`) | **check** (including the [version gate](releasing.md#the-version-gate)), then **build** → **deploy** the site to Pages, and **tag** the release |
 
 **Export.** The build job runs:
 

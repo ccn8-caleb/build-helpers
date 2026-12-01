@@ -1,8 +1,10 @@
 # Releasing
 
 `bh` follows the same versioning and branch flow as the other concatn8 projects (Kanji Nexus,
-Avalon, Shaberi, Reibun). One addition: because `bh` is installed with `go install`, every
-release is also tagged in git (`v0.1.0`, `v0.1.1`, …), so any earlier version stays installable.
+Avalon, Shaberi, Reibun), with one addition: because `bh` is installed with `go install`, **every
+push to `master` is a release, and CI tags it automatically** (`v0.1.1`, `v0.1.2`, …). That way
+`go install …@latest` always installs what's on `master`, and every earlier release stays
+installable by version.
 
 ## Versions
 
@@ -65,27 +67,28 @@ feature/<topic>  →  development  →  master
 - Work happens on `feature/<topic>` branches cut from `development`.
 - Merging into `development` runs the checks (`gofmt`, `go vet`, `go test ./...`) but deploys
   nothing.
-- Merging `development` into `master` is a release: the checks run again and the docs site is
-  published to [build-docs.concatn8.com](https://build-docs.concatn8.com).
-- Pull requests into either branch run the checks only.
+- Merging `development` into `master` is a release. The checks run again, including the
+  [version gate](#the-version-gate). Then the docs site is published to
+  [build-docs.concatn8.com](https://build-docs.concatn8.com) and the commit is tagged.
+- Pull requests into either branch run the checks only. A pull request into `master` also runs the
+  version gate, so a missing bump shows up before merging.
 
 ## Cutting a release
 
 1. On `development`, bump `Version` in `internal/version/version.go`, usually by one patch.
 2. Add the `## [x.y.z] — date — title` entry at the top of `CHANGELOG.md`.
-3. Run `make check`.
-4. Merge `development` into `master` and push. Watch the **Check and deploy docs** workflow in the
-   Actions tab, then confirm the sidebar of the live site shows the new version.
-5. Tag the release commit on `master` and push the tag:
+3. Run `make check`, and `tools/release-tag.sh check` to confirm the version is unreleased.
+4. Merge `development` into `master` and push.
+5. Watch the **Check, deploy docs and tag release** workflow in the Actions tab. When it's green:
+   - the `tag` job has pushed `v<version>`;
+   - the sidebar of the live site shows the new version.
 
-    ```sh
-    git tag -a v0.1.1 -m "bh 0.1.1 alpha"
-    git push origin v0.1.1
-    ```
+There's no manual tagging step.
 
 ## Tags and installing
 
-Every release is tagged `v<version>` on its `master` commit (annotated, never moved or deleted).
+Every release is tagged `v<version>` on its `master` commit. The tag is annotated, made by
+`github-actions[bot]`, and never moved or deleted. Its message carries the changelog title.
 
 ```sh
 go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest    # newest release
@@ -93,8 +96,37 @@ go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.0    # a specific rel
 go install github.com/ccn8-caleb/build-helpers/cmd/bh@master    # unreleased work on master
 ```
 
-> **Tag every release.** Once a module has tags, `@latest` means *the newest tag*, not the newest
-> commit. A release merged to `master` but left untagged isn't what `go install …@latest` installs.
+Once a module has tags, Go's `@latest` means *the newest tag*, not the newest commit. Because every
+push to `master` is tagged, the two are always the same here.
+
+### How tagging works
+
+`tools/release-tag.sh` reads `Version` from `internal/version/version.go`, and the workflow runs it
+twice:
+
+| When | Command | What it does |
+| --- | --- | --- |
+| `check` job, on pushes and pull requests to `master` | `tools/release-tag.sh check <commit>` | Fails if `v<Version>` already tags a different commit. This is the version gate |
+| `tag` job, after `check` passes on a push to `master` | `tools/release-tag.sh create <commit>` | Creates the annotated tag and pushes it |
+
+The `tag` job runs alongside the docs deploy rather than after it, so a Pages problem can't hold up a
+release. It's the only job with write access to the repository (`contents: write`).
+
+Both commands are safe to re-run: if the tag already points at the commit, they do nothing. If the
+`tag` job fails, for example because of a GitHub hiccup, use *Re-run failed jobs*.
+
+### The version gate
+
+If something reaches `master` without a version bump, the `check` job fails before anything is
+deployed or tagged:
+
+```text
+v0.1.1 was already released on 6b1d2dd. Every change to master is a release: bump Version in
+internal/version/version.go and add a CHANGELOG.md entry (docs/development/releasing.md).
+```
+
+`master` and `@latest` therefore can't drift apart. To fix it, bump the version and add the
+changelog entry on `development`, then merge again.
 
 New tags reach the Go module proxy (`proxy.golang.org`) within minutes. If the proxy briefly
 reports a new version as `not found`, it cached a failed fetch; that clears on its own, usually

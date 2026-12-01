@@ -8,6 +8,23 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.1] — 2026-12-01 — Tagged releases
+
+Every release is now a git tag, made automatically, so `go install …/cmd/bh@latest` always installs
+what's on `master`, and any earlier release can still be installed by version.
+
+### Added
+
+- **Automatic release tags:** each push to `master` is tagged `v<version>` once the checks pass.
+  `go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.1` installs a specific release.
+- **Version gate:** a push or pull request to `master` fails its checks if the version has already
+  been released, so every change to `master` comes with a version bump and a changelog entry.
+
+### Fixed
+
+- **`bh --version` for tagged installs** now says `release v0.1.1` instead of `dev build`. The
+  v0.1.0 tag predates this fix, so a binary installed from it still says `dev build`.
+
 ## [0.1.0] — 2026-12-01 — Alpha
 
 The first release of `bh` and its documentation site. The commands below work today. Much of
