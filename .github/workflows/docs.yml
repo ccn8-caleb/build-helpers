@@ -16,10 +16,9 @@ on:
   # Manual runs (Actions tab); they only deploy when run on master
   workflow_dispatch:
 
+# Read-only by default. Only the deploy job can write to Pages (see below).
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 jobs:
   # gofmt, vet and the full test suite (which also renders the whole docs
@@ -82,6 +81,9 @@ jobs:
   # this job without uploading a duplicate.
   deploy:
     needs: build
+    permissions:
+      pages: write
+      id-token: write
     # One deployment at a time; never cancel one that's in progress.
     concurrency:
       group: pages
