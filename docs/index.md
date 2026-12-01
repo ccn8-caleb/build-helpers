@@ -36,6 +36,7 @@ including pipelines:
 ```sh
 go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest    # newest release
 go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.0    # a specific release
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@development  # unreleased work on development
 ```
 
 See [Using bh in GitHub Actions](guides/github-actions.md). The source is at
