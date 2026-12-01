@@ -3,6 +3,11 @@
 Go CLI (`bh`) of CI/CD helpers, grouped by tool under `tasks/<group>/`, built on Cobra.
 Architecture and conventions: `docs/development/architecture.md` and `docs/development/adding-commands.md`.
 
+Also follow the AI build rules in the private repository `ccn8-caleb/org-philosophy`
+(`ai-build-rules.md`); its `docs/project-conventions.md` holds the branch, version and
+changelog conventions this repository shares with the other concatn8 projects. If this
+session can't read that repository, say so before starting.
+
 ## Commands
 
 - `make check`: `go vet` + `go test ./...` (includes the docs link checker)
