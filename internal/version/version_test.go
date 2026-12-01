@@ -42,6 +42,7 @@ func TestLabel(t *testing.T) {
 		{BuildInfo{}, Version + stage + " (dev build)"},
 		{BuildInfo{Revision: "1dfb4b8e0c2a77", Date: "2026-12-01"}, Version + stage + " (build 1dfb4b8, 2026-12-01)"},
 		{BuildInfo{Revision: "1dfb4b8e0c2a77", Modified: true}, Version + stage + " (build 1dfb4b8-dirty)"},
+		{BuildInfo{Release: "v0.1.1"}, Version + stage + " (release v0.1.1)"},
 	} {
 		if got := label(tc.b); got != tc.want {
 			t.Errorf("label(%+v) = %q, want %q", tc.b, got, tc.want)
@@ -62,8 +63,10 @@ func TestFromBuildInfo(t *testing.T) {
 	for v, want := range map[string]BuildInfo{
 		"v0.0.0-20261201025012-1dfb4b8e0c2a":   {Revision: "1dfb4b8e0c2a", Date: "2026-12-01"},
 		"v0.1.1-0.20261201025012-1dfb4b8e0c2a": {Revision: "1dfb4b8e0c2a", Date: "2026-12-01"},
-		"v0.1.0":                               {},
+		"v0.1.0":                               {Release: "v0.1.0"},
+		"v1.12.3":                              {Release: "v1.12.3"},
 		"(devel)":                              {},
+		"":                                     {},
 	} {
 		info := &debug.BuildInfo{Main: debug.Module{Version: v}}
 		if got := fromBuildInfo(info); got != want {

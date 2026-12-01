@@ -16,8 +16,10 @@ These workflows show the helpers working together. Copy the pieces you need.
 - run: go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest
 ```
 
-`setup-go` puts `$(go env GOPATH)/bin` on the `PATH`, so later steps can run `bh` directly. Pin
-a tag instead of `@latest` once the repository has releases.
+`setup-go` puts `$(go env GOPATH)/bin` on the `PATH`, so later steps can run `bh` directly.
+`@latest` installs the newest release. While `bh` is in alpha, pin a release instead
+(`…/cmd/bh@v0.1.0`) so a new release can't change a pipeline under you. See the
+[changelog](/changelog/) for what each release changed.
 
 To use `bh` from a checkout of this repository instead (for example to test unreleased changes),
 build it in place: `go build -o "$RUNNER_TEMP/bh" ./cmd/bh && echo "$RUNNER_TEMP" >> "$GITHUB_PATH"`.

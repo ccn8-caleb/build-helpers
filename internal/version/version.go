@@ -9,6 +9,7 @@ package version
 
 import (
 	"fmt"
+	"regexp"
 	"runtime/debug"
 	"strings"
 )
@@ -28,10 +29,13 @@ type BuildInfo struct {
 	Revision string // commit hash, "" when unknown
 	Date     string // commit date, YYYY-MM-DD, "" when unknown
 	Modified bool   // built from a checkout with uncommitted changes
+	Release  string // module version installed from a release tag, e.g. "v0.1.0"
 }
 
 // Build reads the build details Go embeds in every binary: VCS stamps for
-// `go build` in a checkout, or the pseudo-version for `go install ...@latest`.
+// `go build` in a checkout, the tag for `go install ...@v0.1.0` (and @latest,
+// which resolves to the newest tag), or the pseudo-version for an untagged
+// commit such as `go install ...@master`.
 func Build() BuildInfo {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
@@ -57,8 +61,15 @@ func fromBuildInfo(info *debug.BuildInfo) BuildInfo {
 	if b.Revision == "" {
 		b.Revision, b.Date = fromPseudoVersion(info.Main.Version)
 	}
+	if b.Revision == "" && releaseTag.MatchString(info.Main.Version) {
+		b.Release = info.Main.Version
+	}
 	return b
 }
+
+// releaseTag matches a plain release version such as v0.1.0 (not a
+// pseudo-version, and not "(devel)").
+var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
 // fromPseudoVersion extracts the commit and date from a Go pseudo-version
 // such as v0.0.0-20261201023500-1dfb4b8e0c2a (what `go install ...@latest`
@@ -79,13 +90,17 @@ func fromPseudoVersion(v string) (rev, date string) {
 }
 
 // Label is the version as shown to people, e.g.
-// "0.1.0 alpha (build 1dfb4b8, 2026-12-01)" or "0.1.0 alpha (dev build)".
+// "0.1.0 alpha (build 1dfb4b8, 2026-12-01)", "0.1.1 alpha (release v0.1.1)"
+// or "0.1.0 alpha (dev build)".
 func Label() string { return label(Build()) }
 
 func label(b BuildInfo) string {
 	v := Version
 	if Stage != "" {
 		v += " " + Stage
+	}
+	if b.Release != "" {
+		return v + " (release " + b.Release + ")"
 	}
 	if b.Revision == "" {
 		return v + " (dev build)"

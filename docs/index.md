@@ -33,7 +33,8 @@ Or build a binary in place with `make build` (writes `bin/bh`). Anywhere with Go
 including pipelines:
 
 ```sh
-go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest    # newest release
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.0    # a specific release
 ```
 
 See [Using bh in GitHub Actions](guides/github-actions.md). The source is at

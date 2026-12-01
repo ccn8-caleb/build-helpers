@@ -1,7 +1,8 @@
 # Releasing
 
 `bh` follows the same versioning and branch flow as the other concatn8 projects (Kanji Nexus,
-Avalon, Shaberi, Reibun).
+Avalon, Shaberi, Reibun). One addition: because `bh` is installed with `go install`, every
+release is also tagged in git (`v0.1.0`, `v0.1.1`, …), so any earlier version stays installable.
 
 ## Versions
 
@@ -47,8 +48,11 @@ there's nothing to stamp:
 | How it was built | Build shown |
 | --- | --- |
 | `make build` / `go build` in a checkout | The commit, plus `-dirty` if there were uncommitted changes |
-| `go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest` | The commit `@latest` resolved to |
+| `go install …/cmd/bh@v0.1.1` or `@latest` (newest tag) | The release tag, e.g. `release v0.1.1` |
+| `go install …/cmd/bh@master` (untagged commit) | The commit |
 | `go run ./cmd/bh` | `dev build` (Go doesn't record the commit for `go run`) |
+
+v0.1.0 itself predates the release-tag label, so a `go install …@v0.1.0` binary says `dev build`.
 | The deployed docs site | The deployed commit, passed in by the workflow (`-asset-version`, `-build-date`) |
 
 ## Branches
@@ -72,7 +76,28 @@ feature/<topic>  →  development  →  master
 3. Run `make check`.
 4. Merge `development` into `master` and push. Watch the **Check and deploy docs** workflow in the
    Actions tab, then confirm the sidebar of the live site shows the new version.
+5. Tag the release commit on `master` and push the tag:
 
-Releases aren't tagged in git, the same as the other concatn8 projects. `go install …@latest`
-installs the newest commit on `master`, and `bh --version` reports both the version and that
-commit.
+    ```sh
+    git tag -a v0.1.1 -m "bh 0.1.1 alpha"
+    git push origin v0.1.1
+    ```
+
+## Tags and installing
+
+Every release is tagged `v<version>` on its `master` commit (annotated, never moved or deleted).
+
+```sh
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest    # newest release
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.0    # a specific release
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@master    # unreleased work on master
+```
+
+> **Tag every release.** Once a module has tags, `@latest` means *the newest tag*, not the newest
+> commit. A release merged to `master` but left untagged isn't what `go install …@latest` installs.
+
+New tags reach the Go module proxy (`proxy.golang.org`) within minutes. If the proxy briefly
+reports a new version as `not found`, it cached a failed fetch; that clears on its own, usually
+within 30 minutes. In the meantime,
+`GOPROXY=direct GONOSUMDB=github.com/ccn8-caleb/build-helpers go install …@v0.1.1` fetches straight
+from GitHub.
