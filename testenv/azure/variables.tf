@@ -35,9 +35,9 @@ variable "enable_aks" {
 }
 
 variable "aks_node_vm_size" {
-  description = "VM size of the single AKS node. System node pools need at least 2 vCPUs and 4 GiB."
+  description = "VM size of the single AKS node. System node pools need at least 2 vCPUs and 4 GiB. Which sizes a subscription can use varies by region and quota: check with az vm list-skus and az vm list-usage."
   type        = string
-  default     = "Standard_B2s"
+  default     = "Standard_D2s_v4"
 }
 
 variable "aks_entra_auth" {
