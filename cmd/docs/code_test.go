@@ -9,9 +9,10 @@ import (
 )
 
 // TestExportedIdentifiersDocumented enforces the rule the code reference
-// depends on: every package under internal/ and tasks/ has a package
-// comment, and every exported constant, variable, function, type and
-// method has a doc comment. (Programs under cmd/ export nothing.)
+// depends on: every package under internal/, tasks/ and testenv/ has a
+// package comment, and every exported constant, variable, function, type
+// and method has a doc comment. Programs (package main, under cmd/ and
+// testenv/cmd/) export nothing and are skipped.
 func TestExportedIdentifiersDocumented(t *testing.T) {
 	pkgs, err := loadCode("../..")
 	if err != nil {
