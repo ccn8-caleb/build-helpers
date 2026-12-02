@@ -23,6 +23,9 @@ end-to-end tests that run real releases against them. Nothing changes in `bh` it
   destroy it. A manually started GitHub workflow does the same through OIDC, with one-time
   bootstrap templates for the cloud identities.
 - **CI** checks the templates with `bh tf fmt-check` and `bh tf validate-all` on every push.
+- **Tagged for Kintsugi's policy:** every resource that takes tags carries `env` (default `e2e`),
+  `owner` and `managed-by`, so the environments pass Kintsugi's `tf-required-tags` rule and cost
+  reports can tell test spend apart.
 - **Short-lived local credentials from OpenBao:** `E2E_SECRETS=openbao make e2e-aws` gets one
   run's cloud credentials from Kintsugi's OpenBao (its AWS and Azure secrets engines) for the same
   restricted identities CI uses, and revokes them afterwards.

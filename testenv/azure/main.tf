@@ -20,7 +20,7 @@ provider "azurerm" {
 data "azurerm_client_config" "current" {}
 
 locals {
-  tags = { "bh-e2e" = var.name, "managed-by" = "terraform" }
+  tags = { "bh-e2e" = var.name, "managed-by" = "terraform", "env" = var.env_tag, "owner" = var.owner_tag }
 }
 
 resource "azurerm_resource_group" "this" {

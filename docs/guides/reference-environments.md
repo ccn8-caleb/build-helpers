@@ -14,7 +14,11 @@ The Kubernetes side (a `bh-e2e` namespace with a deployment and its pre-environm
 manifest on both clusters, `testenv/k8s/app.yaml`. The test applies it after fetching the cluster's
 credentials with [`bh k8s kubeconfig`](../helpers/kubernetes.md#aks-and-eks-credentials).
 
-Every resource is named `bh-e2e…` and tagged `bh-e2e`.
+Every resource is named `bh-e2e…` and tagged `bh-e2e`. Resources that take tags also get
+`managed-by`, `env` and `owner`, the tags Kintsugi's `tf-required-tags` policy asks for: `env`
+defaults to `e2e` and `owner` to `ccn8-caleb` (the `env_tag` and `owner_tag` variables). The
+bootstrap templates' AWS resources get the same three, but not `bh-e2e`: they're permanent, and
+`bh-e2e` is what the [leftover check](#if-an-environment-is-left-behind) looks for.
 
 ## What the test checks
 

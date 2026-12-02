@@ -13,6 +13,10 @@ terraform {
 
 provider "aws" {
   region = var.region
+  # Not tagged bh-e2e: these are permanent, and the leftover check lists everything tagged bh-e2e.
+  default_tags {
+    tags = { "managed-by" = "terraform", "env" = var.env_tag, "owner" = var.owner_tag }
+  }
 }
 
 variable "region" {
@@ -37,6 +41,18 @@ variable "name" {
   description = "Prefix of the test environment's resources (testenv/aws's name). The role can only manage IAM roles with this prefix."
   type        = string
   default     = "bh-e2e"
+}
+
+variable "env_tag" {
+  description = "Value of the env tag on the bootstrap's resources (Kintsugi's tf-required-tags policy asks for env, owner and managed-by)."
+  type        = string
+  default     = "e2e"
+}
+
+variable "owner_tag" {
+  description = "Value of the owner tag on the bootstrap's resources."
+  type        = string
+  default     = "ccn8-caleb"
 }
 
 variable "openbao_engine" {

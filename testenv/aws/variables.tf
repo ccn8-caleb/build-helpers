@@ -39,3 +39,15 @@ variable "eks_admin_principal_arns" {
   type        = list(string)
   default     = []
 }
+
+variable "env_tag" {
+  description = "Value of the env tag on every resource (Kintsugi's tf-required-tags policy asks for env, owner and managed-by)."
+  type        = string
+  default     = "e2e"
+}
+
+variable "owner_tag" {
+  description = "Value of the owner tag on every resource."
+  type        = string
+  default     = "ccn8-caleb"
+}
