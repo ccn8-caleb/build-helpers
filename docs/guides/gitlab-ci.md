@@ -152,6 +152,35 @@ service. Only the names change:
 
 Services in different clusters can set `--cluster` per service in the same way.
 
+## Deploying to Azure Container Apps
+
+The same pipeline deploys to Container Apps when the registry is an Azure Container Registry. Set
+the app's resource group instead of a cluster:
+
+```yaml
+variables:
+  DOCKER_REGISTRY_URI: myregistry.azurecr.io
+  CONTAINER_GROUP: myapp-$ENV-rg          # no CONTAINER_CLUSTER: Azure without a cluster means Container Apps
+  CONTAINER_SERVICE: myapp-api            # the container app's name
+```
+
+Install `bh@v0.1.5` or later, and sign `az` in before `bh` runs. With OIDC (a federated credential
+on an app registration that trusts your GitLab instance):
+
+```yaml
+.azure:
+  id_tokens:
+    AZURE_ID_TOKEN:
+      aud: api://AzureADTokenExchange
+  before_script:
+    - az login --service-principal -u "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" --federated-token "$AZURE_ID_TOKEN"
+    - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+```
+
+`bh release push` then logs in to the registry with `az acr login`. The pre-environment works the
+same way, with one difference: [`cleanup`](../helpers/release.md#canary-pre-environments) scales
+the app to zero rather than stopping it.
+
 ## Using GitLab's container registry
 
 With `DOCKER_REGISTRY_URI: $CI_REGISTRY_IMAGE`, `bh` logs in with the job's own
