@@ -106,7 +106,9 @@ func scaleCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "scale",
 		Short: "Set a container app's minimum replica count",
-		Long: "Set the app's minimum number of replicas, and wait until the resulting revision is ready.\n\n" +
+		Long: "Set the app's minimum number of replicas, and wait for the resulting revision: until it's\n" +
+			"ready, or at 0 until it's provisioned (it may carry an image that never starts, such as a\n" +
+			"failed canary's, and at 0 doesn't need to). If the count is already set, nothing changes.\n\n" +
 			"At 0 the app scales to zero when idle and isn't billed for usage, which is how a\n" +
 			"pre-environment is switched off. Container Apps can't fully stop an app: incoming\n" +
 			"requests (or other scale rules) still start replicas. Scaling in to zero happens after\n" +
@@ -131,7 +133,7 @@ func scaleCmd() *cobra.Command {
 	cmd.Flags().IntVar(&minReplicas, "min-replicas", 0, "minimum number of replicas")
 	_ = cmd.MarkFlagRequired("min-replicas")
 	_ = cmd.RegisterFlagCompletionFunc("min-replicas", cli.FixedCompletions("0", "1", "2"))
-	cmd.Flags().BoolVar(&wait, "wait", true, "wait until the resulting revision is ready")
+	cmd.Flags().BoolVar(&wait, "wait", true, "wait for the resulting revision (ready, or provisioned at 0)")
 	return cmd
 }
 
@@ -153,7 +155,7 @@ func waitCmd() *cobra.Command {
 			if err != nil {
 				return cli.Failf("%v", err)
 			}
-			if err := c.Wait(ctx, t.group, t.app, a.Properties.LatestRevisionName, true); err != nil {
+			if err := c.Wait(ctx, t.group, t.app, a.Properties.LatestRevisionName, Healthy); err != nil {
 				return cli.Failf("%v", err)
 			}
 			return nil

@@ -8,6 +8,35 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.8] — 2026-12-02 — Container Apps failures, and Azure tested
+
+The first real-cloud runs on Azure. AKS passed all five scenarios. Container Apps showed three bugs
+in `bh` when a canary fails, fixed here ([#15](https://github.com/ccn8-caleb/build-helpers/issues/15)).
+
+### Fixed
+
+- **Container Apps: a revision that can't start now fails the deploy.** Container Apps marks a
+  revision `ActivationFailed` when it gives up on it (about 10 minutes for a missing image or a
+  crashing container). That state isn't in the API reference, so `bh` treated it as still in
+  progress and waited until `--timeout`, then said only "gave up waiting".
+- **Container Apps: system logs on failure.** `bh` asked `az` for one revision's system logs, which
+  `az` doesn't support (`--revision not supported for system logs`), so a failed deploy explained
+  nothing. It now prints the app's system logs.
+- **`bh release cleanup` and `bh aca scale --min-replicas 0` after a failed canary.** Scaling to
+  zero waited for the new revision to become ready, which a revision with a broken image never does,
+  so cleanup failed at its timeout exactly when it was needed. At 0 it now waits only until the
+  revision is provisioned. When the minimum is already the count asked for, nothing is changed
+  (it used to create a revision anyway).
+
+### Changed
+
+- **Real-cloud tests:** the failure scenarios now fail if `bh` only timed out, instead of
+  accepting any exit 1. That's what let the Container Apps bugs pass.
+- **Azure reference environment:** the AKS node defaults to `Standard_D2s_v4`. `Standard_B2s`
+  wasn't offered in eastus to a new subscription, and sizes vary by subscription and region.
+- **Reference environments guide:** registering Azure's resource providers on a new subscription,
+  checking VM sizes and quota, timings for all four targets, and where Terraform state lives.
+
 ## [0.1.7] — 2026-12-02 — Reference environments and real-cloud tests
 
 Terraform for small, short-lived AWS and Azure environments with every `bh release` target, and
