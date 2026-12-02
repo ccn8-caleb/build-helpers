@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccn8-caleb/build-helpers/tasks/aca"
 	"github.com/ccn8-caleb/build-helpers/tasks/ecs"
 )
 
@@ -114,5 +115,77 @@ func TestStableDeployDoesNotScale(t *testing.T) {
 	}
 	if len(f.desired) != 0 {
 		t.Errorf("stable deploy changed the desired count: %v", f.desired)
+	}
+}
+
+// fakeAZ records az containerapp updates; the new revision fails when fail
+// is set.
+type fakeAZ struct {
+	updates []string
+	fail    bool
+}
+
+func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
+	j := func(v any) ([]byte, error) { return json.Marshal(v) }
+	app := map[string]any{"name": "api", "properties": map[string]any{
+		"provisioningState": "Succeeded", "latestRevisionName": "api--r2", "latestReadyRevisionName": "api--r2",
+		"template": map[string]any{"containers": []any{map[string]any{"name": "api", "image": "old"}}}}}
+	switch args[1] {
+	case "show":
+		return j(app)
+	case "update":
+		f.updates = append(f.updates, strings.Join(args, " "))
+		return j(app)
+	case "revision":
+		state, running := "Provisioned", "Running"
+		if f.fail {
+			state, running = "Failed", "Failed"
+		}
+		return j(map[string]any{"name": "api--r2", "properties": map[string]any{
+			"provisioningState": state, "runningState": running, "healthState": "Healthy", "replicas": 1}})
+	}
+	return []byte(""), nil
+}
+
+func TestCanaryDeployACA(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		f := &fakeAZ{fail: fail}
+		var log, out bytes.Buffer
+		c := &aca.Client{Run: f.run, Log: &log, Poll: time.Millisecond}
+		tf := targetFlags{group: "rg", ecs: ecs.Target{Service: "api"}}
+		err := deployACA(context.Background(), &out, c, tf, "myreg.azurecr.io/api:main__1a2b3c4d-7", ModeCanary, 1, true)
+		if (err != nil) != fail {
+			t.Errorf("fail=%v: err = %v", fail, err)
+		}
+		if len(f.updates) == 0 || !strings.Contains(f.updates[0], "--image myreg.azurecr.io/api:main__1a2b3c4d-7") ||
+			!strings.Contains(f.updates[0], "--min-replicas 1") {
+			t.Errorf("fail=%v: first update = %v", fail, f.updates)
+		}
+		if fail && (len(f.updates) != 2 || !strings.Contains(f.updates[1], "--min-replicas 0") || strings.Contains(f.updates[1], "--image")) {
+			t.Errorf("failed canary should set min replicas back to 0: %v\n%s", f.updates, log.String())
+		}
+		if !fail && len(f.updates) != 1 {
+			t.Errorf("successful canary made extra updates: %v", f.updates)
+		}
+	}
+}
+
+func TestTargetRequirements(t *testing.T) {
+	tests := []struct {
+		tf       targetFlags
+		provider string
+		wantErr  string
+	}{
+		{targetFlags{ecs: ecs.Target{Cluster: "prod", Service: "api"}}, "aws", ""},
+		{targetFlags{ecs: ecs.Target{Service: "api"}}, "aws", "needs --cluster"},
+		{targetFlags{group: "rg", ecs: ecs.Target{Service: "api"}}, "azure", ""},
+		{targetFlags{ecs: ecs.Target{Service: "api"}}, "azure", "needs --group"},
+		{targetFlags{group: "rg", ecs: ecs.Target{Cluster: "aks", Service: "api"}}, "azure", "isn't supported yet"},
+	}
+	for i, tt := range tests {
+		_, err := tt.tf.resolve(tt.provider)
+		if (err == nil) != (tt.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tt.wantErr)) {
+			t.Errorf("case %d: err = %v, want %q", i, err, tt.wantErr)
+		}
 	}
 }

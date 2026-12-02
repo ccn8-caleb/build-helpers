@@ -1,0 +1,164 @@
+// Package aca holds Azure Container Apps helpers: deploying a new image,
+// waiting until its revision is ready and healthy, and setting the minimum
+// replica count.
+//
+// All Azure access goes through [Client], which runs the az CLI. As in
+// tasks/ecs, its Run field lets tests drive the deploy and wait flows with
+// canned responses, and the decisions are plain functions:
+// [SelectContainer] picks the container to update and [Progress] judges a
+// revision.
+package aca
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/ccn8-caleb/build-helpers/internal/cli"
+)
+
+// Command returns the `bh aca` command group.
+func Command() *cobra.Command {
+	return cli.Group("aca", "Azure Container Apps deploys, scaling and revision waits", nil,
+		deployCmd(),
+		scaleCmd(),
+		waitCmd(),
+	)
+}
+
+// AddGroupFlag adds --group, the resource group, backed by CONTAINER_GROUP.
+// bh release uses it too.
+func AddGroupFlag(cmd *cobra.Command, group *string) {
+	cmd.Flags().StringVarP(group, "group", "g", "", "Azure resource group of the app")
+	cli.FlagEnv(cmd, "group", "CONTAINER_GROUP")
+	_ = cmd.RegisterFlagCompletionFunc("group", cobra.NoFileCompletions)
+}
+
+// target is an app and how long to wait for it.
+type target struct {
+	group, app string
+	timeout    time.Duration
+}
+
+func (t *target) register(cmd *cobra.Command) {
+	AddGroupFlag(cmd, &t.group)
+	_ = cmd.MarkFlagRequired("group")
+	cmd.Flags().StringVarP(&t.app, "app", "a", "", "container app name")
+	cli.FlagEnv(cmd, "app", "CONTAINER_SERVICE")
+	_ = cmd.MarkFlagRequired("app")
+	_ = cmd.RegisterFlagCompletionFunc("app", cobra.NoFileCompletions)
+	cmd.Flags().DurationVar(&t.timeout, "timeout", 15*time.Minute, "how long to wait for the revision, e.g. 10m")
+	_ = cmd.RegisterFlagCompletionFunc("timeout", cli.FixedCompletions("5m", "10m", "15m", "30m"))
+}
+
+func deployCmd() *cobra.Command {
+	var (
+		t                target
+		image, container string
+		wait             bool
+	)
+	cmd := &cobra.Command{
+		Use:   "deploy",
+		Short: "Deploy a new image to a container app and wait until its revision is healthy",
+		Long: "Update one container of the app to the image, which creates a new revision, then wait\n" +
+			"until that revision is provisioned, is the app's latest ready revision, and isn't\n" +
+			"degraded or unhealthy. On failure, the revision's recent system logs are printed:\n" +
+			"usually the actual error (an image that can't be pulled, a failing probe).\n\n" +
+			"With one container in the app, --container isn't needed. With several, it defaults to\n" +
+			"the container named like the app. Prints the revision name.",
+		Example: "  bh aca deploy -g myapp-rg -a myapp-api -i myregistry.azurecr.io/myapp-api:main__1a2b3c4d-42\n" +
+			"  # with CONTAINER_GROUP and CONTAINER_SERVICE set as CI variables:\n" +
+			"  bh aca deploy -i \"$IMAGE\" --timeout 20m",
+		Args:              cli.Args(cobra.NoArgs),
+		ValidArgsFunction: cli.NoFileCompletions,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
+			defer cancel()
+			res, err := NewClient(cmd.ErrOrStderr()).Deploy(ctx, t.group, t.app, container, image, nil, wait)
+			if res.Revision != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), res.Revision)
+			}
+			if err != nil {
+				return cli.Failf("%v", err)
+			}
+			return nil
+		},
+	}
+	t.register(cmd)
+	cmd.Flags().StringVarP(&image, "image", "i", "", "image to deploy, with its tag or digest")
+	_ = cmd.MarkFlagRequired("image")
+	_ = cmd.RegisterFlagCompletionFunc("image", cobra.NoFileCompletions)
+	cmd.Flags().StringVar(&container, "container", "", "container to update, for apps with several")
+	cli.FlagEnv(cmd, "container", "CONTAINER_NAME")
+	_ = cmd.RegisterFlagCompletionFunc("container", cobra.NoFileCompletions)
+	cmd.Flags().BoolVar(&wait, "wait", true, "wait for the revision; --wait=false returns once the app is updated")
+	return cmd
+}
+
+func scaleCmd() *cobra.Command {
+	var (
+		t           target
+		minReplicas int
+		wait        bool
+	)
+	cmd := &cobra.Command{
+		Use:   "scale",
+		Short: "Set a container app's minimum replica count",
+		Long: "Set the app's minimum number of replicas, and wait until the resulting revision is ready.\n\n" +
+			"At 0 the app scales to zero when idle and isn't billed for usage, which is how a\n" +
+			"pre-environment is switched off. Container Apps can't fully stop an app: incoming\n" +
+			"requests (or other scale rules) still start replicas. Scaling in to zero happens after\n" +
+			"a 300-second cool-down, which this doesn't wait for.",
+		Example: "  bh aca scale -g myapp-rg -a myapp-api-prestaging --min-replicas 0\n" +
+			"  bh aca scale -g myapp-rg -a myapp-api-prestaging --min-replicas 1",
+		Args:              cli.Args(cobra.NoArgs),
+		ValidArgsFunction: cli.NoFileCompletions,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if minReplicas < 0 {
+				return cli.Usagef("--min-replicas must be 0 or more")
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
+			defer cancel()
+			if err := NewClient(cmd.ErrOrStderr()).SetMinReplicas(ctx, t.group, t.app, minReplicas, wait); err != nil {
+				return cli.Failf("%v", err)
+			}
+			return nil
+		},
+	}
+	t.register(cmd)
+	cmd.Flags().IntVar(&minReplicas, "min-replicas", 0, "minimum number of replicas")
+	_ = cmd.MarkFlagRequired("min-replicas")
+	_ = cmd.RegisterFlagCompletionFunc("min-replicas", cli.FixedCompletions("0", "1", "2"))
+	cmd.Flags().BoolVar(&wait, "wait", true, "wait until the resulting revision is ready")
+	return cmd
+}
+
+func waitCmd() *cobra.Command {
+	var t target
+	cmd := &cobra.Command{
+		Use:   "wait",
+		Short: "Wait for a container app's latest revision to be ready and healthy",
+		Long: "Wait until the app's latest revision is provisioned, ready and healthy, failing if it\n" +
+			"fails or --timeout passes. For deploys started by something else, such as Terraform.",
+		Example:           "  bh aca wait -g myapp-rg -a myapp-api --timeout 10m",
+		Args:              cli.Args(cobra.NoArgs),
+		ValidArgsFunction: cli.NoFileCompletions,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
+			defer cancel()
+			c := NewClient(cmd.ErrOrStderr())
+			a, err := c.GetApp(ctx, t.group, t.app)
+			if err != nil {
+				return cli.Failf("%v", err)
+			}
+			if err := c.Wait(ctx, t.group, t.app, a.Properties.LatestRevisionName, true); err != nil {
+				return cli.Failf("%v", err)
+			}
+			return nil
+		},
+	}
+	t.register(cmd)
+	return cmd
+}

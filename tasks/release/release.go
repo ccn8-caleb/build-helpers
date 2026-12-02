@@ -2,7 +2,7 @@
 // pipeline in three steps (push, deploy, cleanup), configured once through
 // pipeline variables. It's a thin layer over the building-block groups:
 // [docker.NewPushCmd] and [docker.ImageFlags] for the image, [ecs.Client]
-// for Amazon ECS.
+// for Amazon ECS, [aca.Client] for Azure Container Apps.
 //
 // [ResolveTarget] decides where an image is deployed from the settings a
 // pipeline already has, so most pipelines never set DEPLOY_TARGET.
@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
+	"github.com/ccn8-caleb/build-helpers/tasks/aca"
 	"github.com/ccn8-caleb/build-helpers/tasks/docker"
 	"github.com/ccn8-caleb/build-helpers/tasks/ecs"
 )
@@ -43,7 +44,7 @@ const (
 var Targets = []string{TargetECS, TargetACA, TargetK8s}
 
 // supported are the targets this release can deploy to.
-var supported = []string{TargetECS}
+var supported = []string{TargetECS, TargetACA}
 
 // ResolveTarget decides where to deploy. An explicit target wins.
 // Otherwise AWS means ECS (EKS needs DEPLOY_TARGET=k8s, since both have a
@@ -77,13 +78,18 @@ const (
 
 // targetFlags are the settings shared by deploy and cleanup.
 type targetFlags struct {
-	ecs       ecs.Target
+	ecs       ecs.Target // cluster, service (the app, on Container Apps), region, timeout
+	group     string     // Azure resource group
 	container string
 	target    string
 }
 
 func (f *targetFlags) register(cmd *cobra.Command) {
 	ecs.AddTargetFlags(cmd, &f.ecs)
+	cmd.Flags().Lookup("service").Usage = "ECS service, or container app name (env CONTAINER_SERVICE)"
+	cmd.Flags().Lookup("cluster").Usage = "ECS cluster; with an Azure registry, setting it means AKS (env CONTAINER_CLUSTER)"
+	cmd.Flags().Lookup("region").Usage = "AWS region, for ECS (default: the aws CLI's configuration)"
+	aca.AddGroupFlag(cmd, &f.group)
 	ecs.AddContainerFlag(cmd, &f.container)
 	cmd.Flags().StringVar(&f.target, "target", "", "where to deploy: ecs, aca or k8s (default: worked out from the registry and cluster)")
 	cli.FlagEnv(cmd, "target", "DEPLOY_TARGET")
@@ -99,8 +105,15 @@ func (f *targetFlags) resolve(provider string) (string, error) {
 	if !slices.Contains(supported, target) {
 		return "", cli.Usagef("deploy target %s isn't supported yet (this release supports %s)", target, strings.Join(supported, ", "))
 	}
-	if f.ecs.Cluster == "" || f.ecs.Service == "" {
-		return "", cli.Usagef("an ECS deploy needs --cluster (CONTAINER_CLUSTER) and --service (CONTAINER_SERVICE)")
+	switch target {
+	case TargetECS:
+		if f.ecs.Cluster == "" || f.ecs.Service == "" {
+			return "", cli.Usagef("an ECS deploy needs --cluster (CONTAINER_CLUSTER) and --service (CONTAINER_SERVICE)")
+		}
+	case TargetACA:
+		if f.group == "" || f.ecs.Service == "" {
+			return "", cli.Usagef("a Container Apps deploy needs --group (CONTAINER_GROUP) and --service (CONTAINER_SERVICE), the app name")
+		}
 	}
 	return target, nil
 }
@@ -134,10 +147,12 @@ func deployCmd() *cobra.Command {
 			"computes the same generated tag the build job pushed, without passing it along. With\n" +
 			"several tags, the first is deployed.\n\n" +
 			"The target comes from --target (DEPLOY_TARGET) or, when unset, from the registry: AWS\n" +
-			"deploys to ECS. Azure Container Apps and Kubernetes are planned.\n\n" +
+			"deploys to ECS, Azure to Container Apps (or to AKS when a cluster is set, which is\n" +
+			"planned, as are other Kubernetes targets).\n\n" +
 			"With --mode canary (DEPLOYMENT_MODE=canary), the service is treated as a pre-environment\n" +
 			"that sits at 0 tasks: it's scaled to --canary-count first, and back to 0 if the deploy\n" +
-			"fails. 'bh release cleanup' scales it to 0 when you're done with it.\n\n" +
+			"fails. 'bh release cleanup' scales it to 0 when you're done with it. On Container Apps\n" +
+			"this is the minimum replica count, set in the same update as the image.\n\n" +
 			"Prints the deployed image reference.",
 		Example: "  bh release deploy\n" +
 			"  bh release deploy -c myapp-staging -s myapp-api -n myapp-api --mode canary\n" +
@@ -153,11 +168,15 @@ func deployCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := tf.resolve(image.Registry.Provider); err != nil {
+			target, err := tf.resolve(image.Registry.Provider)
+			if err != nil {
 				return err
 			}
 			ctx, cancel := context.WithTimeout(ctx, tf.ecs.Timeout)
 			defer cancel()
+			if target == TargetACA {
+				return deployACA(ctx, cmd.OutOrStdout(), aca.NewClient(cmd.ErrOrStderr()), tf, image.Ref(), mode, canaryCount, wait)
+			}
 			return deployECS(ctx, cmd.OutOrStdout(), ecs.NewClient(tf.ecs.Region, cmd.ErrOrStderr()), tf, image.Ref(), mode, canaryCount, wait)
 		},
 	}
@@ -204,6 +223,31 @@ func deployECS(ctx context.Context, out io.Writer, c *ecs.Client, tf targetFlags
 	return nil
 }
 
+// deployACA deploys ref to the container app, handling canary mode: the
+// minimum replica count is set in the same update as the image, so the new
+// revision starts with replicas to check, and goes back to 0 on failure.
+func deployACA(ctx context.Context, out io.Writer, c *aca.Client, tf targetFlags, ref, mode string, canaryCount int, wait bool) error {
+	group, app := tf.group, tf.ecs.Service
+	var minReplicas *int
+	if mode == ModeCanary {
+		minReplicas = &canaryCount
+		fmt.Fprintf(c.Log, "%s: canary: min replicas %d\n", app, canaryCount)
+	}
+	if _, err := c.Deploy(ctx, group, app, tf.container, ref, minReplicas, wait); err != nil {
+		if mode == ModeCanary {
+			down, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			fmt.Fprintf(c.Log, "%s: canary failed, setting min replicas back to 0\n", app)
+			if serr := c.SetMinReplicas(down, group, app, 0, false); serr != nil {
+				fmt.Fprintf(c.Log, "%s: setting min replicas to 0 failed too: %v\n", app, serr)
+			}
+		}
+		return cli.Failf("%v", err)
+	}
+	fmt.Fprintln(out, ref)
+	return nil
+}
+
 func cleanupCmd() *cobra.Command {
 	var (
 		tf       targetFlags
@@ -213,8 +257,10 @@ func cleanupCmd() *cobra.Command {
 		Use:   "cleanup",
 		Short: "Scale a pre-environment back to 0 tasks",
 		Long: "The last release step for pre-environments (pre-staging, pre-production): scale the\n" +
-			"service to 0 so it costs nothing until the next canary deploy. Waits until its tasks have\n" +
-			"stopped.\n\n" +
+			"service to 0 so it costs nothing until the next canary deploy. On ECS, waits until its\n" +
+			"tasks have stopped. On Container Apps, sets the minimum replicas to 0: the app scales to\n" +
+			"zero when idle and isn't billed for usage, but requests can still start it, since\n" +
+			"Container Apps can't fully stop an app.\n\n" +
 			"The target is chosen as for deploy. No registry is needed, so set --target\n" +
 			"(DEPLOY_TARGET) or --provider (HOST_PROVIDER) when DOCKER_REGISTRY_URI isn't set.",
 		Example: "  bh release cleanup\n" +
@@ -229,11 +275,18 @@ func cleanupCmd() *cobra.Command {
 					}
 				}
 			}
-			if _, err := tf.resolve(provider); err != nil {
+			target, err := tf.resolve(provider)
+			if err != nil {
 				return err
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), tf.ecs.Timeout)
 			defer cancel()
+			if target == TargetACA {
+				if err := aca.NewClient(cmd.ErrOrStderr()).SetMinReplicas(ctx, tf.group, tf.ecs.Service, 0, true); err != nil {
+					return cli.Failf("%v", err)
+				}
+				return nil
+			}
 			c := ecs.NewClient(tf.ecs.Region, cmd.ErrOrStderr())
 			if err := c.Scale(ctx, tf.ecs.Cluster, tf.ecs.Service, 0, true); err != nil {
 				return cli.Failf("%v", err)

@@ -15,6 +15,7 @@ tasks/terraform/   bh terraform  (alias tf)
 tasks/kubernetes/  bh kubernetes (alias k8s)
 tasks/docker/      bh docker
 tasks/ecs/         bh ecs
+tasks/aca/         bh aca
 tasks/release/     bh release: push, deploy and cleanup, built from the groups above
 docs/              hand-written pages for this site
 tools/             repository scripts (release-tag.sh: the release tag and version gate)
@@ -24,10 +25,10 @@ Each directory under `tasks/` is one group of commands for one tool. New tools g
 directory. See [adding commands](adding-commands.md).
 
 `tasks/release` is the exception: it has no tool of its own, and composes the building-block groups
-(`docker`, `ecs`) into a pipeline workflow driven by environment variables. Keep it thin: logic
+(`docker`, `ecs`, `aca`) into a pipeline workflow driven by environment variables. Keep it thin: logic
 belongs in the building blocks, where it's usable on its own, and `release` only decides which to
 call. Building blocks export what it needs (`docker.ImageFlags`, `docker.NewPushCmd`, `ecs.Client`,
-`ecs.AddTargetFlags`).
+`ecs.AddTargetFlags`, `aca.Client`, `aca.AddGroupFlag`).
 
 Why container releases are built as layered groups in bh rather than a separate tool:
 [decision 001](../decisions/001-ship-containers-with-layered-bh-commands.md).
