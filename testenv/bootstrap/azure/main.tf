@@ -41,13 +41,27 @@ variable "environment" {
 variable "openbao_engine" {
   description = <<-EOT
     Create the identity an OpenBao Azure secrets engine uses to add short-lived
-    secrets to the e2e app, for local runs. It gets Microsoft Graph's
-    Application.ReadWrite.All application permission, which applies to every app
-    registration in the tenant, so applying needs someone who can grant admin
-    consent. Use a test tenant. See decision 003.
+    secrets to the e2e app, for local runs. By default it gets Microsoft Graph's
+    Application.ReadWrite.OwnedBy and is made an owner of the e2e app and of its
+    own app, so it can manage only those two (and create new, permission-less
+    apps). Granting it needs someone who can give admin consent. See decision 003.
   EOT
   type        = bool
   default     = true
+}
+
+variable "openbao_graph_permission" {
+  description = <<-EOT
+    The Graph application permission for the OpenBao engine. OwnedBy (the default)
+    limits it to apps it owns. All is a fallback in case the engine needs more
+    than Microsoft's docs say: it reaches every app registration in the tenant.
+  EOT
+  type        = string
+  default     = "Application.ReadWrite.OwnedBy"
+  validation {
+    condition     = contains(["Application.ReadWrite.OwnedBy", "Application.ReadWrite.All"], var.openbao_graph_permission)
+    error_message = "Use Application.ReadWrite.OwnedBy or, as a fallback, Application.ReadWrite.All."
+  }
 }
 
 variable "name" {
@@ -147,10 +161,15 @@ output "E2E_AZURE_APP_OBJECT_ID" {
   value       = azuread_application.e2e.object_id
 }
 
-# The OpenBao Azure engine's identity. For a role on an existing app, the
-# engine needs Microsoft Graph's Application.ReadWrite.All (an application
-# permission, granted here with admin consent), and the engine docs list it
-# for rotating its own secret too.
+# The OpenBao Azure engine's identity. Every Microsoft Graph call the engine
+# makes for a role on an existing app is allowed by
+# Application.ReadWrite.OwnedBy, on apps it owns (Graph docs: get and list
+# applications, addPassword, removePassword):
+#   - the e2e app: read when the role is written, add and remove a secret
+#     per lease;
+#   - its own app: found by appId and given a new secret by rotate-root.
+# So it owns exactly those two apps. Graph application permissions can't be
+# scoped to particular apps; ownership is how OwnedBy is narrowed.
 data "azuread_application_published_app_ids" "well_known" {
   count = var.openbao_engine ? 1 : 0
 }
@@ -166,7 +185,7 @@ resource "azuread_application" "openbao" {
   required_resource_access {
     resource_app_id = data.azuread_application_published_app_ids.well_known[0].result["MicrosoftGraph"]
     resource_access {
-      id   = data.azuread_service_principal.msgraph[0].app_role_ids["Application.ReadWrite.All"]
+      id   = data.azuread_service_principal.msgraph[0].app_role_ids[var.openbao_graph_permission]
       type = "Role"
     }
   }
@@ -180,9 +199,25 @@ resource "azuread_service_principal" "openbao" {
 # Admin consent for the permission above.
 resource "azuread_app_role_assignment" "openbao_graph" {
   count               = var.openbao_engine ? 1 : 0
-  app_role_id         = data.azuread_service_principal.msgraph[0].app_role_ids["Application.ReadWrite.All"]
+  app_role_id         = data.azuread_service_principal.msgraph[0].app_role_ids[var.openbao_graph_permission]
   principal_object_id = azuread_service_principal.openbao[0].object_id
   resource_object_id  = data.azuread_service_principal.msgraph[0].object_id
+}
+
+# Ownership is what OwnedBy acts on. These add the engine as one more owner;
+# the apps' other owners are left as they are.
+resource "azuread_application_owner" "openbao_e2e" {
+  count           = var.openbao_engine ? 1 : 0
+  application_id  = azuread_application.e2e.id
+  owner_object_id = azuread_service_principal.openbao[0].object_id
+}
+
+# Its own app, for rotate-root: Graph allows an app's own service principal
+# as its owner.
+resource "azuread_application_owner" "openbao_self" {
+  count           = var.openbao_engine ? 1 : 0
+  application_id  = azuread_application.openbao[0].id
+  owner_object_id = azuread_service_principal.openbao[0].object_id
 }
 
 output "OPENBAO_AZURE_APP_ID" {

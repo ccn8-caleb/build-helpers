@@ -130,11 +130,14 @@ below, which uses the same templates:
 
 - **AWS:** an IAM user, `bh-e2e-openbao`, that can only assume the e2e role and rotate its own key.
 - **Azure:** an app registration, `bh-e2e-openbao`, with Microsoft Graph's
-  **`Application.ReadWrite.All`** application permission, granted with admin consent. The engine
-  needs it to add secrets to the e2e app, but it applies to **every app registration in the
-  tenant**. Use a test tenant, and see
-  [decision 003](../decisions/003-short-lived-local-cloud-credentials-from-openbao.md) for why this
-  trade-off was made. Applying needs someone who can grant admin consent.
+  **`Application.ReadWrite.OwnedBy`** application permission, made an **owner of the e2e app and
+  of itself**. Graph permissions can't be scoped to particular apps, so ownership is how this one
+  is narrowed. The engine can manage only those two apps, plus create new ones, which start with
+  no permissions. Granting the permission needs someone who can give admin consent.
+  [Decision 003](../decisions/003-short-lived-local-cloud-credentials-from-openbao.md) explains how
+  this was checked against the engine's source and Microsoft's docs. If the engine turns out to
+  need more, `openbao_graph_permission = "Application.ReadWrite.All"` is the fallback, and it
+  reaches every app registration in the tenant.
 
 **3. Hand OpenBao the identities' first keys,** piped straight from the cloud CLI, never stored
 in a file. OpenBao then **rotates** each one at once, so the key you piped in stops working and
