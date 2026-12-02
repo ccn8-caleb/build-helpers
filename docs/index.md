@@ -17,6 +17,8 @@ bh <group> <command> [flags] [args]
 | [`bh terraform`](/reference/bh/terraform/) | `tf` | Formatting and validation checks, plan summaries and a "no destroys" gate |
 | [`bh kubernetes`](/reference/bh/kubernetes/) | `k8s` | Waiting on rollouts and linting container image references in manifests |
 | [`bh docker`](/reference/bh/docker/) | | Registry login on AWS, Azure, GCP or anywhere, generated image tags, and pushes |
+| [`bh ecs`](/reference/bh/ecs/) | | Deploy an image to an ECS service and wait for it, with the reasons when it fails; scale services |
+| [`bh release`](/reference/bh/release/) | | Push, deploy and clean up a container release, configured once through pipeline variables |
 
 Each helper wraps a chore that pipelines usually do with fragile shell snippets, and gives it clear
 output, consistent [exit codes](#exit-codes) and `--help` text.
@@ -54,6 +56,8 @@ bh k8s image-lint k8s/                      # flag :latest and untagged images
 bh k8s rollout-wait -n prod deploy/api deploy/worker
 bh docker tag-name                          # e.g. main__1a2b3c4d
 bh docker push -s myapp-api -r ghcr.io/acme -t auto -t stable --login
+bh ecs deploy -c prod -s api -i 123456789012.dkr.ecr.us-east-1.amazonaws.com/api:v2
+bh release push && bh release deploy        # everything from pipeline variables
 ```
 
 Set up [shell completion](guides/shell-completion.md) to tab-complete commands, flags, and even
@@ -85,8 +89,9 @@ have written, so you can preview them.
 
 - **How the helpers work:** what each command does under the hood, with its rules and edge cases:
   [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md),
-  [Docker](helpers/docker.md).
-- **Guides:** [GitHub Actions workflows](guides/github-actions.md) and [shell completion](guides/shell-completion.md).
+  [Docker](helpers/docker.md), [ECS](helpers/ecs.md), [Release](helpers/release.md).
+- **Guides:** [GitHub Actions workflows](guides/github-actions.md), [GitLab CI/CD pipelines](guides/gitlab-ci.md)
+  and [shell completion](guides/shell-completion.md).
 - **Command reference:** every command and flag, generated from the code. Start at [`bh`](/reference/bh/).
 - **Code reference:** every Go package, type and function, generated from the source and its doc
   comments, for extending `bh`. Start at [Packages](/code/).

@@ -141,6 +141,29 @@ permissions:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
 
+## Ship to Amazon ECS
+
+[`bh release`](../helpers/release.md) pushes the image and deploys it to an ECS service, waiting
+until it's running. If the rollout fails, the log shows the service events and why the tasks
+stopped. The deploy step computes the same generated tag the push used, so nothing is passed
+between them.
+
+```yaml
+    env:
+      DOCKER_REGISTRY_URI: ${{ vars.ECR_REGISTRY }}
+      SOURCE_IMAGE: myapp-api
+      CONTAINER_CLUSTER: myapp-prod
+      CONTAINER_SERVICE: myapp-api
+    steps:
+      # checkout, setup-go, go install bh, configure-aws-credentials as above
+      - run: docker build -t myapp-api .
+      - run: bh release push
+      - run: bh release deploy --timeout 20m
+```
+
+For a pre-environment that runs the new image first and is switched off afterwards, see
+[canary pre-environments](../helpers/release.md#canary-pre-environments).
+
 ## Deploy and wait for rollouts
 
 ```yaml

@@ -8,6 +8,28 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.3] — 2026-12-02 — ECS deploys and bh release
+
+Deploy container images to Amazon ECS and wait until they're running, and run a whole release
+(push, deploy, clean up) from pipeline variables in GitLab CI/CD or GitHub Actions. This replaces
+the old docker-tools release scripts for ECS.
+
+### Added
+
+- **`bh ecs`:**
+  - `deploy` registers a new task definition revision with the image (everything else unchanged),
+    updates the service and waits for the rollout. It prints service events while waiting, detects
+    circuit-breaker failures and rollbacks, and on failure lists why the new tasks stopped.
+  - `scale` sets a service's desired count and waits for it; `wait` waits for a rollout started
+    elsewhere.
+- **`bh release`:** `push`, `deploy` and `cleanup` for a container release, configured through
+  pipeline variables. The deploy job recomputes the generated tag, so nothing is passed between
+  jobs. Canary mode scales a pre-environment up for the deploy and back to 0 if it fails;
+  `cleanup` switches it off afterwards. The deploy target is worked out from the registry (ECS for
+  AWS); Azure Container Apps and Kubernetes are planned.
+- **GitLab CI/CD guide** with a complete pre-staging → staging → production pipeline, and an ECS
+  section in the GitHub Actions guide.
+
 ## [0.1.2] — 2026-12-02 — Docker helpers
 
 The first building blocks for shipping containers from GitLab CI/CD or GitHub Actions to any cloud:

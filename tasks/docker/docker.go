@@ -28,7 +28,7 @@ func Command() *cobra.Command {
 	return cli.Group("docker", "Registry login, image tags and pushes on any cloud", nil,
 		loginCmd(),
 		tagNameCmd(),
-		pushCmd(),
+		NewPushCmd(false),
 	)
 }
 
@@ -41,10 +41,17 @@ type loginFlags struct {
 	passwordStdin      bool
 }
 
-func (f *loginFlags) register(cmd *cobra.Command, withStdin bool) {
-	cmd.Flags().StringVarP(&f.provider, "provider", "p", "", "cloud provider: aws, azure, gcp or generic (default: detected from the registry host)")
+// providerFlag adds --provider, backed by HOST_PROVIDER.
+func providerFlag(cmd *cobra.Command, provider *string) {
+	cmd.Flags().StringVarP(provider, "provider", "p", "", "cloud provider: aws, azure, gcp or generic (default: detected from the registry host)")
 	cli.FlagEnv(cmd, "provider", "HOST_PROVIDER")
 	_ = cmd.RegisterFlagCompletionFunc("provider", cli.FixedCompletions(Providers...))
+}
+
+// register adds --username and, for the login command, --password-stdin.
+// --provider is added separately (providerFlag), since push gets it from
+// ImageFlags.
+func (f *loginFlags) register(cmd *cobra.Command, withStdin bool) {
 	cmd.Flags().StringVarP(&f.username, "username", "u", "", "username for generic registries")
 	cli.FlagEnv(cmd, "username", "DOCKER_REGISTRY_USERNAME")
 	_ = cmd.RegisterFlagCompletionFunc("username", cobra.NoFileCompletions)
@@ -131,6 +138,7 @@ func loginCmd() *cobra.Command {
 		},
 	}
 	registryFlag(cmd, &registry)
+	providerFlag(cmd, &f.provider)
 	f.register(cmd, true)
 	return cmd
 }

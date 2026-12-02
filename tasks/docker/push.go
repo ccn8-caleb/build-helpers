@@ -62,13 +62,87 @@ func ExpandTags(tags []string, auto func() (string, error)) ([]string, error) {
 	return out, nil
 }
 
-func pushCmd() *cobra.Command {
+// ImageFlags are the settings that name an image in a registry: --registry,
+// --source, --name, --tag and --provider, each backed by its pipeline
+// variable. push and bh release share them.
+type ImageFlags struct {
+	Registry string   // DOCKER_REGISTRY_URI
+	Source   string   // SOURCE_IMAGE: the local image
+	Name     string   // DEST_IMAGE: the repository under the registry
+	Tags     []string // TAG: "auto" is the generated tag
+	Provider string   // HOST_PROVIDER: optional check, see ParseRegistry
+	Tag      TagFlags // overrides for the generated tag
+}
+
+// Register adds the flags to cmd. For push, --source is required (it's the
+// image to push) and the tag help says so; otherwise --source only gives
+// --name its default, and the first tag is the one used.
+func (f *ImageFlags) Register(cmd *cobra.Command, push bool) {
+	srcHelp, tagHelp := "local image to push, e.g. myapp-api or myapp-api:ci",
+		"tag to push; repeat or comma-separate for several; auto is the generated tag"
+	if !push {
+		srcHelp = "local image name, used as the default for --name"
+		tagHelp = "tag to deploy, the first if several; auto is the generated tag"
+	}
+	short := "s"
+	if !push {
+		short = "" // -s is --service where images are deployed
+	}
+	cmd.Flags().StringVarP(&f.Source, "source", short, "", srcHelp)
+	cli.FlagEnv(cmd, "source", "SOURCE_IMAGE")
+	_ = cmd.RegisterFlagCompletionFunc("source", completeLocalImages)
+	if push {
+		_ = cmd.MarkFlagRequired("source")
+	}
+	registryFlag(cmd, &f.Registry)
+	cmd.Flags().StringVarP(&f.Name, "name", "n", "", "repository name under the registry (default: the source image name)")
+	cli.FlagEnv(cmd, "name", "DEST_IMAGE")
+	_ = cmd.RegisterFlagCompletionFunc("name", cobra.NoFileCompletions)
+	cmd.Flags().StringSliceVarP(&f.Tags, "tag", "t", []string{AutoTag}, tagHelp)
+	cli.FlagEnv(cmd, "tag", "TAG")
+	_ = cmd.RegisterFlagCompletionFunc("tag", cli.FixedCompletions(AutoTag, "stable", "latest"))
+	providerFlag(cmd, &f.Provider)
+	f.Tag.Register(cmd)
+}
+
+// Image is a resolved image: where it goes and under which tags.
+type Image struct {
+	Registry Registry
+	Repo     string   // <registry URI>/<name>
+	Tags     []string // "auto" replaced by the generated tag
+}
+
+// Ref returns the reference for the first tag: what gets deployed.
+func (i Image) Ref() string { return i.Repo + ":" + i.Tags[0] }
+
+// Resolve works out the registry, repository and tags. Bad settings are
+// usage errors (exit 2).
+func (f *ImageFlags) Resolve(ctx context.Context) (Image, error) {
+	name := f.Name
+	if name == "" {
+		name = DefaultName(f.Source)
+	}
+	if name == "" {
+		return Image{}, cli.Usagef("no image name: set --name (DEST_IMAGE) or --source (SOURCE_IMAGE)")
+	}
+	reg, err := ParseRegistry(f.Registry, f.Provider)
+	if err != nil {
+		return Image{}, cli.Usagef("%v", err)
+	}
+	tags, err := ExpandTags(f.Tags, func() (string, error) { return f.Tag.Generate(ctx) })
+	if err != nil {
+		return Image{}, cli.Usagef("%v", err)
+	}
+	return Image{Registry: reg, Repo: reg.URI + "/" + name, Tags: tags}, nil
+}
+
+// NewPushCmd builds the push command. bh release push is the same command
+// with login on by default.
+func NewPushCmd(loginByDefault bool) *cobra.Command {
 	var (
-		lf                     loginFlags
-		tf                     tagFlags
-		registry, source, name string
-		tags                   []string
-		login                  bool
+		lf    loginFlags
+		img   ImageFlags
+		login bool
 	)
 	cmd := &cobra.Command{
 		Use:   "push",
@@ -89,33 +163,19 @@ func pushCmd() *cobra.Command {
 		ValidArgsFunction: cli.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			if name == "" {
-				name = DefaultName(source)
-			}
-			pushTags, err := ExpandTags(tags, func() (string, error) {
-				in, err := tf.resolve(ctx)
-				if err != nil {
-					return "", err
-				}
-				return TagName(in)
-			})
+			image, err := img.Resolve(ctx)
 			if err != nil {
-				return cli.Usagef("%v", err)
-			}
-
-			reg, err := ParseRegistry(registry, lf.provider)
-			if err != nil {
-				return cli.Usagef("%v", err)
+				return err
 			}
 			if login {
-				if _, err := lf.login(cmd, registry); err != nil {
+				lf.provider = img.Provider
+				if _, err := lf.login(cmd, img.Registry); err != nil {
 					return err
 				}
 			}
-
-			src := SourceRef(source)
-			for _, t := range pushTags {
-				dest := reg.URI + "/" + name + ":" + t
+			src := SourceRef(img.Source)
+			for _, t := range image.Tags {
+				dest := image.Repo + ":" + t
 				if err := execx.RunLog(ctx, "", "docker", "tag", src, dest); err != nil {
 					return cli.Failf("tagging %s as %s: %v", src, dest, err)
 				}
@@ -127,20 +187,13 @@ func pushCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&source, "source", "s", "", "local image to push, e.g. myapp-api or myapp-api:ci")
-	cli.FlagEnv(cmd, "source", "SOURCE_IMAGE")
-	_ = cmd.MarkFlagRequired("source")
-	_ = cmd.RegisterFlagCompletionFunc("source", completeLocalImages)
-	registryFlag(cmd, &registry)
-	cmd.Flags().StringVarP(&name, "name", "n", "", "repository name under the registry (default: the source image name)")
-	cli.FlagEnv(cmd, "name", "DEST_IMAGE")
-	_ = cmd.RegisterFlagCompletionFunc("name", cobra.NoFileCompletions)
-	cmd.Flags().StringSliceVarP(&tags, "tag", "t", []string{AutoTag}, "tag to push; repeat or comma-separate for several; auto is the generated tag")
-	cli.FlagEnv(cmd, "tag", "TAG")
-	_ = cmd.RegisterFlagCompletionFunc("tag", cli.FixedCompletions(AutoTag, "stable", "latest"))
-	cmd.Flags().BoolVar(&login, "login", false, "log in to the registry before pushing")
+	img.Register(cmd, true)
+	loginHelp := "log in to the registry before pushing"
+	if loginByDefault {
+		loginHelp += "; --login=false to skip"
+	}
+	cmd.Flags().BoolVar(&login, "login", loginByDefault, loginHelp)
 	lf.register(cmd, false)
-	tf.register(cmd)
 	return cmd
 }
 
