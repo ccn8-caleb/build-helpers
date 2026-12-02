@@ -23,6 +23,9 @@ end-to-end tests that run real releases against them. Nothing changes in `bh` it
   destroy it. A manually started GitHub workflow does the same through OIDC, with one-time
   bootstrap templates for the cloud identities.
 - **CI** checks the templates with `bh tf fmt-check` and `bh tf validate-all` on every push.
+- **Short-lived local credentials from OpenBao:** `E2E_SECRETS=openbao make e2e-aws` gets one
+  run's cloud credentials from Kintsugi's OpenBao (its AWS and Azure secrets engines) for the same
+  restricted identities CI uses, and revokes them afterwards.
 
 ## [0.1.6] — 2026-12-02 — Kubernetes on AKS and EKS
 

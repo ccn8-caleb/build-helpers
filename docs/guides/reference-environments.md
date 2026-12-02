@@ -78,6 +78,89 @@ Settings are Terraform variables (`variables.tf` in each template). Set them wit
 example `TF_VAR_region=eu-west-1` or `TF_VAR_location=westeurope`. The Terraform state is a local
 file in the template's directory, ignored by git.
 
+## Local credentials from OpenBao
+
+Instead of your own `aws` and `az` sign-ins, local runs can get **short-lived** credentials from
+Kintsugi's development OpenBao (`kintsugi/infra/openbao`). They're issued for the same restricted
+e2e identities as the GitHub workflow uses, and they last one run:
+
+```sh
+export OPENBAO_TOKEN_FILE=~/projects/concatn8/kintsugi/infra/openbao/secrets/build-helpers-token
+E2E_SECRETS=openbao make e2e-aws
+E2E_SECRETS=openbao make e2e-azure
+```
+
+[`testenv/cmd/baoenv`](/code/testenv/cmd/baoenv/) wraps the whole create, test and destroy cycle:
+
+- **AWS:** OpenBao's AWS engine assumes the e2e role and returns STS credentials (3 hours at
+  most), set as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`. `AWS_PROFILE`
+  is cleared so it can't take over.
+- **Azure:** OpenBao's Azure engine adds a new client secret to the e2e app registration, set as
+  `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID` and `ARM_SUBSCRIPTION_ID` for Terraform.
+  `az` is signed in with it in a **temporary** `AZURE_CONFIG_DIR`, so your own `az` session isn't
+  touched. Entra ID can take a minute to accept a new secret, so the sign-in retries for up to
+  three minutes.
+- **Afterwards:** it revokes the leases. On Azure, that deletes the secret. STS credentials can't
+  be revoked early, and expire on their own. If `baoenv` is killed outright, the Azure secret is
+  deleted when its lease runs out instead.
+- **If OpenBao is down** or the token is missing, `baoenv` stops before anything is created, and
+  says which.
+
+Credentials are never printed or written to disk outside the temporary directory. One exception:
+the Azure secret is passed to `az login` as an argument, which other processes of your user can
+see while `az` runs, because `az` has no way to read it from stdin.
+
+### One-time setup
+
+This takes four steps: the engines in OpenBao, the engines' identities in each cloud, OpenBao
+taking over their keys, and a consumer for build-helpers. The OpenBao steps use Kintsugi's
+`baosetup` (run them from `kintsugi/infra/openbao`). Each step can safely be run again.
+
+**1. Install the engines in OpenBao.** In OpenBao 2.x the AWS and Azure secrets engines are
+external plugins. This downloads pinned releases, checks them against SHA-256 digests recorded in
+`baosetup`, then registers and mounts them:
+
+```sh
+go run ./cmd/baosetup -cloud-engines
+```
+
+**2. Create the engines' identities** by applying the bootstrap templates with
+`openbao_engine = true` (the default). See the [GitHub Actions setup](#running-from-github-actions)
+below, which uses the same templates:
+
+- **AWS:** an IAM user, `bh-e2e-openbao`, that can only assume the e2e role and rotate its own key.
+- **Azure:** an app registration, `bh-e2e-openbao`, with Microsoft Graph's
+  **`Application.ReadWrite.All`** application permission, granted with admin consent. The engine
+  needs it to add secrets to the e2e app, but it applies to **every app registration in the
+  tenant**. Use a test tenant, and see
+  [decision 003](../decisions/003-short-lived-local-cloud-credentials-from-openbao.md) for why this
+  trade-off was made. Applying needs someone who can grant admin consent.
+
+**3. Hand OpenBao the identities' first keys,** piped straight from the cloud CLI, never stored
+in a file. OpenBao then **rotates** each one at once, so the key you piped in stops working and
+only OpenBao knows the one in use:
+
+```sh
+BH=~/projects/concatn8/build-helpers/testenv/bootstrap
+aws iam create-access-key --user-name "$(terraform -chdir=$BH/aws output -raw OPENBAO_AWS_USER)" \
+  | go run ./cmd/baosetup -aws-root
+az ad app credential reset --id "$(terraform -chdir=$BH/azure output -raw OPENBAO_AZURE_APP_ID)" \
+    --display-name openbao-bootstrap --years 1 \
+  | go run ./cmd/baosetup -azure-root -azure-subscription "$(terraform -chdir=$BH/azure output -raw E2E_AZURE_SUBSCRIPTION_ID)"
+```
+
+**4. Set up build-helpers as a consumer.** This writes its engine roles, a policy that can read
+only its own credentials and `secret/kintsugi/build-helpers/…`, and its token in
+`secrets/build-helpers-token`:
+
+```sh
+go run ./cmd/baosetup -consumer build-helpers \
+  -consumer-aws-role-arn "$(terraform -chdir=$BH/aws output -raw E2E_AWS_ROLE_ARN)" \
+  -consumer-azure-app-object-id "$(terraform -chdir=$BH/azure output -raw E2E_AZURE_APP_OBJECT_ID)"
+```
+
+Running `baosetup` again later renews the token.
+
 ## Running from GitHub Actions
 
 The **End-to-end tests (real clouds)** workflow (`.github/workflows/e2e.yml`) does the same from

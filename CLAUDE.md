@@ -18,6 +18,8 @@ session can't read that repository, say so before starting.
 - `make e2e-aws` / `make e2e-azure`: create a real cloud environment, run `bh release` against it,
   destroy it. **Creates billed resources: only run when the user asks**, and check nothing is left
   behind afterwards. Details: `docs/guides/reference-environments.md`.
+  `E2E_SECRETS=openbao` takes short-lived credentials from Kintsugi's OpenBao instead of the CLIs'
+  sign-ins (`testenv/cmd/baoenv`; needs `OPENBAO_TOKEN_FILE`).
 - Pushes to `master` deploy the docs to https://build-docs.concatn8.com (`.github/workflows/docs.yml`).
   `development` and PRs run gofmt, vet and tests only.
 

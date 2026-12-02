@@ -58,8 +58,19 @@ testenv-%-down:
 e2e-%-test:
 	$(GO) test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) -v -run 'Test(?i:$*)$$' ./testenv/e2e
 
-# make e2e-aws / e2e-azure: create, test and always destroy.
+# make e2e-aws / e2e-azure: create, test and always destroy. With
+# E2E_SECRETS=openbao, the whole run gets short-lived credentials from
+# Kintsugi's OpenBao (testenv/cmd/baoenv; set OPENBAO_TOKEN_FILE), instead of
+# your own aws/az sign-ins.
+E2E_SECRETS ?=
 e2e-%:
+ifeq ($(E2E_SECRETS),openbao)
+	$(GO) run ./testenv/cmd/baoenv -cloud $* -- $(MAKE) testenv-$*-cycle
+else
+	@$(MAKE) testenv-$*-cycle
+endif
+
+testenv-%-cycle:
 	@$(MAKE) testenv-$*-up; status=$$?; \
 	if [ $$status -eq 0 ]; then $(MAKE) e2e-$*-test; status=$$?; fi; \
 	$(MAKE) testenv-$*-down || { echo "DESTROY FAILED: resources may be left running. Run: make testenv-$*-down"; status=1; }; \

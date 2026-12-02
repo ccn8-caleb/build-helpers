@@ -38,6 +38,18 @@ variable "environment" {
   default     = "e2e"
 }
 
+variable "openbao_engine" {
+  description = <<-EOT
+    Create the identity an OpenBao Azure secrets engine uses to add short-lived
+    secrets to the e2e app, for local runs. It gets Microsoft Graph's
+    Application.ReadWrite.All application permission, which applies to every app
+    registration in the tenant, so applying needs someone who can grant admin
+    consent. Use a test tenant. See decision 003.
+  EOT
+  type        = bool
+  default     = true
+}
+
 variable "name" {
   description = "Display name of the app registration."
   type        = string
@@ -129,3 +141,52 @@ output "E2E_AZURE_SUBSCRIPTION_ID" {
   description = "Set this as the repository variable E2E_AZURE_SUBSCRIPTION_ID."
   value       = data.azurerm_subscription.current.subscription_id
 }
+
+output "E2E_AZURE_APP_OBJECT_ID" {
+  description = "Object ID of the e2e app registration: the app the OpenBao engine adds short-lived secrets to (baosetup -consumer-azure-app-object-id)."
+  value       = azuread_application.e2e.object_id
+}
+
+# The OpenBao Azure engine's identity. For a role on an existing app, the
+# engine needs Microsoft Graph's Application.ReadWrite.All (an application
+# permission, granted here with admin consent), and the engine docs list it
+# for rotating its own secret too.
+data "azuread_application_published_app_ids" "well_known" {
+  count = var.openbao_engine ? 1 : 0
+}
+
+data "azuread_service_principal" "msgraph" {
+  count     = var.openbao_engine ? 1 : 0
+  client_id = data.azuread_application_published_app_ids.well_known[0].result["MicrosoftGraph"]
+}
+
+resource "azuread_application" "openbao" {
+  count        = var.openbao_engine ? 1 : 0
+  display_name = "${var.name}-openbao"
+  required_resource_access {
+    resource_app_id = data.azuread_application_published_app_ids.well_known[0].result["MicrosoftGraph"]
+    resource_access {
+      id   = data.azuread_service_principal.msgraph[0].app_role_ids["Application.ReadWrite.All"]
+      type = "Role"
+    }
+  }
+}
+
+resource "azuread_service_principal" "openbao" {
+  count     = var.openbao_engine ? 1 : 0
+  client_id = azuread_application.openbao[0].client_id
+}
+
+# Admin consent for the permission above.
+resource "azuread_app_role_assignment" "openbao_graph" {
+  count               = var.openbao_engine ? 1 : 0
+  app_role_id         = data.azuread_service_principal.msgraph[0].app_role_ids["Application.ReadWrite.All"]
+  principal_object_id = azuread_service_principal.openbao[0].object_id
+  resource_object_id  = data.azuread_service_principal.msgraph[0].object_id
+}
+
+output "OPENBAO_AZURE_APP_ID" {
+  description = "Client ID of the OpenBao engine's app: reset its credential and pipe it to baosetup -azure-root."
+  value       = var.openbao_engine ? azuread_application.openbao[0].client_id : null
+}
+

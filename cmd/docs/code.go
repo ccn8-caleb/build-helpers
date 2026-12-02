@@ -25,7 +25,7 @@ import (
 
 // codeRoots are the directories whose packages get a code reference page,
 // in sidebar order.
-var codeRoots = []string{"internal", "tasks", "cmd"}
+var codeRoots = []string{"internal", "tasks", "cmd", "testenv"}
 
 // sourceBaseURL is where "source" links point: the deployed branch.
 const sourceBaseURL = "https://github.com/ccn8-caleb/build-helpers/blob/master/"

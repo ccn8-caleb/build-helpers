@@ -39,6 +39,12 @@ variable "name" {
   default     = "bh-e2e"
 }
 
+variable "openbao_engine" {
+  description = "Create the IAM user that an OpenBao AWS secrets engine uses to hand out short-lived credentials for this role, for local runs (docs/guides/reference-environments.md#local-credentials-from-openbao)."
+  type        = bool
+  default     = true
+}
+
 variable "create_oidc_provider" {
   description = "Create the GitHub OIDC provider. Set false if the account already has one for token.actions.githubusercontent.com."
   type        = bool
@@ -63,7 +69,8 @@ locals {
   account           = data.aws_caller_identity.current.account_id
 }
 
-# Only jobs in the repository's e2e environment can assume the role.
+# Only jobs in the repository's e2e environment can assume the role, and,
+# when openbao_engine is on, the OpenBao engine's IAM user (for local runs).
 data "aws_iam_policy_document" "trust" {
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
@@ -80,6 +87,16 @@ data "aws_iam_policy_document" "trust" {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
       values   = ["repo:${var.repository}:environment:${var.environment}"]
+    }
+  }
+  dynamic "statement" {
+    for_each = var.openbao_engine ? [1] : []
+    content {
+      actions = ["sts:AssumeRole"]
+      principals {
+        type        = "AWS"
+        identifiers = [aws_iam_user.openbao[0].arn]
+      }
     }
   }
 }
@@ -153,3 +170,39 @@ output "E2E_AWS_ROLE_ARN" {
   description = "Set this as the repository variable E2E_AWS_ROLE_ARN."
   value       = aws_iam_role.e2e.arn
 }
+
+# The OpenBao AWS engine's identity. It can do two things: assume the e2e
+# role (so OpenBao hands out 1-3 hour credentials for it), and rotate its
+# own access key (OpenBao does this right after you give it the first key,
+# so only OpenBao knows the key in use).
+resource "aws_iam_user" "openbao" {
+  count = var.openbao_engine ? 1 : 0
+  name  = "${var.name}-openbao"
+}
+
+data "aws_iam_policy_document" "openbao" {
+  count = var.openbao_engine ? 1 : 0
+  statement {
+    sid       = "AssumeTheE2ERole"
+    actions   = ["sts:AssumeRole"]
+    resources = [aws_iam_role.e2e.arn]
+  }
+  statement {
+    sid       = "RotateOwnKey"
+    actions   = ["iam:GetUser", "iam:ListAccessKeys", "iam:CreateAccessKey", "iam:DeleteAccessKey"]
+    resources = [aws_iam_user.openbao[0].arn]
+  }
+}
+
+resource "aws_iam_user_policy" "openbao" {
+  count  = var.openbao_engine ? 1 : 0
+  name   = "${var.name}-openbao"
+  user   = aws_iam_user.openbao[0].name
+  policy = data.aws_iam_policy_document.openbao[0].json
+}
+
+output "OPENBAO_AWS_USER" {
+  description = "The OpenBao engine's IAM user: create its first access key and pipe it to baosetup -aws-root."
+  value       = var.openbao_engine ? aws_iam_user.openbao[0].name : null
+}
+

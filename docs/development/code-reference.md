@@ -7,7 +7,7 @@ For how the packages fit together, start with [Architecture](architecture.md).
 
 ## What's on a page
 
-Each package under `internal/`, `tasks/` and `cmd/` gets a page at `/code/<path>/`, for example
+Each package under `internal/`, `tasks/`, `cmd/` and `testenv/` gets a page at `/code/<path>/`, for example
 [`/code/tasks/docker/`](/code/tasks/docker/):
 
 1. The import path and the package comment.
