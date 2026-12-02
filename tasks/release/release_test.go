@@ -10,24 +10,27 @@ import (
 
 	"github.com/ccn8-caleb/build-helpers/tasks/aca"
 	"github.com/ccn8-caleb/build-helpers/tasks/ecs"
+	"github.com/ccn8-caleb/build-helpers/tasks/kubernetes"
 )
 
 func TestResolveTarget(t *testing.T) {
 	tests := []struct {
-		target, provider, cluster string
-		want, wantErr             string
+		target, provider, cluster, kubeContext string
+		want, wantErr                          string
 	}{
-		{"", "aws", "prod", "ecs", ""},
-		{"k8s", "aws", "prod", "k8s", ""}, // EKS has to be asked for
-		{"", "azure", "", "aca", ""},
-		{"", "azure", "aks-prod", "k8s", ""},
-		{"", "generic", "prod", "", "set --target"},
-		{"", "gcp", "", "", "set --target"},
-		{"ecs", "generic", "prod", "ecs", ""}, // e.g. images on ghcr.io, deployed to ECS
-		{"lambda", "aws", "", "", "unknown deploy target"},
+		{"", "aws", "prod", "", "ecs", ""},
+		{"k8s", "aws", "prod", "", "k8s", ""}, // EKS has to be asked for
+		{"", "azure", "", "", "aca", ""},
+		{"", "azure", "aks-prod", "", "k8s", ""},
+		{"", "generic", "prod", "", "", "set --target"},
+		{"", "gcp", "", "", "", "set --target"},
+		{"ecs", "generic", "prod", "", "ecs", ""}, // e.g. images on ghcr.io, deployed to ECS
+		{"lambda", "aws", "", "", "", "unknown deploy target"},
+		{"", "aws", "prod", "minikube", "k8s", ""},    // a context means Kubernetes
+		{"ecs", "aws", "prod", "minikube", "ecs", ""}, // unless the target says otherwise
 	}
 	for _, tt := range tests {
-		got, err := ResolveTarget(tt.target, tt.provider, tt.cluster)
+		got, err := ResolveTarget(tt.target, tt.provider, tt.cluster, tt.kubeContext)
 		if tt.wantErr != "" {
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Errorf("ResolveTarget(%q, %q, %q) err = %v, want %q", tt.target, tt.provider, tt.cluster, err, tt.wantErr)
@@ -180,7 +183,11 @@ func TestTargetRequirements(t *testing.T) {
 		{targetFlags{ecs: ecs.Target{Service: "api"}}, "aws", "needs --cluster"},
 		{targetFlags{group: "rg", ecs: ecs.Target{Service: "api"}}, "azure", ""},
 		{targetFlags{ecs: ecs.Target{Service: "api"}}, "azure", "needs --group"},
-		{targetFlags{group: "rg", ecs: ecs.Target{Cluster: "aks", Service: "api"}}, "azure", "isn't supported yet"},
+		{targetFlags{group: "rg", ecs: ecs.Target{Cluster: "aks", Service: "api"}}, "azure", ""},
+		{targetFlags{ecs: ecs.Target{Cluster: "aks", Service: "api"}}, "azure", "resource group"},
+		{targetFlags{target: "k8s", ecs: ecs.Target{Service: "api"}}, "aws", "needs --context"},
+		{targetFlags{target: "k8s", ecs: ecs.Target{Service: "api"}, kube: kubernetes.Scope{Context: "minikube"}}, "generic", ""},
+		{targetFlags{target: "k8s", ecs: ecs.Target{Cluster: "c", Service: "api"}}, "generic", "can't fetch cluster credentials"},
 	}
 	for i, tt := range tests {
 		_, err := tt.tf.resolve(tt.provider)

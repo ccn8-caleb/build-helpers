@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ccn8-caleb/build-helpers/internal/execx"
+	"github.com/ccn8-caleb/build-helpers/internal/workload"
 )
 
 // Client runs the Azure CLI for Container Apps. Like ecs.Client, tests
@@ -136,30 +136,21 @@ func (c *Client) UpdateApp(ctx context.Context, group, app string, u Update) (Ap
 	return a, err
 }
 
-// SelectContainer picks the container to update: the one named container,
-// or when that's empty, the only one, or the one named like the app. It
-// returns the container's name and current image. bh always names the
-// container for az, since which one az picks by itself isn't documented.
+// SelectContainer picks the container to update with
+// workload.PickContainer (container, else the only one, else the one named
+// like the app) and returns its name and current image. bh always names
+// the container for az, since which one az picks by itself isn't
+// documented.
 func SelectContainer(containers []Container, container, app string) (name, image string, err error) {
 	names := make([]string, len(containers))
 	for i, ct := range containers {
 		names[i] = ct.Name
 	}
-	pick := func(i int) (string, string, error) { return containers[i].Name, containers[i].Image, nil }
-	switch {
-	case len(containers) == 0:
-		return "", "", fmt.Errorf("the app has no containers")
-	case container != "":
-		if i := slices.Index(names, container); i >= 0 {
-			return pick(i)
-		}
-		return "", "", fmt.Errorf("no container named %q in the app (it has %s)", container, strings.Join(names, ", "))
-	case len(containers) == 1:
-		return pick(0)
-	case slices.Contains(names, app):
-		return pick(slices.Index(names, app))
+	i, err := workload.PickContainer(names, container, app)
+	if err != nil {
+		return "", "", fmt.Errorf("the app: %w", err)
 	}
-	return "", "", fmt.Errorf("the app has %d containers (%s); choose one with --container", len(names), strings.Join(names, ", "))
+	return containers[i].Name, containers[i].Image, nil
 }
 
 // State is where a rollout stands.

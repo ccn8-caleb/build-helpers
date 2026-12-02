@@ -1,7 +1,94 @@
 # Kubernetes helpers
 
-`bh kubernetes` (alias `k8s`) gates deployments on rollouts actually finishing, and catches
-unpinned container images before they ship. Source: `tasks/kubernetes/`.
+`bh kubernetes` (alias `k8s`) deploys new images and waits until they're running, with the reasons
+when they aren't, scales deployments, fetches AKS and EKS credentials, gates on rollouts started
+elsewhere, and catches unpinned container images before they ship. Source: `tasks/kubernetes/`.
+
+## Deploy an image
+
+[`bh kubernetes deploy`](/reference/bh/kubernetes/deploy/) sets the image of one container of a
+deployment and waits for the rollout:
+
+```sh
+bh k8s deploy -n prod -d api -i ghcr.io/acme/api:main__1a2b3c4d-42
+```
+
+**How it works**
+
+1. `kubectl get deployment` reads the pod template's containers.
+2. It picks the container: `--container` (`CONTAINER_NAME`), else the only one, else the one named
+   like the deployment. If none of those applies, it stops before changing anything and lists the
+   containers. This is the same rule as [ECS](ecs.md) and [Container Apps](aca.md).
+3. `kubectl set image deployment/<name> <container>=<image>` starts the rollout.
+4. Unless you pass `--wait=false`, it [waits](#how-waiting-works).
+
+**Output:** `<container>=<image>` on stdout. Progress goes to stderr:
+
+```text
+api: nginx:1.27-alpine -> nginx:1.28-alpine
+api: 1/2 updated, 2 available, 2 old
+api: 2/2 updated, 2 available
+```
+
+### How waiting works
+
+It polls the deployment every 5 seconds and judges it the way `kubectl rollout status` does:
+
+| What the deployment shows | Result |
+| --- | --- |
+| The controller has seen the change, every replica is updated and available, and no old ones are left | Done, exit `0` |
+| The `Progressing` condition is `False` with `ProgressDeadlineExceeded` (the deployment's `progressDeadlineSeconds`, 10 minutes by default) | Failed, exit `1` |
+| The container's image is no longer the one deployed (`kubectl rollout undo`, or another deploy) | Rolled back, exit `1` |
+| A new pod is stuck in `ImagePullBackOff`, `InvalidImageName`, `ErrImageNeverPull`, `CreateContainerConfigError`, `CreateContainerError` or `CrashLoopBackOff` | Failed at once, exit `1` (with `--fail-fast`, the default) |
+| `--timeout` (default `10m`) passes | Gave up, exit `1` |
+
+While waiting, it prints each problem of a **new** pod (one running the new image) as it appears,
+such as a first `ErrImagePull`. Old pods are ignored: they keep serving until the new ones are
+ready. A first `ErrImagePull` is only reported, because kubelet retries it; once retries turn it
+into `ImagePullBackOff`, the deploy fails.
+
+**When it fails,** it lists the new pods' problems and the last 20 log lines of a container that
+crashed (`kubectl logs --previous`), which usually names the cause:
+
+```text
+  pod api-5f47ff6f74-xcjgw, container api: CrashLoopBackOff (last exit code 3, 1 restarts): back-off 10s restarting failed container
+Last logs of api-5f47ff6f74-xcjgw before it exited:
+  starting
+  FATAL: DATABASE_URL not set
+bh kubernetes deploy: api: a new pod is in CrashLoopBackOff (1/2 updated, 2 available, 2 old)
+```
+
+With `--fail-fast=false` it reports problems but waits for the progress deadline or `--timeout`,
+for apps that are expected to restart a few times while they start.
+
+## Scale a deployment
+
+[`bh kubernetes scale --replicas N`](/reference/bh/kubernetes/scale/) sets the replica count and
+waits until exactly `N` are available, or for `0`, until every pod is gone. Unlike Container Apps,
+a deployment at 0 replicas is fully stopped.
+
+## AKS and EKS credentials
+
+[`bh kubernetes kubeconfig`](/reference/bh/kubernetes/kubeconfig/) fetches a managed cluster's
+credentials into a **new** kubeconfig file and prints its path. Your own kubeconfig is never read or
+changed:
+
+```sh
+export KUBECONFIG=$(bh k8s kubeconfig -p azure -g myapp-rg --cluster myapp-aks)
+export KUBECONFIG=$(bh k8s kubeconfig -p aws --cluster myapp-eks --region eu-west-1)
+```
+
+| Provider | Command |
+| --- | --- |
+| `azure` (AKS) | `az aks get-credentials --resource-group <group> --name <cluster> --file <file> --overwrite-existing` |
+| `aws` (EKS) | `aws eks update-kubeconfig --name <cluster> --kubeconfig <file> [--region <region>]` |
+
+**AKS with Microsoft Entra ID sign-in:** for these clusters, `az` writes a kubeconfig that runs
+`kubelogin` in device-code mode, which waits for a person to sign in. When the file mentions
+`kubelogin`, `bh` runs `kubelogin convert-kubeconfig -l azurecli` on it, so `kubectl` uses the
+Azure CLI's existing sign-in instead. `kubelogin` must then be installed in the job.
+
+[`bh release`](release.md) does this itself when it's given a cluster but no kubeconfig context.
 
 ## Wait for rollouts
 
@@ -39,6 +126,16 @@ The command exits `1` if any rollout fails or times out, and `2` if an argument 
 `rollout-wait` lists the live deployments, statefulsets and daemonsets from your cluster. It
 respects any `-n` and `--context` you've already typed, and skips workloads already on the line.
 `-n` and `--context` also complete from the cluster and your kubeconfig.
+
+## Pipeline variables
+
+| Variable | Flag | Used by | Meaning |
+| --- | --- | --- | --- |
+| `CONTAINER_SERVICE` | `--deployment`, `-d` | `deploy`, `scale` | Deployment name |
+| `CONTAINER_NAME` | `--container` | `deploy` | Container to update, for pod templates with several |
+| `KUBE_NAMESPACE` | `--namespace`, `-n` | `deploy`, `scale` | Namespace (default: the context's) |
+| `KUBE_CONTEXT` | `--context` | `deploy`, `scale` | kubeconfig context (default: the current one) |
+| `CONTAINER_CLUSTER`, `CONTAINER_GROUP`, `HOST_PROVIDER` | `--cluster`, `--group`, `--provider` | `kubeconfig` | The AKS or EKS cluster |
 
 ## Lint image references
 

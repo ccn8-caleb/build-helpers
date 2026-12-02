@@ -8,6 +8,24 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.6] — 2026-12-02 — Kubernetes on AKS and EKS
+
+`bh release` now deploys to Kubernetes as well: on AKS and EKS, with credentials fetched for each
+command, or on any cluster through a kubeconfig context. That completes the targets the old
+docker-tools scripts were meant to reach.
+
+### Added
+
+- **`bh kubernetes deploy`** sets a deployment's image and waits for the rollout as
+  `kubectl rollout status` judges it. It fails at once when a new pod can't pull its image or keeps
+  crashing, and prints the crashed container's last log lines. Rollbacks are detected.
+- **`bh kubernetes scale`** sets the replica count and waits for it.
+- **`bh kubernetes kubeconfig`** fetches AKS or EKS credentials into a new kubeconfig file, leaving
+  yours untouched, and switches AKS clusters with Entra ID sign-in to the Azure CLI's sign-in.
+- **`bh release` on Kubernetes:** an Azure registry with a cluster means AKS; `DEPLOY_TARGET=k8s`
+  with a cluster means EKS; `KUBE_CONTEXT` deploys in an existing context. Canary and cleanup scale
+  the deployment, and cleanup stops it fully at 0 replicas.
+
 ## [0.1.5] — 2026-12-02 — Azure Container Apps
 
 `bh release` now deploys to Azure Container Apps as well as Amazon ECS, from the same pipeline
