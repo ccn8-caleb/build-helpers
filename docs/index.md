@@ -17,6 +17,7 @@ bh <group> <command> [flags] [args]
 | [`bh terraform`](/reference/bh/terraform/) | `tf` | Formatting and validation checks, plan summaries and a "no destroys" gate |
 | [`bh kubernetes`](/reference/bh/kubernetes/) | `k8s` | Waiting on rollouts and linting container image references in manifests |
 | [`bh docker`](/reference/bh/docker/) | | Registry login on AWS, Azure, GCP or anywhere, generated image tags, and pushes |
+| [`bh static`](/reference/bh/static/) | `web` | Stamping a static PWA for deployment and checking its version has a changelog entry |
 
 Each helper wraps a chore that pipelines usually do with fragile shell snippets, and gives it clear
 output, consistent [exit codes](#exit-codes) and `--help` text.
@@ -36,6 +37,7 @@ including pipelines:
 ```sh
 go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest    # newest release
 go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.0    # a specific release
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@development  # unreleased work on development
 ```
 
 See [Using bh in GitHub Actions](guides/github-actions.md). The source is at
@@ -85,7 +87,7 @@ have written, so you can preview them.
 
 - **How the helpers work:** what each command does under the hood, with its rules and edge cases:
   [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md),
-  [Docker](helpers/docker.md).
+  [Static sites](helpers/static.md), [Docker](helpers/docker.md).
 - **Guides:** [GitHub Actions workflows](guides/github-actions.md) and [shell completion](guides/shell-completion.md).
 - **Command reference:** every command and flag, generated from the code. Start at [`bh`](/reference/bh/).
 - **Code reference:** every Go package, type and function, generated from the source and its doc

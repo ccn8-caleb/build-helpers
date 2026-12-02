@@ -21,6 +21,9 @@ tools/             repository scripts (release-tag.sh: the release tag and versi
 Each directory under `tasks/` is one group of commands for one tool. New tools get a new
 directory. See [adding commands](adding-commands.md).
 
+Why container releases are built as layered groups in bh rather than a separate tool:
+[decision 001](../decisions/001-ship-containers-with-layered-bh-commands.md).
+
 Every package, function and type below has a page in the [code reference](/code/), generated from
 its doc comments. See [Code reference](code-reference.md) for what's there and the rule that keeps
 it complete.

@@ -9,6 +9,23 @@ flags may still change; see [CHANGELOG.md](CHANGELOG.md). Releases follow
 generated from the code, and a code reference of every Go package generated from its doc comments. Locally, `make docs` serves a live preview on http://localhost:6060, and
 the pages are readable as Markdown in [`docs/`](docs/index.md).
 
+## Install
+
+Needs Go 1.22 or newer. `go install` puts `bh` in `$(go env GOPATH)/bin` (usually `~/go/bin`),
+so make sure that's on your `PATH`.
+
+```sh
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest    # newest release (master)
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.1    # a specific release
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@development  # unreleased work
+bh --version
+```
+
+From a checkout, `make install` does the same, and `make build` writes `bin/bh`. In GitHub
+Actions, see [Using bh in GitHub Actions](docs/guides/github-actions.md).
+
+## Usage
+
 ```
 bh <group> <command> [flags] [args]
 bh --help                    # list groups
@@ -46,6 +63,7 @@ tasks/github/      bh github     (alias: gh)
 tasks/terraform/   bh terraform  (alias: tf)
 tasks/kubernetes/  bh kubernetes (alias: k8s)
 tasks/docker/      bh docker
+tasks/static/      bh static     (alias: web)
 ```
 
 Exit codes: `0` success, `1` the task ran and found a problem (or errored), `2` bad usage.
@@ -66,6 +84,8 @@ Exit codes: `0` success, `1` the task ran and found a problem (or errored), `2` 
 | `bh docker login` | Log in to ECR, ACR, Google registries or any other, detected from the registry host |
 | `bh docker tag-name` | Print a tag (`branch__sha8-build`) that every job in a GitLab or GitHub pipeline agrees on |
 | `bh docker push` | Tag a built image and push it under one or more tags; settings can come from CI variables |
+| `bh static stamp SITE_DIR BUILD` | Versioned asset URLs, build stamp and service worker precache for a static PWA |
+| `bh static version-check` | Fail if the app version has no CHANGELOG.md entry |
 
 Outside GitHub Actions, the `github output/env/summary` commands print to stdout instead.
 
