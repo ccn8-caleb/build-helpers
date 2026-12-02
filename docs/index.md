@@ -18,6 +18,7 @@ bh <group> <command> [flags] [args]
 | [`bh kubernetes`](/reference/bh/kubernetes/) | `k8s` | Waiting on rollouts and linting container image references in manifests |
 | [`bh docker`](/reference/bh/docker/) | | Registry login on AWS, Azure, GCP or anywhere, generated image tags, and pushes |
 | [`bh ecs`](/reference/bh/ecs/) | | Deploy an image to an ECS service and wait for it, with the reasons when it fails; scale services |
+| [`bh aca`](/reference/bh/aca/) | | Deploy an image to an Azure Container App and wait for its revision, with system logs when it fails |
 | [`bh release`](/reference/bh/release/) | | Push, deploy and clean up a container release, configured once through pipeline variables |
 | [`bh static`](/reference/bh/static/) | `web` | Stamping a static PWA for deployment and checking its version has a changelog entry |
 
@@ -92,7 +93,7 @@ have written, so you can preview them.
 - **How the helpers work:** what each command does under the hood, with its rules and edge cases:
   [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md),
   [Static sites](helpers/static.md), [Docker](helpers/docker.md), [ECS](helpers/ecs.md),
-  [Release](helpers/release.md).
+  [Container Apps](helpers/aca.md), [Release](helpers/release.md).
 - **Guides:** [GitHub Actions workflows](guides/github-actions.md), [GitLab CI/CD pipelines](guides/gitlab-ci.md)
   and [shell completion](guides/shell-completion.md).
 - **Command reference:** every command and flag, generated from the code. Start at [`bh`](/reference/bh/).

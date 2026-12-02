@@ -8,6 +8,21 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.5] — 2026-12-02 — Azure Container Apps
+
+`bh release` now deploys to Azure Container Apps as well as Amazon ECS, from the same pipeline
+variables, plus a `CONTAINER_GROUP` for the resource group.
+
+### Added
+
+- **`bh aca`:**
+  - `deploy` updates one container of an app to a new image and waits until the new revision is
+    provisioned, ready and healthy. On failure it prints the revision's system logs.
+  - `scale` sets the minimum replica count; `wait` waits for a revision created elsewhere.
+- **`bh release` on Container Apps:** an Azure registry without a cluster deploys to Container Apps.
+  Canary mode sets the minimum replicas with the image, and back to 0 on failure. `cleanup` scales
+  the app to zero: Container Apps can't fully stop an app, so a request can still start it.
+
 ## [0.1.4] — 2026-12-02 — ECS deploys and bh release
 
 Deploy container images to Amazon ECS and wait until they're running, and run a whole release

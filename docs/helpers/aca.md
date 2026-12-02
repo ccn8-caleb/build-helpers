@@ -1,0 +1,93 @@
+# Azure Container Apps helpers
+
+`bh aca` deploys a new image to an Azure Container App and waits until its new revision is
+running and healthy. When a deploy fails, it shows the revision's system logs, which usually name
+the actual problem. It also sets an app's minimum replica count, which is how pre-environments are
+scaled to zero. Source: `tasks/aca/`.
+
+All three commands call the `az` CLI, which must already be signed in (`az login` with a service
+principal, OIDC with a federated token, or the `azure/login` action) with the right subscription
+selected.
+
+## Deploy an image
+
+[`bh aca deploy`](/reference/bh/aca/deploy/) updates one container of an app to a new image:
+
+```sh
+bh aca deploy -g myapp-rg -a myapp-api -i myregistry.azurecr.io/myapp-api:main__1a2b3c4d-42
+```
+
+**How it works**
+
+1. `az containerapp show` reads the app's containers and current revision.
+2. It picks the container to update: `--container` (`CONTAINER_NAME`), else the only container,
+   else the one named like the app. If none of those applies, it stops before changing anything and
+   lists the containers. `bh` always names the container for `az`, because which container
+   `--image` changes when there are several isn't documented.
+3. `az containerapp update --container-name <c> --image <image>` changes the image, which creates a
+   new revision. In the default single-revision mode, Container Apps moves traffic to it once it's
+   ready and deprovisions the old one.
+4. Unless you pass `--wait=false`, it [waits for the new revision](#how-waiting-works).
+
+If the image is already the one running and nothing else changes, Azure may not create a revision.
+`deploy` then says so and follows the current one.
+
+**Output:** the revision name on stdout. Progress goes to stderr:
+
+```text
+myapp-api: myregistry.azurecr.io/myapp-api:main__0f9e8d7c-41 -> myregistry.azurecr.io/myapp-api:main__1a2b3c4d-42
+myapp-api: new revision myapp-api--x7k2p9q
+myapp-api: revision myapp-api--x7k2p9q: Provisioning, Processing, health None, 0 replicas
+myapp-api: revision myapp-api--x7k2p9q: Provisioned, Running, health Healthy, 1 replicas
+```
+
+## How waiting works
+
+`deploy` (and [`bh aca wait`](/reference/bh/aca/wait/), for revisions created elsewhere) polls the
+app and the revision every 10 seconds. Container Apps has no single "rollout finished" field, so
+`bh` combines the documented ones:
+
+| What Azure shows | Result |
+| --- | --- |
+| Revision `provisioningState` is `Provisioned`, the app's `latestReadyRevisionName` is this revision, and it's neither `Degraded` nor `Unhealthy` | Done, exit `0` |
+| Revision `provisioningState` is `Failed` | Failed, exit `1`, with Azure's `provisioningError` |
+| Revision `runningState` is `Failed`, or the app's `provisioningState` is `Failed` or `Canceled` | Failed, exit `1` |
+| `Degraded` (at least one replica failed) or `Unhealthy` | Still waiting: replicas may still be starting. A crash loop ends at `--timeout` |
+| Anything else, including states the API reference doesn't list | Still waiting |
+| `--timeout` (default `15m`) passes | Gave up, exit `1` |
+
+**When it fails,** it prints the revision's last 30 system log lines
+(`az containerapp logs show --type system --revision <revision>`). That's where Container Apps
+reports image pull failures, failing probes and containers that exit on start.
+
+A revision that is degraded or unhealthy waits until `--timeout` rather than failing at once,
+because those states also appear while replicas are still starting. Choose a `--timeout` that is
+longer than your app's start-up and probe time.
+
+## Scale an app
+
+[`bh aca scale --min-replicas N`](/reference/bh/aca/scale/) sets the app's minimum replica count
+(`az containerapp update --min-replicas N`) and waits until the resulting revision is ready.
+
+```sh
+bh aca scale -g myapp-rg -a myapp-api-prestaging --min-replicas 0
+```
+
+**Container Apps can't fully stop an app.** The maximum replica count can't be 0, there's no stop
+command, and revisions can only be deactivated in multiple-revision mode. The documented way to
+idle an app is a minimum of **0**: it scales to zero when there's no traffic and isn't billed for
+usage while at zero, but a request (or another scale rule) starts it again. Scaling in to zero
+happens after a 300-second cool-down, which `scale` doesn't wait for.
+
+A replica-count change is a revision-scope change, so it creates a new revision.
+
+## Pipeline variables
+
+| Variable | Flag | Meaning |
+| --- | --- | --- |
+| `CONTAINER_GROUP` | `--group`, `-g` | The app's resource group |
+| `CONTAINER_SERVICE` | `--app`, `-a` | The container app's name |
+| `CONTAINER_NAME` | `--container` | Container to update, for apps with several |
+
+These are the same variables [`bh release`](release.md) uses, so one set of pipeline variables
+works for both.

@@ -9,8 +9,8 @@ bh release deploy    # deploy that image to its service and wait until it's runn
 bh release cleanup   # scale a pre-environment back to 0 tasks
 ```
 
-It's a thin layer over the building blocks: [`bh docker`](docker.md) for the image and
-[`bh ecs`](ecs.md) for Amazon ECS. Use those directly when you need something `release` doesn't
+It's a thin layer over the building blocks: [`bh docker`](docker.md) for the image,
+[`bh ecs`](ecs.md) for Amazon ECS and [`bh aca`](aca.md) for Azure Container Apps. Use those directly when you need something `release` doesn't
 do. Source: `tasks/release/`.
 
 It works the same in GitLab CI/CD and GitHub Actions. See the
@@ -21,7 +21,7 @@ It works the same in GitLab CI/CD and GitHub Actions. See the
 | Target | Status | Where it deploys |
 | --- | --- | --- |
 | `ecs` | Supported | An Amazon ECS service |
-| `aca` | Planned | An Azure Container App |
+| `aca` | Supported | An Azure Container App |
 | `k8s` | Planned | A Kubernetes deployment on AKS or EKS |
 
 The target comes from `DEPLOY_TARGET` (`--target`) or, when that's unset, from what the pipeline
@@ -49,9 +49,10 @@ a flag.
 | `TAG` | `--tag`, `-t` | push, deploy | Comma-separated tags. `auto` (the default) is the [generated tag](docker.md#generated-tags). Deploy uses the first |
 | `HOST_PROVIDER` | `--provider`, `-p` | all | Optional check: must match the registry. Picks the target for cleanup when there's no registry |
 | `DEPLOY_TARGET` | `--target` | deploy, cleanup | `ecs`, `aca` or `k8s`; usually [worked out](#deploy-targets) |
-| `CONTAINER_CLUSTER` | `--cluster`, `-c` | deploy, cleanup | ECS cluster |
-| `CONTAINER_SERVICE` | `--service`, `-s` | deploy, cleanup | ECS service |
-| `CONTAINER_NAME` | `--container` | deploy | Container to update, for task definitions with several |
+| `CONTAINER_CLUSTER` | `--cluster`, `-c` | deploy, cleanup | ECS cluster. With an Azure registry, setting it means AKS |
+| `CONTAINER_GROUP` | `--group`, `-g` | deploy, cleanup | Azure resource group, for Container Apps |
+| `CONTAINER_SERVICE` | `--service`, `-s` | deploy, cleanup | ECS service, or container app name |
+| `CONTAINER_NAME` | `--container` | deploy | Container to update, when there are several |
 | `DEPLOYMENT_MODE` | `--mode` | deploy | `stable` (default) or [`canary`](#canary-pre-environments) |
 | `DOCKER_REGISTRY_USERNAME` / `DOCKER_REGISTRY_PASSWORD` | `--username` | push | Only for registries that aren't on a cloud provider |
 
@@ -67,9 +68,12 @@ a profile, or OIDC), so `bh` never handles them. See [Log in to a registry](dock
 ## Deploy
 
 [`bh release deploy`](/reference/bh/release/deploy/) builds the image reference the same way push
-did and deploys it, then waits for the rollout. For ECS that's
-[`bh ecs deploy`](ecs.md#deploy-an-image), including the [wait](ecs.md#how-waiting-works) and the
-stopped-task reasons on failure. It prints the deployed image reference.
+did and deploys it, then waits for the rollout. It prints the deployed image reference.
+
+- **ECS:** [`bh ecs deploy`](ecs.md#deploy-an-image), including the
+  [wait](ecs.md#how-waiting-works) and the stopped-task reasons on failure.
+- **Container Apps:** [`bh aca deploy`](aca.md#deploy-an-image), including the
+  [wait](aca.md#how-waiting-works) and the revision's system logs on failure.
 
 **No tag handoff.** With `TAG=auto`, the deploy job computes the same generated tag the build job
 pushed, because both come from the same pipeline's branch, commit and pipeline number. Nothing
@@ -91,8 +95,15 @@ With `DEPLOYMENT_MODE=canary`, `deploy`:
 3. **if the deploy fails, scales the service back to 0**, so a broken pre-environment doesn't keep
    restarting failing tasks.
 
+On Container Apps, "scaling" is the minimum replica count. It's set in the same update as the image,
+so the new revision starts with replicas whose health can be checked, and it goes back to 0 if the
+deploy fails.
+
 When you're done with it (typically after the real deploy), [`bh release cleanup`](/reference/bh/release/cleanup/)
-scales it to 0 and waits until its tasks have stopped. `cleanup` doesn't need the registry. It
+scales it to 0. On ECS it waits until the tasks have stopped. On Container Apps it sets the minimum
+replicas to 0: the app scales to zero when idle and isn't billed for usage, but a request can still
+start it, because [Container Apps can't fully stop an app](aca.md#scale-an-app). `cleanup` doesn't
+need the registry. It
 works out the target from `DOCKER_REGISTRY_URI` if set, else from `HOST_PROVIDER` or
 `DEPLOY_TARGET`.
 
