@@ -18,7 +18,8 @@ in `bh` when a canary fails, fixed here ([#15](https://github.com/ccn8-caleb/bui
 - **Container Apps: a revision that can't start now fails the deploy.** Container Apps marks a
   revision `ActivationFailed` when it gives up on it (about 10 minutes for a missing image or a
   crashing container). That state isn't in the API reference, so `bh` treated it as still in
-  progress and waited until `--timeout`, then said only "gave up waiting".
+  progress and waited until `--timeout`, then said only "gave up waiting". Failing sooner than
+  Azure's 10 minutes is [#17](https://github.com/ccn8-caleb/build-helpers/issues/17).
 - **Container Apps: system logs on failure.** `bh` asked `az` for one revision's system logs, which
   `az` doesn't support (`--revision not supported for system logs`), so a failed deploy explained
   nothing. It now prints the app's system logs.

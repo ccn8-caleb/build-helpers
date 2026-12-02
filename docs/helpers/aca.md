@@ -69,6 +69,8 @@ retries, because those states also appear while replicas are still starting. In 
 minutes after the deploy, and `deploy` fails then. `ActivationFailed` isn't in the API
 reference's list of running states, but it's what Azure reports. Keep `--timeout` (default
 `15m`) above that, or a bad image ends as "gave up waiting" instead, without Azure's verdict.
+Catching it sooner from the replicas' state, as the Kubernetes wait does from pods, is
+[planned](https://github.com/ccn8-caleb/build-helpers/issues/17).
 
 ## Scale an app
 
