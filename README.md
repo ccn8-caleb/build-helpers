@@ -63,6 +63,8 @@ tasks/github/      bh github     (alias: gh)
 tasks/terraform/   bh terraform  (alias: tf)
 tasks/kubernetes/  bh kubernetes (alias: k8s)
 tasks/docker/      bh docker
+tasks/ecs/         bh ecs
+tasks/release/     bh release    (push, deploy, cleanup from pipeline variables)
 tasks/static/      bh static     (alias: web)
 ```
 
@@ -84,6 +86,9 @@ Exit codes: `0` success, `1` the task ran and found a problem (or errored), `2` 
 | `bh docker login` | Log in to ECR, ACR, Google registries or any other, detected from the registry host |
 | `bh docker tag-name` | Print a tag (`branch__sha8-build`) that every job in a GitLab or GitHub pipeline agrees on |
 | `bh docker push` | Tag a built image and push it under one or more tags; settings can come from CI variables |
+| `bh ecs deploy` | New task definition revision with the image, update the service, wait; shows why tasks stopped on failure |
+| `bh ecs scale` / `bh ecs wait` | Set a service's desired count and wait for it / wait for a rollout started elsewhere |
+| `bh release push\|deploy\|cleanup` | A whole container release (canary pre-environments included) from pipeline variables |
 | `bh static stamp SITE_DIR BUILD` | Versioned asset URLs, build stamp and service worker precache for a static PWA |
 | `bh static version-check` | Fail if the app version has no CHANGELOG.md entry |
 

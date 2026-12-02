@@ -4,8 +4,8 @@
 pipeline agrees on, and pushes built images. It works the same in GitLab CI/CD, GitHub Actions and
 on your machine. Source: `tasks/docker/`.
 
-These are the building blocks for shipping containers. A later release adds `bh release`, which
-runs them together with a deploy step from one set of pipeline variables.
+These are the building blocks for shipping containers. [`bh release`](release.md) runs them
+together with a deploy step, from one set of pipeline variables.
 
 ## Pipeline variables
 
