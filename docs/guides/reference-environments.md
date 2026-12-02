@@ -1,0 +1,160 @@
+# Reference environments and real-cloud tests
+
+`testenv/` holds Terraform templates for small, short-lived environments on AWS and Azure, with
+every deploy target `bh release` supports. An end-to-end test runs real releases against them. Use
+it to check a change to `bh` against the real clouds before releasing it, or as a starting point
+for your own environments.
+
+| Cloud | Template | Creates |
+| --- | --- | --- |
+| AWS | `testenv/aws` | A VPC with public subnets, an ECR repository, an **ECS** Fargate cluster with a service (1 task) and its pre-environment (0 tasks), and an **EKS** cluster with one node |
+| Azure | `testenv/azure` | A resource group, an Azure Container Registry, a **Container Apps** environment with an app (1 replica) and its pre-environment (scaled to zero), and an **AKS** cluster with one node and Microsoft Entra ID sign-in |
+
+The Kubernetes side (a `bh-e2e` namespace with a deployment and its pre-environment) is the same
+manifest on both clusters, `testenv/k8s/app.yaml`. The test applies it after fetching the cluster's
+credentials with [`bh k8s kubeconfig`](../helpers/kubernetes.md#aks-and-eks-credentials).
+
+Every resource is named `bh-e2e…` and tagged `bh-e2e`.
+
+## What the test checks
+
+For each target (ECS, EKS, Container Apps, AKS), the test pushes two images with
+`bh release push`, then runs `bh release` the way a pipeline would, configured only through
+pipeline variables taken from `terraform output`:
+
+1. A canary deploy of a good image to the pre-environment succeeds.
+2. A stable deploy of the same image to the main service succeeds.
+3. A canary deploy of an image that was never pushed fails (exit `1`), and the pre-environment is
+   scaled back to 0.
+4. A canary deploy of an image whose container exits at once fails (exit `1`). On ECS the log shows
+   the container's exit code. On EKS and AKS it shows the container's own last log line.
+5. `bh release cleanup` scales the pre-environment back to 0.
+
+The test images are in `testenv/e2e/images/`. Targets you've turned off are skipped, as is a
+whole cloud whose environment isn't up.
+
+## Cost
+
+These create billed resources. Each environment is meant to exist only for a test run, roughly
+30 to 60 minutes. Rough figures, at list prices when this was written (check current pricing):
+
+| Resource | Roughly |
+| --- | --- |
+| EKS control plane | $0.10 an hour |
+| EKS node (`t3.medium`) | $0.04 an hour |
+| AKS control plane (free tier) | $0 |
+| AKS node (`Standard_B2s`) | $0.04 an hour |
+| ECS Fargate tasks, Container Apps, registries, public IPs | Cents a run |
+
+A run of both clouds should cost a few dollars. An environment left running costs about
+**$100 a month** on AWS and **$30 a month** on Azure, so always destroy it. To skip the
+Kubernetes clusters, set `enable_eks = false` or `enable_aks = false` (for example
+`TF_VAR_enable_eks=false make e2e-aws`).
+
+No NAT gateways or load balancers are created. Tasks and nodes get public IP addresses to reach
+their registries, and security groups allow no inbound traffic.
+
+## Running from your machine
+
+**You need:** Go, Terraform 1.9 or later, Docker, and `kubectl`. For AWS, the `aws` CLI signed in
+with an identity that can create these resources. For Azure, the `az` CLI signed in, plus
+`kubelogin` (`az aks install-cli` installs it).
+
+```sh
+make e2e-aws       # create testenv/aws, run the tests, destroy it
+make e2e-azure     # the same for testenv/azure
+```
+
+`make e2e-<cloud>` always destroys the environment at the end, even when the tests fail, and says
+so loudly if destroying fails. To keep an environment up while you work on `bh`:
+
+```sh
+make testenv-aws-up       # create it (EKS takes about 15 minutes)
+make e2e-aws-test         # run the tests; repeat as often as you like
+make testenv-aws-down     # destroy it
+```
+
+Settings are Terraform variables (`variables.tf` in each template). Set them with `TF_VAR_…`, for
+example `TF_VAR_region=eu-west-1` or `TF_VAR_location=westeurope`. The Terraform state is a local
+file in the template's directory, ignored by git.
+
+## Running from GitHub Actions
+
+The **End-to-end tests (real clouds)** workflow (`.github/workflows/e2e.yml`) does the same from
+the Actions tab: choose `aws`, `azure` or `both`, and optionally a branch to test. It creates the
+environment, tests, and destroys it in a final step that runs even if the tests fail, time out or
+are cancelled.
+
+It signs in to both clouds through OIDC, so GitHub stores no cloud secrets, only IDs. That needs a
+one-time setup per cloud.
+
+**1. Create the `e2e` environment** in the repository (Settings → Environments). Only jobs in it
+can use the cloud identities. You can add required reviewers so a run needs approval.
+
+```sh
+gh api -X PUT repos/ccn8-caleb/build-helpers/environments/e2e
+```
+
+**2. AWS:** apply `testenv/bootstrap/aws` once, as an administrator. It creates the GitHub OIDC
+provider (set `create_oidc_provider = false` if the account already has one) and a role that only
+jobs in the `e2e` environment can assume. The role can manage VPC, ECR, ECS, EKS and logs, and IAM
+only for roles named `bh-e2e-*`.
+
+```sh
+terraform -chdir=testenv/bootstrap/aws init
+terraform -chdir=testenv/bootstrap/aws apply
+gh variable set E2E_AWS_ROLE_ARN --body "$(terraform -chdir=testenv/bootstrap/aws output -raw E2E_AWS_ROLE_ARN)"
+```
+
+**3. Azure:** apply `testenv/bootstrap/azure` once, signed in as someone who can create app
+registrations and assign roles on the subscription. It creates an app registration with a
+federated credential for the `e2e` environment. The app gets Contributor on the subscription, plus
+the right to assign **only** `AcrPull` and `Azure Kubernetes Service RBAC Cluster Admin`, enforced
+by a condition on the role assignment, so it can't grant anyone anything else.
+
+```sh
+terraform -chdir=testenv/bootstrap/azure init
+terraform -chdir=testenv/bootstrap/azure apply
+for v in E2E_AZURE_CLIENT_ID E2E_AZURE_TENANT_ID E2E_AZURE_SUBSCRIPTION_ID; do
+  gh variable set $v --body "$(terraform -chdir=testenv/bootstrap/azure output -raw $v)"
+done
+```
+
+Optional repository variables: `E2E_AWS_REGION` (default `us-east-1`) and `E2E_AZURE_LOCATION`
+(default `eastus`).
+
+The bootstrap state stays wherever you applied it. Keep it, since it's how you'd change or remove
+the identities later.
+
+## If an environment is left behind
+
+If a run dies before its destroy step (a runner lost mid-run, a destroy that fails), the resources
+keep running, and on GitHub the Terraform state is gone with the runner. Find them by their tag:
+
+```sh
+# AWS: everything tagged bh-e2e, in the test region
+aws resourcegroupstaggingapi get-resources --tag-filters Key=bh-e2e \
+  --query 'ResourceTagMappingList[].ResourceARN' --output text
+
+# Azure: everything is in one resource group, and deleting it deletes them all
+az group delete --name bh-e2e-rg --yes
+```
+
+On AWS, delete the EKS node group before the cluster, and the ECS services before the cluster. If
+the state file still exists (a local run), `make testenv-aws-down` is easier.
+
+## Using the templates for your own environments
+
+The templates are deliberately small: one of everything, public subnets, no load balancers or
+autoscaling. They show what `bh release` expects of a target:
+
+- **ECS:** a service with the deployment circuit breaker on, so `bh` sees failed rollouts at once
+  (`deployment_circuit_breaker`). Terraform ignores the service's task definition and desired
+  count, which `bh` changes.
+- **Container Apps:** single-revision mode, ingress (which gives revisions a health signal), and a
+  registry identity instead of passwords. Terraform ignores the template, which `bh` changes.
+- **AKS and EKS:** whoever runs the pipeline needs to be able to change deployments in the
+  namespace. On AKS with Entra ID, jobs need `kubelogin`.
+
+Each template also outputs the [pipeline variables](../helpers/release.md#pipeline-variables) for
+its environment, so `terraform output` shows what to set in your pipeline.

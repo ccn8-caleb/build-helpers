@@ -1,0 +1,7 @@
+# Terraform working files and state. State is local and short-lived: each
+# environment is created, tested against and destroyed in one run.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log

@@ -134,4 +134,10 @@ make check   # go vet + go test
 make build   # bin/bh (bh --version shows the version and commit)
 make docs    # documentation site on http://localhost:6060
 make docs-export  # static site in _site/, as deployed
+make testenv-check  # terraform fmt/validate of the reference environments
+make e2e-aws        # real-cloud test: create testenv/aws, run bh release, destroy (billed!)
 ```
+
+`testenv/` holds Terraform for short-lived AWS and Azure environments with every `bh release`
+target, and the end-to-end tests that run against them. See
+[reference environments](docs/guides/reference-environments.md).

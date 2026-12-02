@@ -1,0 +1,115 @@
+# End-to-end tests against real clouds: create a reference environment
+# (testenv/aws or testenv/azure), run bh release against every deploy
+# target in it, and always destroy it. Started by hand only, because it
+# creates billed resources and takes 30-60 minutes.
+#
+# Cloud access is through OIDC, with no stored secrets: the jobs run in the
+# "e2e" environment, which the one-time bootstrap (testenv/bootstrap/)
+# trusts. Setup: docs/guides/reference-environments.md#running-from-github-actions
+name: End-to-end tests (real clouds)
+
+on:
+  workflow_dispatch:
+    inputs:
+      cloud:
+        description: Which cloud's reference environment to test
+        type: choice
+        options: [aws, azure, both]
+        default: both
+      ref:
+        description: bh commit or branch to test (default the one the workflow runs from)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  aws:
+    if: inputs.cloud == 'aws' || inputs.cloud == 'both'
+    runs-on: ubuntu-latest
+    environment: e2e
+    timeout-minutes: 150 # create ~15, test up to 90, destroy ~15
+    # One run per cloud at a time: they share resource names.
+    concurrency: { group: e2e-aws, cancel-in-progress: false }
+    permissions:
+      contents: read
+      id-token: write # OIDC to AWS
+    env:
+      TF_VAR_region: ${{ vars.E2E_AWS_REGION || 'us-east-1' }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ inputs.ref }}" }
+      - uses: actions/setup-go@v7
+        with: { go-version: stable }
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.E2E_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.E2E_AWS_REGION || 'us-east-1' }}
+          role-duration-seconds: 10800
+      # Separate steps, so destroy runs even when the tests fail, time out
+      # or the run is cancelled: the terraform state only lives on this
+      # runner, and resources left behind keep costing money.
+      - name: Create the environment
+        run: make testenv-aws-up
+      - name: Test
+        timeout-minutes: 90
+        run: make e2e-aws-test
+      - name: Destroy the environment
+        if: always()
+        run: make testenv-aws-down
+
+  azure:
+    if: inputs.cloud == 'azure' || inputs.cloud == 'both'
+    runs-on: ubuntu-latest
+    environment: e2e
+    timeout-minutes: 150 # create ~15, test up to 90, destroy ~15
+    concurrency: { group: e2e-azure, cancel-in-progress: false }
+    permissions:
+      contents: read
+      id-token: write # OIDC to Azure
+    env:
+      # Terraform's azurerm provider signs in with the same OIDC token.
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.E2E_AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.E2E_AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.E2E_AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_location: ${{ vars.E2E_AZURE_LOCATION || 'eastus' }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ inputs.ref }}" }
+      - uses: actions/setup-go@v7
+        with: { go-version: stable }
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.E2E_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.E2E_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.E2E_AZURE_SUBSCRIPTION_ID }}
+      # AKS uses Entra ID sign-in, so kubectl needs kubelogin.
+      - uses: azure/use-kubelogin@v1
+        with: { kubelogin-version: latest }
+      # Separate steps, so destroy runs even when the tests fail, time out
+      # or the run is cancelled: the terraform state only lives on this
+      # runner, and resources left behind keep costing money.
+      - name: Create the environment
+        run: make testenv-azure-up
+      # An OIDC az sign-in can't refresh itself and its token lasts about an
+      # hour; creating AKS takes a while, so sign in afresh for the tests.
+      # (Terraform needs no such step: with ARM_USE_OIDC it gets a new token
+      # on every call.)
+      - name: Sign in again for the tests
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.E2E_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.E2E_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.E2E_AZURE_SUBSCRIPTION_ID }}
+      - name: Test
+        timeout-minutes: 90
+        run: make e2e-azure-test
+      - name: Destroy the environment
+        if: always()
+        run: make testenv-azure-down

@@ -1,7 +1,11 @@
 GO      ?= go
 BIN     ?= bin/bh
+TF      ?= terraform
+# The e2e runs create EKS or AKS (10-15 minutes) and wait out failing
+# rollouts, so they get a long timeout.
+E2E_TIMEOUT ?= 150m
 
-.PHONY: build test vet fmt check install clean docs docs-export
+.PHONY: build test vet fmt check install clean docs docs-export testenv-check
 
 build:
 	$(GO) build -trimpath -ldflags "-s -w" -o $(BIN) ./cmd/bh
@@ -29,3 +33,34 @@ docs-export:
 
 clean:
 	rm -rf bin _site
+
+# Reference environments (testenv/, docs/guides/reference-environments.md).
+# testenv-check needs terraform but no cloud access; the rest need a cloud
+# sign-in and create real, billed resources.
+
+testenv-check:
+	$(GO) run ./cmd/bh tf fmt-check testenv
+	$(GO) run ./cmd/bh tf validate-all testenv
+	$(GO) vet -tags e2e ./testenv/e2e
+
+# make testenv-aws-up / testenv-azure-up: create an environment.
+testenv-%-up:
+	$(TF) -chdir=testenv/$* init -input=false
+	$(TF) -chdir=testenv/$* apply -input=false -auto-approve
+
+# make testenv-aws-down / testenv-azure-down: destroy it.
+testenv-%-down:
+	$(TF) -chdir=testenv/$* init -input=false
+	$(TF) -chdir=testenv/$* destroy -input=false -auto-approve
+
+# make e2e-aws-test / e2e-azure-test: run the tests against an environment
+# that's already up.
+e2e-%-test:
+	$(GO) test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) -v -run 'Test(?i:$*)$$' ./testenv/e2e
+
+# make e2e-aws / e2e-azure: create, test and always destroy.
+e2e-%:
+	@$(MAKE) testenv-$*-up; status=$$?; \
+	if [ $$status -eq 0 ]; then $(MAKE) e2e-$*-test; status=$$?; fi; \
+	$(MAKE) testenv-$*-down || { echo "DESTROY FAILED: resources may be left running. Run: make testenv-$*-down"; status=1; }; \
+	exit $$status
