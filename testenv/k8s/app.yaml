@@ -1,0 +1,60 @@
+# The Kubernetes side of the reference environments, applied by the e2e
+# runner to both AKS and EKS after it fetches credentials with
+# `bh k8s kubeconfig`: the same workload on both clouds.
+#
+# bh-e2e-app is the "real" deployment (1 replica); bh-e2e-app-pre is its
+# pre-environment, idle at 0 replicas until a canary deploy.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bh-e2e
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bh-e2e-app
+  namespace: bh-e2e
+spec:
+  replicas: 1
+  progressDeadlineSeconds: 300
+  selector:
+    matchLabels: {app: bh-e2e-app}
+  template:
+    metadata:
+      labels: {app: bh-e2e-app}
+    spec:
+      containers:
+        - name: bh-e2e-app
+          image: public.ecr.aws/nginx/nginx:stable-alpine
+          ports: [{containerPort: 80}]
+          readinessProbe:
+            httpGet: {path: /, port: 80}
+            periodSeconds: 3
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 128Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bh-e2e-app-pre
+  namespace: bh-e2e
+spec:
+  replicas: 0
+  progressDeadlineSeconds: 300
+  selector:
+    matchLabels: {app: bh-e2e-app-pre}
+  template:
+    metadata:
+      labels: {app: bh-e2e-app-pre}
+    spec:
+      containers:
+        - name: bh-e2e-app
+          image: public.ecr.aws/nginx/nginx:stable-alpine
+          ports: [{containerPort: 80}]
+          readinessProbe:
+            httpGet: {path: /, port: 80}
+            periodSeconds: 3
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 128Mi}

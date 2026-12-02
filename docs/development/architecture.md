@@ -18,6 +18,7 @@ tasks/docker/      bh docker
 tasks/ecs/         bh ecs
 tasks/aca/         bh aca
 tasks/release/     bh release: push, deploy and cleanup, built from the groups above
+testenv/           reference environments (Terraform for AWS and Azure) and the real-cloud e2e tests
 docs/              hand-written pages for this site
 tools/             repository scripts (release-tag.sh: the release tag and version gate)
 ```
