@@ -173,7 +173,7 @@ variables:
 build:
   # A runner or image with docker, the aws CLI and Go.
   script:
-    - go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.2
+    - go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.3
     - docker compose build
     - bh docker push --login            # AWS_ACCESS_KEY_ID etc. come from CI/CD variables
 ```
