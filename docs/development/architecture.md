@@ -9,6 +9,7 @@ internal/app/      assembles the root command from every task group
 internal/version/  the release version and build details (bh --version)
 internal/cli/      shared conventions: groups, exit codes, arg validation, completion helpers
 internal/execx/    running external tools (terraform, kubectl, ...)
+internal/workload/ rules shared by the deploy targets (which container a deploy updates)
 internal/ci/       which CI system is running: branch, commit and pipeline number on GitLab or GitHub
 tasks/github/      bh github     (alias gh)
 tasks/terraform/   bh terraform  (alias tf)
@@ -25,10 +26,11 @@ Each directory under `tasks/` is one group of commands for one tool. New tools g
 directory. See [adding commands](adding-commands.md).
 
 `tasks/release` is the exception: it has no tool of its own, and composes the building-block groups
-(`docker`, `ecs`, `aca`) into a pipeline workflow driven by environment variables. Keep it thin: logic
+(`docker`, `ecs`, `aca`, `kubernetes`) into a pipeline workflow driven by environment variables. Keep it thin: logic
 belongs in the building blocks, where it's usable on its own, and `release` only decides which to
 call. Building blocks export what it needs (`docker.ImageFlags`, `docker.NewPushCmd`, `ecs.Client`,
-`ecs.AddTargetFlags`, `aca.Client`, `aca.AddGroupFlag`).
+`ecs.AddTargetFlags`, `aca.Client`, `aca.AddGroupFlag`, `kubernetes.Client`, `kubernetes.FetchCredentials`).
+Rules the deploy targets share, like which container a deploy updates, live in `internal/workload`.
 
 Why container releases are built as layered groups in bh rather than a separate tool:
 [decision 001](../decisions/001-ship-containers-with-layered-bh-commands.md).

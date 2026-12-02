@@ -10,7 +10,8 @@ bh release cleanup   # scale a pre-environment back to 0 tasks
 ```
 
 It's a thin layer over the building blocks: [`bh docker`](docker.md) for the image,
-[`bh ecs`](ecs.md) for Amazon ECS and [`bh aca`](aca.md) for Azure Container Apps. Use those directly when you need something `release` doesn't
+[`bh ecs`](ecs.md) for Amazon ECS, [`bh aca`](aca.md) for Azure Container Apps and
+[`bh kubernetes`](kubernetes.md) for Kubernetes. Use those directly when you need something `release` doesn't
 do. Source: `tasks/release/`.
 
 It works the same in GitLab CI/CD and GitHub Actions. See the
@@ -22,19 +23,25 @@ It works the same in GitLab CI/CD and GitHub Actions. See the
 | --- | --- | --- |
 | `ecs` | Supported | An Amazon ECS service |
 | `aca` | Supported | An Azure Container App |
-| `k8s` | Planned | A Kubernetes deployment on AKS or EKS |
+| `k8s` | Supported | A Kubernetes deployment: on AKS or EKS, or any cluster in a kubeconfig context |
 
 The target comes from `DEPLOY_TARGET` (`--target`) or, when that's unset, from what the pipeline
 already sets:
 
 | Registry | `CONTAINER_CLUSTER` | Target |
 | --- | --- | --- |
+| Any, with `KUBE_CONTEXT` set | any | `k8s`, in that context |
 | Amazon ECR | any | `ecs` (EKS needs `DEPLOY_TARGET=k8s`: both have a cluster and a service) |
 | Azure Container Registry | set | `k8s` (AKS) |
 | Azure Container Registry | not set | `aca` |
 | Anything else (ghcr.io, Docker Hub, …) | any | Set `DEPLOY_TARGET` |
 
-A planned target is a usage error (exit `2`) until it's released.
+**Kubernetes credentials.** With `KUBE_CONTEXT` set, `bh` uses that context from the job's
+kubeconfig, which suits runners that already have cluster access. Without one, it fetches the AKS or
+EKS cluster's credentials (`CONTAINER_CLUSTER`, plus `CONTAINER_GROUP` for AKS) into a temporary
+kubeconfig, used only for this command and deleted afterwards. See
+[AKS and EKS credentials](kubernetes.md#aks-and-eks-credentials). For EKS the region comes from the
+ECR registry unless `--region` is set.
 
 ## Pipeline variables
 
@@ -49,9 +56,11 @@ a flag.
 | `TAG` | `--tag`, `-t` | push, deploy | Comma-separated tags. `auto` (the default) is the [generated tag](docker.md#generated-tags). Deploy uses the first |
 | `HOST_PROVIDER` | `--provider`, `-p` | all | Optional check: must match the registry. Picks the target for cleanup when there's no registry |
 | `DEPLOY_TARGET` | `--target` | deploy, cleanup | `ecs`, `aca` or `k8s`; usually [worked out](#deploy-targets) |
-| `CONTAINER_CLUSTER` | `--cluster`, `-c` | deploy, cleanup | ECS cluster. With an Azure registry, setting it means AKS |
-| `CONTAINER_GROUP` | `--group`, `-g` | deploy, cleanup | Azure resource group, for Container Apps |
-| `CONTAINER_SERVICE` | `--service`, `-s` | deploy, cleanup | ECS service, or container app name |
+| `CONTAINER_CLUSTER` | `--cluster`, `-c` | deploy, cleanup | ECS, AKS or EKS cluster. With an Azure registry, setting it means AKS |
+| `CONTAINER_GROUP` | `--group`, `-g` | deploy, cleanup | Azure resource group, for Container Apps and AKS |
+| `CONTAINER_SERVICE` | `--service`, `-s` | deploy, cleanup | ECS service, container app or Kubernetes deployment name |
+| `KUBE_CONTEXT` | `--context` | deploy, cleanup | kubeconfig context to deploy in; setting it means `k8s` |
+| `KUBE_NAMESPACE` | `--namespace` | deploy, cleanup | Kubernetes namespace (default: the context's) |
 | `CONTAINER_NAME` | `--container` | deploy | Container to update, when there are several |
 | `DEPLOYMENT_MODE` | `--mode` | deploy | `stable` (default) or [`canary`](#canary-pre-environments) |
 | `DOCKER_REGISTRY_USERNAME` / `DOCKER_REGISTRY_PASSWORD` | `--username` | push | Only for registries that aren't on a cloud provider |
@@ -74,6 +83,9 @@ did and deploys it, then waits for the rollout. It prints the deployed image ref
   [wait](ecs.md#how-waiting-works) and the stopped-task reasons on failure.
 - **Container Apps:** [`bh aca deploy`](aca.md#deploy-an-image), including the
   [wait](aca.md#how-waiting-works) and the revision's system logs on failure.
+- **Kubernetes:** [`bh kubernetes deploy`](kubernetes.md#deploy-an-image), including the
+  [wait](kubernetes.md#how-waiting-works), failing fast on pods that can't pull their image or keep
+  crashing, with the crashed container's last logs.
 
 **No tag handoff.** With `TAG=auto`, the deploy job computes the same generated tag the build job
 pushed, because both come from the same pipeline's branch, commit and pipeline number. Nothing
@@ -100,7 +112,7 @@ so the new revision starts with replicas whose health can be checked, and it goe
 deploy fails.
 
 When you're done with it (typically after the real deploy), [`bh release cleanup`](/reference/bh/release/cleanup/)
-scales it to 0. On ECS it waits until the tasks have stopped. On Container Apps it sets the minimum
+scales it to 0. On ECS and Kubernetes it waits until the tasks or pods have stopped. On Container Apps it sets the minimum
 replicas to 0: the app scales to zero when idle and isn't billed for usage, but a request can still
 start it, because [Container Apps can't fully stop an app](aca.md#scale-an-app). `cleanup` doesn't
 need the registry. It

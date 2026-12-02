@@ -2,7 +2,9 @@
 // pipeline in three steps (push, deploy, cleanup), configured once through
 // pipeline variables. It's a thin layer over the building-block groups:
 // [docker.NewPushCmd] and [docker.ImageFlags] for the image, [ecs.Client]
-// for Amazon ECS, [aca.Client] for Azure Container Apps.
+// for Amazon ECS, [aca.Client] for Azure Container Apps, and
+// [kubernetes.Client] with [kubernetes.FetchCredentials] for Kubernetes
+// (AKS, EKS, or any cluster in a kubeconfig context).
 //
 // [ResolveTarget] decides where an image is deployed from the settings a
 // pipeline already has, so most pipelines never set DEPLOY_TARGET.
@@ -12,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +25,7 @@ import (
 	"github.com/ccn8-caleb/build-helpers/tasks/aca"
 	"github.com/ccn8-caleb/build-helpers/tasks/docker"
 	"github.com/ccn8-caleb/build-helpers/tasks/ecs"
+	"github.com/ccn8-caleb/build-helpers/tasks/kubernetes"
 )
 
 // Command returns the `bh release` command group.
@@ -44,18 +48,22 @@ const (
 var Targets = []string{TargetECS, TargetACA, TargetK8s}
 
 // supported are the targets this release can deploy to.
-var supported = []string{TargetECS, TargetACA}
+var supported = []string{TargetECS, TargetACA, TargetK8s}
 
-// ResolveTarget decides where to deploy. An explicit target wins.
-// Otherwise AWS means ECS (EKS needs DEPLOY_TARGET=k8s, since both have a
-// cluster and a service), and Azure means AKS when a cluster is set and
-// Container Apps when not.
-func ResolveTarget(target, provider, cluster string) (string, error) {
+// ResolveTarget decides where to deploy. An explicit target wins. A
+// kubeconfig context means Kubernetes. Otherwise AWS means ECS (EKS needs
+// DEPLOY_TARGET=k8s or a context, since both have a cluster and a
+// service), and Azure means AKS when a cluster is set and Container Apps
+// when not.
+func ResolveTarget(target, provider, cluster, kubeContext string) (string, error) {
 	if target != "" {
 		if !slices.Contains(Targets, target) {
 			return "", fmt.Errorf("unknown deploy target %q (want one of %s)", target, strings.Join(Targets, ", "))
 		}
 		return target, nil
+	}
+	if kubeContext != "" {
+		return TargetK8s, nil
 	}
 	switch provider {
 	case docker.ProviderAWS:
@@ -80,16 +88,18 @@ const (
 type targetFlags struct {
 	ecs       ecs.Target // cluster, service (the app, on Container Apps), region, timeout
 	group     string     // Azure resource group
+	kube      kubernetes.Scope
 	container string
 	target    string
 }
 
 func (f *targetFlags) register(cmd *cobra.Command) {
 	ecs.AddTargetFlags(cmd, &f.ecs)
-	cmd.Flags().Lookup("service").Usage = "ECS service, or container app name (env CONTAINER_SERVICE)"
-	cmd.Flags().Lookup("cluster").Usage = "ECS cluster; with an Azure registry, setting it means AKS (env CONTAINER_CLUSTER)"
-	cmd.Flags().Lookup("region").Usage = "AWS region, for ECS (default: the aws CLI's configuration)"
+	cmd.Flags().Lookup("service").Usage = "ECS service, container app or Kubernetes deployment name (env CONTAINER_SERVICE)"
+	cmd.Flags().Lookup("cluster").Usage = "ECS, AKS or EKS cluster; with an Azure registry, setting it means AKS (env CONTAINER_CLUSTER)"
+	cmd.Flags().Lookup("region").Usage = "AWS region, for ECS and EKS (default: the registry's, else the aws CLI's configuration)"
 	aca.AddGroupFlag(cmd, &f.group)
+	kubernetes.AddScopeFlags(cmd, &f.kube, false)
 	ecs.AddContainerFlag(cmd, &f.container)
 	cmd.Flags().StringVar(&f.target, "target", "", "where to deploy: ecs, aca or k8s (default: worked out from the registry and cluster)")
 	cli.FlagEnv(cmd, "target", "DEPLOY_TARGET")
@@ -98,7 +108,7 @@ func (f *targetFlags) register(cmd *cobra.Command) {
 
 // resolve picks the target and checks it has what it needs.
 func (f *targetFlags) resolve(provider string) (string, error) {
-	target, err := ResolveTarget(f.target, provider, f.ecs.Cluster)
+	target, err := ResolveTarget(f.target, provider, f.ecs.Cluster, f.kube.Context)
 	if err != nil {
 		return "", cli.Usagef("%v", err)
 	}
@@ -114,8 +124,48 @@ func (f *targetFlags) resolve(provider string) (string, error) {
 		if f.group == "" || f.ecs.Service == "" {
 			return "", cli.Usagef("a Container Apps deploy needs --group (CONTAINER_GROUP) and --service (CONTAINER_SERVICE), the app name")
 		}
+	case TargetK8s:
+		if f.ecs.Service == "" {
+			return "", cli.Usagef("a Kubernetes deploy needs --service (CONTAINER_SERVICE), the deployment name")
+		}
+		if f.kube.Context == "" {
+			if f.ecs.Cluster == "" {
+				return "", cli.Usagef("a Kubernetes deploy needs --context (KUBE_CONTEXT), or --cluster (CONTAINER_CLUSTER) for bh to fetch AKS or EKS credentials")
+			}
+			if _, err := kubernetes.CredentialsCommand(f.cluster(provider, ""), "x"); err != nil {
+				return "", cli.Usagef("%v", err)
+			}
+		}
 	}
 	return target, nil
+}
+
+func (f *targetFlags) cluster(provider, registryRegion string) kubernetes.Cluster {
+	region := f.ecs.Region
+	if region == "" {
+		region = registryRegion
+	}
+	return kubernetes.Cluster{Provider: provider, Name: f.ecs.Cluster, Group: f.group, Region: region}
+}
+
+// kubeClient returns a kubectl client for the deployment's cluster: the
+// kubeconfig context when one is set, or else a temporary kubeconfig with
+// the AKS or EKS cluster's credentials, which done removes.
+func (f *targetFlags) kubeClient(ctx context.Context, provider, registryRegion string, log io.Writer) (c *kubernetes.Client, done func(), err error) {
+	done = func() {}
+	kubeconfig := ""
+	if f.kube.Context == "" {
+		dir, err := os.MkdirTemp("", "bh-kubeconfig-")
+		if err != nil {
+			return nil, done, err
+		}
+		done = func() { os.RemoveAll(dir) }
+		if kubeconfig, err = kubernetes.FetchCredentials(ctx, f.cluster(provider, registryRegion), dir, log); err != nil {
+			done()
+			return nil, func() {}, cli.Failf("%v", err)
+		}
+	}
+	return kubernetes.NewClient(kubeconfig, f.kube.Context, f.kube.Namespace, log), done, nil
 }
 
 func pushCmd() *cobra.Command {
@@ -146,9 +196,10 @@ func deployCmd() *cobra.Command {
 			"reference is built the same way 'bh release push' built it, so with TAG=auto a deploy job\n" +
 			"computes the same generated tag the build job pushed, without passing it along. With\n" +
 			"several tags, the first is deployed.\n\n" +
-			"The target comes from --target (DEPLOY_TARGET) or, when unset, from the registry: AWS\n" +
-			"deploys to ECS, Azure to Container Apps (or to AKS when a cluster is set, which is\n" +
-			"planned, as are other Kubernetes targets).\n\n" +
+			"The target comes from --target (DEPLOY_TARGET) or, when unset: Kubernetes if --context\n" +
+			"(KUBE_CONTEXT) is set, else from the registry. AWS deploys to ECS; Azure to AKS when\n" +
+			"--cluster is set, Container Apps when not. For AKS and EKS without a context, bh fetches\n" +
+			"the cluster's credentials into a temporary kubeconfig.\n\n" +
 			"With --mode canary (DEPLOYMENT_MODE=canary), the service is treated as a pre-environment\n" +
 			"that sits at 0 tasks: it's scaled to --canary-count first, and back to 0 if the deploy\n" +
 			"fails. 'bh release cleanup' scales it to 0 when you're done with it. On Container Apps\n" +
@@ -174,8 +225,16 @@ func deployCmd() *cobra.Command {
 			}
 			ctx, cancel := context.WithTimeout(ctx, tf.ecs.Timeout)
 			defer cancel()
-			if target == TargetACA {
+			switch target {
+			case TargetACA:
 				return deployACA(ctx, cmd.OutOrStdout(), aca.NewClient(cmd.ErrOrStderr()), tf, image.Ref(), mode, canaryCount, wait)
+			case TargetK8s:
+				c, done, err := tf.kubeClient(ctx, image.Registry.Provider, image.Registry.Region, cmd.ErrOrStderr())
+				if err != nil {
+					return err
+				}
+				defer done()
+				return deployK8s(ctx, cmd.OutOrStdout(), c, tf, image.Ref(), mode, canaryCount, wait)
 			}
 			return deployECS(ctx, cmd.OutOrStdout(), ecs.NewClient(tf.ecs.Region, cmd.ErrOrStderr()), tf, image.Ref(), mode, canaryCount, wait)
 		},
@@ -248,6 +307,30 @@ func deployACA(ctx context.Context, out io.Writer, c *aca.Client, tf targetFlags
 	return nil
 }
 
+// deployK8s deploys ref to the Kubernetes deployment, handling canary
+// mode: scaled to canaryCount before the image changes, back to 0 if the
+// rollout fails.
+func deployK8s(ctx context.Context, out io.Writer, c *kubernetes.Client, tf targetFlags, ref, mode string, canaryCount int, wait bool) error {
+	name := tf.ecs.Service
+	var replicas *int
+	if mode == ModeCanary {
+		replicas = &canaryCount
+	}
+	if _, err := c.Deploy(ctx, name, tf.container, ref, replicas, wait); err != nil {
+		if mode == ModeCanary {
+			down, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			fmt.Fprintf(c.Log, "%s: canary failed, scaling back to 0\n", name)
+			if serr := c.Scale(down, name, 0, false); serr != nil {
+				fmt.Fprintf(c.Log, "%s: scaling back to 0 failed too: %v\n", name, serr)
+			}
+		}
+		return cli.Failf("%v", err)
+	}
+	fmt.Fprintln(out, ref)
+	return nil
+}
+
 func cleanupCmd() *cobra.Command {
 	var (
 		tf       targetFlags
@@ -257,8 +340,8 @@ func cleanupCmd() *cobra.Command {
 		Use:   "cleanup",
 		Short: "Scale a pre-environment back to 0 tasks",
 		Long: "The last release step for pre-environments (pre-staging, pre-production): scale the\n" +
-			"service to 0 so it costs nothing until the next canary deploy. On ECS, waits until its\n" +
-			"tasks have stopped. On Container Apps, sets the minimum replicas to 0: the app scales to\n" +
+			"service to 0 so it costs nothing until the next canary deploy. On ECS and Kubernetes,\n" +
+			"waits until its tasks or pods have stopped. On Container Apps, sets the minimum replicas to 0: the app scales to\n" +
 			"zero when idle and isn't billed for usage, but requests can still start it, since\n" +
 			"Container Apps can't fully stop an app.\n\n" +
 			"The target is chosen as for deploy. No registry is needed, so set --target\n" +
@@ -281,8 +364,19 @@ func cleanupCmd() *cobra.Command {
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), tf.ecs.Timeout)
 			defer cancel()
-			if target == TargetACA {
+			switch target {
+			case TargetACA:
 				if err := aca.NewClient(cmd.ErrOrStderr()).SetMinReplicas(ctx, tf.group, tf.ecs.Service, 0, true); err != nil {
+					return cli.Failf("%v", err)
+				}
+				return nil
+			case TargetK8s:
+				c, done, err := tf.kubeClient(ctx, provider, "", cmd.ErrOrStderr())
+				if err != nil {
+					return err
+				}
+				defer done()
+				if err := c.Scale(ctx, tf.ecs.Service, 0, true); err != nil {
 					return cli.Failf("%v", err)
 				}
 				return nil

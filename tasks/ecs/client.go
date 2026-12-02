@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ccn8-caleb/build-helpers/internal/execx"
+	"github.com/ccn8-caleb/build-helpers/internal/workload"
 )
 
 // Client runs the aws CLI for ECS. Its fields make it testable: tests
@@ -200,45 +201,26 @@ func RegisterInput(td map[string]any) map[string]any {
 }
 
 // SetImage sets the image of one container in a task definition (in
-// place) and returns the image it replaced. container picks the container
-// by name; when empty, the task definition must have exactly one
-// container, or one named like service.
+// place) and returns the image it replaced. The container is chosen by
+// workload.PickContainer: container, else the only one, else the one
+// named like service.
 func SetImage(td map[string]any, container, service, image string) (string, error) {
 	defs, _ := td["containerDefinitions"].([]any)
 	var names []string
-	var match map[string]any
+	var containers []map[string]any
 	for _, d := range defs {
-		def, ok := d.(map[string]any)
-		if !ok {
-			continue
-		}
-		name, _ := def["name"].(string)
-		names = append(names, name)
-		if container != "" && name == container {
-			match = def
+		if def, ok := d.(map[string]any); ok {
+			name, _ := def["name"].(string)
+			names = append(names, name)
+			containers = append(containers, def)
 		}
 	}
-	if len(names) == 0 {
-		return "", fmt.Errorf("the task definition has no containers")
+	i, err := workload.PickContainer(names, container, service)
+	if err != nil {
+		return "", fmt.Errorf("task definition: %w", err)
 	}
-	if container == "" {
-		switch {
-		case len(names) == 1:
-			match = defs[0].(map[string]any)
-			container = names[0]
-		case slices.Contains(names, service):
-			match = defs[slices.Index(names, service)].(map[string]any)
-			container = service
-		default:
-			return "", fmt.Errorf("the task definition has %d containers (%s); choose one with --container",
-				len(names), strings.Join(names, ", "))
-		}
-	}
-	if match == nil {
-		return "", fmt.Errorf("no container named %q in the task definition (it has %s)", container, strings.Join(names, ", "))
-	}
-	prev, _ := match["image"].(string)
-	match["image"] = image
+	prev, _ := containers[i]["image"].(string)
+	containers[i]["image"] = image
 	return prev, nil
 }
 
