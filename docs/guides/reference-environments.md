@@ -39,19 +39,20 @@ whole cloud whose environment isn't up.
 
 ## Cost
 
-These create billed resources. Each environment is meant to exist only for a test run, roughly
-20 to 45 minutes. Rough figures, at list prices when this was written (check current pricing):
+These create billed resources. Each environment is meant to exist only for a test run, from about
+15 minutes (AKS only) to over an hour (Container Apps; see [the timings](#how-long-a-run-takes)).
+Rough figures, at list prices when this was written (check current pricing):
 
 | Resource | Roughly |
 | --- | --- |
 | EKS control plane | $0.10 an hour |
 | EKS node (`t3.medium`) | $0.04 an hour |
 | AKS control plane (free tier) | $0 |
-| AKS node (`Standard_B2s`) | $0.04 an hour |
+| AKS node (`Standard_D2s_v4`) | $0.10 an hour |
 | ECS Fargate tasks, Container Apps, registries, public IPs | Cents a run |
 
 A run of both clouds should cost a few dollars. An environment left running costs about
-**$100 a month** on AWS and **$30 a month** on Azure, so always destroy it. To skip the
+**$100 a month** on AWS and **$75 a month** on Azure, so always destroy it. To skip the
 Kubernetes clusters, set `enable_eks = false` or `enable_aks = false` (for example
 `TF_VAR_enable_eks=false make e2e-aws`).
 
@@ -71,6 +72,29 @@ administrator of an account or subscription kept for testing:
 - **Azure:** Contributor on the subscription, plus the right to create role assignments (Owner,
   or User Access Administrator), because the template gives the Container App and the AKS nodes
   `AcrPull` and you `Azure Kubernetes Service RBAC Cluster Admin`.
+
+**A new Azure subscription needs two things first:**
+
+- **Resource providers registered.** A subscription can only create a kind of resource once its
+  provider is registered, and a fresh one has few. Register these once (each takes a minute or two;
+  `az provider show -n Microsoft.App --query registrationState` shows when it's done):
+
+  ```sh
+  for ns in Microsoft.App Microsoft.ContainerService Microsoft.ContainerRegistry \
+            Microsoft.ManagedIdentity Microsoft.OperationalInsights Microsoft.Network Microsoft.Compute; do
+    az provider register --namespace "$ns"
+  done
+  ```
+
+- **A VM size it can use for the AKS node.** Which sizes are offered, and how much quota each family
+  has, varies by subscription and region. In eastus, the test subscription wasn't offered
+  `Standard_B2s` and had no quota for the Bsv2 and DSv5 families, so the default is
+  `Standard_D2s_v4`. To check another size, or set one with `TF_VAR_aks_node_vm_size`:
+
+  ```sh
+  az vm list-skus -l eastus --size Standard_D2s_v4 --query "[].restrictions" -o json   # [] = offered
+  az vm list-usage -l eastus --query "[?contains(name.value,'DSv4')]" -o table          # quota left
+  ```
 
 The narrower e2e identities from the [bootstrap templates](#running-from-github-actions) can't be
 used with your own sign-in: only the GitHub workflow (through OIDC) and OpenBao (through its own
@@ -101,19 +125,6 @@ TF_VAR_enable_eks=false make e2e-aws
 TF_VAR_enable_aks=false make e2e-azure
 ```
 
-How long a run takes, from the first runs on AWS (us-east-1, December 2026):
-
-| Run | Create | Tests | Destroy | Total |
-| --- | --- | --- | --- | --- |
-| ECS only (`TF_VAR_enable_eks=false`) | 1 minute | 21 minutes | 1 minute | 23 minutes |
-| EKS only (`TF_VAR_enable_ecs=false`) | 10 minutes | 1.5 minutes | 9.5 minutes | 21 minutes |
-
-The EKS cluster and its node take the time on Kubernetes; the tests themselves take seconds,
-because `bh kubernetes deploy` fails as soon as a pod can't pull its image or keeps crashing. On
-ECS the tests take the time: a failed canary only fails once the deployment circuit breaker has
-seen enough tasks fail, about 10 minutes for an image that doesn't exist. A run with both targets
-should take about 40 minutes. Azure hasn't been timed yet.
-
 To keep an environment up while you work on `bh`:
 
 ```sh
@@ -125,6 +136,32 @@ make testenv-aws-down     # destroy it
 Settings are Terraform variables (`variables.tf` in each template). Set them with `TF_VAR_…`, for
 example `TF_VAR_region=eu-west-1` or `TF_VAR_location=westeurope`. The Terraform state is a local
 file in the template's directory, ignored by git.
+
+### How long a run takes
+
+From the first runs (AWS in us-east-1, Azure in eastus, December 2026), one target at a time:
+
+| Run | Create | Tests | Destroy | Total |
+| --- | --- | --- | --- | --- |
+| ECS only (`TF_VAR_enable_eks=false`) | 1 minute | 21 minutes | 1 minute | 23 minutes |
+| EKS only (`TF_VAR_enable_ecs=false`) | 10 minutes | 1.5 minutes | 9.5 minutes | 21 minutes |
+| AKS only (`TF_VAR_enable_aca=false`) | 6.5 minutes | 1.5 minutes | 6.5 minutes | 15 minutes |
+| Container Apps only (`TF_VAR_enable_aks=false`) | 4 minutes | 57 minutes | 23 minutes | 83 minutes |
+
+On Kubernetes the cluster takes the time; the tests themselves take seconds, because
+`bh kubernetes deploy` fails as soon as a pod can't pull its image or keeps crashing.
+
+On ECS and Container Apps the tests take the time, because a failed canary only fails once the
+platform gives up on it. ECS's deployment circuit breaker took about 10 minutes for an image that
+doesn't exist. Container Apps took about 10 minutes to mark a revision `ActivationFailed`. The
+Container Apps run above was slower still because of a
+[bug since fixed](https://github.com/ccn8-caleb/build-helpers/issues/15) (0.1.8): `bh` didn't
+recognise `ActivationFailed` and waited out its timeouts, 20 minutes for each failed canary and 15
+for the cleanup after them. With the fix, its tests should take about as long as ECS's; that hasn't
+been timed yet. Destroying the Container Apps environment alone took 22 minutes.
+
+A run with both targets of a cloud takes about the two added together, minus a few minutes of
+shared set-up.
 
 ### Keeping a record of a run
 
@@ -274,7 +311,31 @@ Optional repository variables: `E2E_AWS_REGION` (default `us-east-1`) and `E2E_A
 (default `eastus`).
 
 The bootstrap state stays wherever you applied it. Keep it, since it's how you'd change or remove
-the identities later.
+the identities later (see [Terraform state](#terraform-state)).
+
+## Terraform state
+
+None of the templates configure a backend, so Terraform keeps its state in a local
+`terraform.tfstate` in the template's directory. `testenv/.gitignore` keeps it out of git.
+
+| Templates | Where the state lives | Why that's enough |
+| --- | --- | --- |
+| `testenv/aws`, `testenv/azure`, run from your machine | The template's directory, for one run | The environment only exists for the run. If the state is lost, the resources can still be found by their `bh-e2e` tag (see [If an environment is left behind](#if-an-environment-is-left-behind)). |
+| The same, run from GitHub Actions | The runner's disk, gone when the job ends | The destroy step runs on the same runner, even after a failure. Only a runner lost mid-run leaves anything behind. |
+| `testenv/bootstrap/aws`, `testenv/bootstrap/azure` | Wherever you applied them | **Not short-lived.** These identities stay, and the state is how you'd change or remove them. |
+
+A remote backend isn't worth it for the test environments: it would add a bucket or storage
+account to create and lock for state that lives about half an hour.
+
+The bootstrap state is different. Keep it backed up, for example in a password manager or in
+OpenBao's KV store under the project's own path (`secret/kintsugi/build-helpers/…`). Losing it
+doesn't remove the identities: you'd have to `terraform import` them or delete them by hand. If
+the bootstrap ends up applied for good (for the GitHub workflow), the next step would be a remote
+backend for the two bootstrap templates: an S3 bucket for AWS and a storage container for Azure.
+
+State files hold account and subscription IDs, resource IDs and outputs. They shouldn't hold
+credentials: AKS has local accounts turned off, the registry's admin user is off, and OpenBao's
+keys are made with the cloud CLIs, outside Terraform. Still, don't share them, as with run logs.
 
 ## If an environment is left behind
 

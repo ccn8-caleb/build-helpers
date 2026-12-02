@@ -163,16 +163,36 @@ const (
 	Failed
 )
 
-// Progress reports how revision is doing, and a one-line summary.
+// Goal is what Wait waits for.
+type Goal int
+
+// What a wait can wait for, from most to least demanding.
+const (
+	// Healthy: provisioned, the app's latest ready revision, and neither
+	// Degraded nor Unhealthy. A deploy waits for this.
+	Healthy Goal = iota
+	// Ready: provisioned and the app's latest ready revision, whatever its
+	// health. A replica-count change to 1 or more waits for this.
+	Ready
+	// Provisioned: the revision is provisioned, ready or not. Scaling to
+	// zero waits for this: the revision may carry an image that never
+	// starts (the one a failed canary left behind), and at zero it doesn't
+	// need to.
+	Provisioned
+)
+
+// Progress reports how revision is doing against goal, and a one-line
+// summary.
 //
 // The docs don't define "rollout finished" as one field, so this combines
 // the documented ones. A revision has failed when it or the app failed to
-// provision, or its running state is Failed. It's ready when it's
-// Provisioned and the app's latest ready revision is this one; with
-// needHealthy, also not Degraded or Unhealthy (a deploy waits for that; a
-// replica-count change, which can leave it scaled to zero, doesn't).
-// Anything else, including states the docs don't list, is in progress.
-func Progress(app App, rev Revision, needHealthy bool) (State, string) {
+// provision, or (unless only provisioning is wanted) its running state is
+// Failed or ActivationFailed. ActivationFailed isn't in the API reference,
+// but it's what Container Apps reports once it gives up starting a revision
+// whose image can't be pulled or whose containers keep exiting (about 10
+// minutes in the first real-cloud runs). Anything else that isn't the goal
+// yet, including other undocumented states, is in progress.
+func Progress(app App, rev Revision, goal Goal) (State, string) {
 	p := rev.Properties
 	summary := fmt.Sprintf("revision %s: %s, %s, health %s, %d replicas",
 		rev.Name, orUnknown(p.ProvisioningState), orUnknown(p.RunningState), orUnknown(p.HealthState), p.Replicas)
@@ -185,11 +205,17 @@ func Progress(app App, rev Revision, needHealthy bool) (State, string) {
 			reason = "provisioning failed"
 		}
 		return Failed, reason + " (" + summary + ")"
+	case goal == Provisioned && p.ProvisioningState == "Provisioned":
+		return Completed, summary
+	case goal == Provisioned:
+		return InProgress, summary
+	case p.RunningState == "ActivationFailed":
+		return Failed, "Container Apps gave up starting the revision (" + summary + ")"
 	case p.RunningState == "Failed":
 		return Failed, summary
 	case p.ProvisioningState != "Provisioned" || app.Properties.LatestReadyRevisionName != rev.Name:
 		return InProgress, summary
-	case needHealthy && (p.RunningState == "Degraded" || p.HealthState == "Unhealthy"):
+	case goal == Healthy && (p.RunningState == "Degraded" || p.HealthState == "Unhealthy"):
 		return InProgress, summary
 	}
 	return Completed, summary
@@ -202,17 +228,17 @@ func orUnknown(s string) string {
 	return s
 }
 
-// Wait polls the app and revision until Progress reports it completed or
+// Wait polls the app and revision until Progress reports goal reached or
 // failed, or ctx ends. It logs the summary whenever it changes, and on
-// failure the revision's recent system logs.
-func (c *Client) Wait(ctx context.Context, group, app, revision string, needHealthy bool) error {
+// failure the app's recent system logs.
+func (c *Client) Wait(ctx context.Context, group, app, revision string, goal Goal) error {
 	poll := c.Poll
 	if poll <= 0 {
 		poll = 10 * time.Second
 	}
 	last := ""
 	fail := func(msg string) error {
-		c.logSystemLogs(group, app, revision)
+		c.logSystemLogs(group, app)
 		return fmt.Errorf("%s: %s", app, msg)
 	}
 	for {
@@ -227,7 +253,7 @@ func (c *Client) Wait(ctx context.Context, group, app, revision string, needHeal
 			}
 			return err
 		}
-		state, summary := Progress(a, rev, needHealthy)
+		state, summary := Progress(a, rev, goal)
 		if summary != last {
 			fmt.Fprintf(c.Log, "%s: %s\n", app, summary)
 			last = summary
@@ -246,20 +272,21 @@ func (c *Client) Wait(ctx context.Context, group, app, revision string, needHeal
 	}
 }
 
-// logSystemLogs prints the revision's recent system logs, which is where
-// Container Apps reports image pull, probe and start-up failures. Problems
-// getting them are only logged.
-func (c *Client) logSystemLogs(group, app, revision string) {
+// logSystemLogs prints the app's recent system logs, which is where
+// Container Apps reports image pull, probe and start-up failures. They're
+// the app's, not one revision's: az rejects --revision (and --container,
+// --replica) with --type system. Problems getting them are only logged.
+func (c *Client) logSystemLogs(group, app string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	out, err := c.Run(ctx, "containerapp", "logs", "show", "--name", app, "--resource-group", group,
-		"--revision", revision, "--type", "system", "--tail", "30", "--format", "text")
+		"--type", "system", "--tail", "30", "--format", "text")
 	if err != nil {
 		fmt.Fprintf(c.Log, "(couldn't read system logs: %v)\n", err)
 		return
 	}
 	if text := strings.TrimSpace(string(out)); text != "" {
-		fmt.Fprintf(c.Log, "Recent system logs for %s:\n", revision)
+		fmt.Fprintf(c.Log, "Recent system logs for %s:\n", app)
 		for _, line := range strings.Split(text, "\n") {
 			fmt.Fprintln(c.Log, "  "+line)
 		}
@@ -307,30 +334,45 @@ func (c *Client) Deploy(ctx context.Context, group, app, container, image string
 	if !wait {
 		return res, nil
 	}
-	return res, c.Wait(ctx, group, app, rev, true)
+	return res, c.Wait(ctx, group, app, rev, Healthy)
 }
 
 // SetMinReplicas sets the app's minimum replica count. At 0 the app scales
 // to zero when idle and isn't billed for usage, but incoming requests can
-// still start it: Container Apps has no way to fully stop an app. With
-// wait, waits until the resulting revision is provisioned and ready (not
-// until replicas have stopped, which takes a 300-second cool-down).
+// still start it: Container Apps has no way to fully stop an app. If the
+// count is already n, it changes nothing (an update would still create a
+// revision).
+//
+// With wait, it waits for the resulting revision: at 0 until it's
+// provisioned, since it may carry an image that never starts and doesn't
+// need to; above 0 until it's ready. Neither waits for replicas to stop,
+// which takes a 300-second cool-down.
 func (c *Client) SetMinReplicas(ctx context.Context, group, app string, n int, wait bool) error {
 	before, err := c.GetApp(ctx, group, app)
 	if err != nil {
 		return err
 	}
-	from := "unset"
-	if m := before.Properties.Template.Scale.MinReplicas; m != nil {
-		from = strconv.Itoa(*m)
+	latest := before.Properties.LatestRevisionName
+	if m := before.Properties.Template.Scale.MinReplicas; m != nil && *m == n {
+		fmt.Fprintf(c.Log, "%s: min replicas already %d\n", app, n)
+	} else {
+		from := "unset"
+		if m != nil {
+			from = strconv.Itoa(*m)
+		}
+		fmt.Fprintf(c.Log, "%s: min replicas %s -> %d\n", app, from, n)
+		after, err := c.UpdateApp(ctx, group, app, Update{MinReplicas: &n})
+		if err != nil {
+			return err
+		}
+		latest = after.Properties.LatestRevisionName
 	}
-	fmt.Fprintf(c.Log, "%s: min replicas %s -> %d\n", app, from, n)
-	after, err := c.UpdateApp(ctx, group, app, Update{MinReplicas: &n})
-	if err != nil {
-		return err
-	}
-	if !wait || after.Properties.LatestRevisionName == "" {
+	if !wait || latest == "" {
 		return nil
 	}
-	return c.Wait(ctx, group, app, after.Properties.LatestRevisionName, false)
+	goal := Ready
+	if n == 0 {
+		goal = Provisioned
+	}
+	return c.Wait(ctx, group, app, latest, goal)
 }
