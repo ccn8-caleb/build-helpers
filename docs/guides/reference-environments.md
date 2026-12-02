@@ -274,7 +274,31 @@ Optional repository variables: `E2E_AWS_REGION` (default `us-east-1`) and `E2E_A
 (default `eastus`).
 
 The bootstrap state stays wherever you applied it. Keep it, since it's how you'd change or remove
-the identities later.
+the identities later (see [Terraform state](#terraform-state)).
+
+## Terraform state
+
+None of the templates configure a backend, so Terraform keeps its state in a local
+`terraform.tfstate` in the template's directory. `testenv/.gitignore` keeps it out of git.
+
+| Templates | Where the state lives | Why that's enough |
+| --- | --- | --- |
+| `testenv/aws`, `testenv/azure`, run from your machine | The template's directory, for one run | The environment only exists for the run. If the state is lost, the resources can still be found by their `bh-e2e` tag (see [If an environment is left behind](#if-an-environment-is-left-behind)). |
+| The same, run from GitHub Actions | The runner's disk, gone when the job ends | The destroy step runs on the same runner, even after a failure. Only a runner lost mid-run leaves anything behind. |
+| `testenv/bootstrap/aws`, `testenv/bootstrap/azure` | Wherever you applied them | **Not short-lived.** These identities stay, and the state is how you'd change or remove them. |
+
+A remote backend isn't worth it for the test environments: it would add a bucket or storage
+account to create and lock for state that lives about half an hour.
+
+The bootstrap state is different. Keep it backed up, for example in a password manager or in
+OpenBao's KV store under the project's own path (`secret/kintsugi/build-helpers/…`). Losing it
+doesn't remove the identities: you'd have to `terraform import` them or delete them by hand. If
+the bootstrap ends up applied for good (for the GitHub workflow), the next step would be a remote
+backend for the two bootstrap templates: an S3 bucket for AWS and a storage container for Azure.
+
+State files hold account and subscription IDs, resource IDs and outputs. They shouldn't hold
+credentials: AKS has local accounts turned off, the registry's admin user is off, and OpenBao's
+keys are made with the cloud CLIs, outside Terraform. Still, don't share them, as with run logs.
 
 ## If an environment is left behind
 
