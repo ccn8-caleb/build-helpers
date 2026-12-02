@@ -60,9 +60,22 @@ their registries, and security groups allow no inbound traffic.
 
 ## Running from your machine
 
-**You need:** Go, Terraform 1.9 or later, Docker, and `kubectl`. For AWS, the `aws` CLI signed in
-with an identity that can create these resources. For Azure, the `az` CLI signed in, plus
-`kubelogin` (`az aks install-cli` installs it).
+**You need:** Go, Terraform 1.9 or later, Docker, and `kubectl`. For AWS, the `aws` CLI signed in.
+For Azure, the `az` CLI signed in, plus `kubelogin` (`az aks install-cli` installs it).
+
+**Your sign-in creates everything,** so it needs broad rights. In practice that means an
+administrator of an account or subscription kept for testing:
+
+- **AWS:** VPC, ECR, ECS, EKS, CloudWatch Logs, and IAM roles (the ECS and EKS roles are created
+  by the template).
+- **Azure:** Contributor on the subscription, plus the right to create role assignments (Owner,
+  or User Access Administrator), because the template gives the Container App and the AKS nodes
+  `AcrPull` and you `Azure Kubernetes Service RBAC Cluster Admin`.
+
+The narrower e2e identities from the [bootstrap templates](#running-from-github-actions) can't be
+used with your own sign-in: only the GitHub workflow (through OIDC) and OpenBao (through its own
+identity) can assume them. To run locally with those narrower rights, use
+[credentials from OpenBao](#local-credentials-from-openbao).
 
 ```sh
 make e2e-aws       # create testenv/aws, run the tests, destroy it
@@ -70,7 +83,25 @@ make e2e-azure     # the same for testenv/azure
 ```
 
 `make e2e-<cloud>` always destroys the environment at the end, even when the tests fail, and says
-so loudly if destroying fails. To keep an environment up while you work on `bh`:
+so loudly if destroying fails.
+
+**Stopping a run with Ctrl-C skips the destroy step,** because it stops `make` as well. The
+environment keeps running (and costing money) until you destroy it. The Terraform state is still
+in `testenv/<cloud>/`, so this is enough:
+
+```sh
+make testenv-aws-down     # or testenv-azure-down
+```
+
+**For a first run,** leave out the slowest and most expensive part, the Kubernetes cluster. This
+creates only the network, the registry and ECS, in about 15 to 20 minutes, and costs cents:
+
+```sh
+TF_VAR_enable_eks=false make e2e-aws
+TF_VAR_enable_aks=false make e2e-azure
+```
+
+To keep an environment up while you work on `bh`:
 
 ```sh
 make testenv-aws-up       # create it (EKS takes about 15 minutes)
@@ -81,6 +112,22 @@ make testenv-aws-down     # destroy it
 Settings are Terraform variables (`variables.tf` in each template). Set them with `TF_VAR_…`, for
 example `TF_VAR_region=eu-west-1` or `TF_VAR_location=westeurope`. The Terraform state is a local
 file in the template's directory, ignored by git.
+
+### Keeping a record of a run
+
+A local run leaves nothing behind but its output, so save it if you want to show what was tested:
+
+```sh
+set -o pipefail   # so the command still fails when the tests do
+make e2e-aws 2>&1 | tee "e2e-aws-$(date +%F).log"
+```
+
+The log has each scenario's result (`--- PASS: TestAWS/ecs/canary_crash` and so on), `bh`'s own
+output for every release, and Terraform's create and destroy summaries. It also has your account
+ID and resource ARNs, so read it before sharing it.
+
+A run from the [GitHub workflow](#running-from-github-actions) is recorded on its own: the run
+page in the Actions tab keeps the full log, and links it to the commit it tested.
 
 ## Local credentials from OpenBao
 
