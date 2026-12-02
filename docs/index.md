@@ -94,8 +94,9 @@ have written, so you can preview them.
   [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md),
   [Static sites](helpers/static.md), [Docker](helpers/docker.md), [ECS](helpers/ecs.md),
   [Container Apps](helpers/aca.md), [Release](helpers/release.md).
-- **Guides:** [GitHub Actions workflows](guides/github-actions.md), [GitLab CI/CD pipelines](guides/gitlab-ci.md)
-  and [shell completion](guides/shell-completion.md).
+- **Guides:** [GitHub Actions workflows](guides/github-actions.md), [GitLab CI/CD pipelines](guides/gitlab-ci.md),
+  [reference environments and real-cloud tests](guides/reference-environments.md) and
+  [shell completion](guides/shell-completion.md).
 - **Command reference:** every command and flag, generated from the code. Start at [`bh`](/reference/bh/).
 - **Code reference:** every Go package, type and function, generated from the source and its doc
   comments, for extending `bh`. Start at [Packages](/code/).

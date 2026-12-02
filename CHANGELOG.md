@@ -8,6 +8,31 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.7] — 2026-12-02 — Reference environments and real-cloud tests
+
+Terraform for small, short-lived AWS and Azure environments with every `bh release` target, and
+end-to-end tests that run real releases against them. Nothing changes in `bh` itself. On AWS, all
+five scenarios have passed against real ECS and EKS; Azure hasn't been run yet.
+
+### Added
+
+- **Reference environments** (`testenv/aws`, `testenv/azure`): ECR, ECS Fargate and EKS on AWS; ACR,
+  Container Apps and AKS on Azure, each target switchable. They output `bh`'s pipeline variables
+  and double as examples of what each target needs.
+- **Real-cloud tests:** `make e2e-aws` and `make e2e-azure` create an environment, run five release
+  scenarios against every target (including a missing image and a crashing container), and always
+  destroy it. A manually started GitHub workflow does the same through OIDC, with one-time
+  bootstrap templates for the cloud identities.
+  `make testenv-aws-down` also deletes the task definition revisions `bh` registers, which
+  Terraform doesn't know about, so a run leaves nothing behind.
+- **CI** checks the templates with `bh tf fmt-check` and `bh tf validate-all` on every push.
+- **Tagged for Kintsugi's policy:** every resource that takes tags carries `env` (default `e2e`),
+  `owner` and `managed-by`, so the environments pass Kintsugi's `tf-required-tags` rule and cost
+  reports can tell test spend apart.
+- **Short-lived local credentials from OpenBao:** `E2E_SECRETS=openbao make e2e-aws` gets one
+  run's cloud credentials from Kintsugi's OpenBao (its AWS and Azure secrets engines) for the same
+  restricted identities CI uses, and revokes them afterwards.
+
 ## [0.1.6] — 2026-12-02 — Kubernetes on AKS and EKS
 
 `bh release` now deploys to Kubernetes as well: on AKS and EKS, with credentials fetched for each

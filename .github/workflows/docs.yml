@@ -43,6 +43,15 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test ./...
+      # The reference environments (testenv/): terraform fmt and validate on
+      # every template, checked with bh's own tf helpers, and a compile check
+      # of the e2e tests. No cloud access: the e2e runs are in e2e.yml.
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: Check the reference environments
+        run: make testenv-check
       # Every change to master is a release, so it needs a version that hasn't
       # been released yet. Fails before anything is deployed or tagged.
       - name: Check the version is a new release

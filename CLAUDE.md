@@ -13,6 +13,13 @@ session can't read that repository, say so before starting.
 - `make check`: `go vet` + `go test ./...` (includes the docs link checker)
 - `make build`: builds `bin/bh`
 - `make docs`: docs site on http://localhost:6060; rebuilds itself on code changes
+- `make testenv-check`: terraform fmt/validate of `testenv/` and a compile check of the e2e tests
+  (CI runs it; needs terraform, no cloud access)
+- `make e2e-aws` / `make e2e-azure`: create a real cloud environment, run `bh release` against it,
+  destroy it. **Creates billed resources: only run when the user asks**, and check nothing is left
+  behind afterwards. Details: `docs/guides/reference-environments.md`.
+  `E2E_SECRETS=openbao` takes short-lived credentials from Kintsugi's OpenBao instead of the CLIs'
+  sign-ins (`testenv/cmd/baoenv`; needs `OPENBAO_TOKEN_FILE`).
 - Pushes to `master` deploy the docs to https://build-docs.concatn8.com (`.github/workflows/docs.yml`).
   `development` and PRs run gofmt, vet and tests only.
 

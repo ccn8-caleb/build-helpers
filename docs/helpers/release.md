@@ -15,7 +15,9 @@ It's a thin layer over the building blocks: [`bh docker`](docker.md) for the ima
 do. Source: `tasks/release/`.
 
 It works the same in GitLab CI/CD and GitHub Actions. See the
-[GitLab CI/CD guide](../guides/gitlab-ci.md) for a complete pipeline.
+[GitLab CI/CD guide](../guides/gitlab-ci.md) for a complete pipeline, and the
+[reference environments](../guides/reference-environments.md) for minimal Terraform for every
+target, used by `bh`'s own real-cloud tests.
 
 ## Deploy targets
 
