@@ -181,6 +181,28 @@ on an app registration that trusts your GitLab instance):
 same way, with one difference: [`cleanup`](../helpers/release.md#canary-pre-environments) scales
 the app to zero rather than stopping it.
 
+## Deploying to Kubernetes (AKS, EKS)
+
+The same pipeline deploys to a Kubernetes deployment, with `CONTAINER_SERVICE` as the deployment's
+name and `KUBE_NAMESPACE` for its namespace. Install `bh@v0.1.6` or later.
+
+- **AKS:** an Azure registry plus `CONTAINER_CLUSTER` and `CONTAINER_GROUP` means AKS. Sign `az` in
+  as in [Deploying to Azure Container Apps](#deploying-to-azure-container-apps). If the cluster uses
+  Microsoft Entra ID sign-in, install `kubelogin` in the job image.
+- **EKS:** set `DEPLOY_TARGET: k8s` and `CONTAINER_CLUSTER`. The region comes from the ECR registry.
+
+```yaml
+variables:
+  DEPLOY_TARGET: k8s
+  CONTAINER_CLUSTER: myapp-eks
+  KUBE_NAMESPACE: myapp-$ENV
+  CONTAINER_SERVICE: myapp-api
+```
+
+`bh` fetches the cluster's credentials into a temporary kubeconfig for each command, so jobs need no
+kubeconfig of their own. If the runner already has cluster access (for example the GitLab agent for
+Kubernetes), set `KUBE_CONTEXT` to its context instead, and `bh` uses that.
+
 ## Using GitLab's container registry
 
 With `DOCKER_REGISTRY_URI: $CI_REGISTRY_IMAGE`, `bh` logs in with the job's own

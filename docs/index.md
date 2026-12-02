@@ -15,7 +15,7 @@ bh <group> <command> [flags] [args]
 | --- | --- | --- |
 | [`bh github`](/reference/bh/github/) | `gh` | Step outputs, env vars, job summaries and update-in-place PR comments in GitHub Actions |
 | [`bh terraform`](/reference/bh/terraform/) | `tf` | Formatting and validation checks, plan summaries and a "no destroys" gate |
-| [`bh kubernetes`](/reference/bh/kubernetes/) | `k8s` | Waiting on rollouts and linting container image references in manifests |
+| [`bh kubernetes`](/reference/bh/kubernetes/) | `k8s` | Deploying images and waiting for them, scaling, AKS and EKS credentials, rollout gating and image linting |
 | [`bh docker`](/reference/bh/docker/) | | Registry login on AWS, Azure, GCP or anywhere, generated image tags, and pushes |
 | [`bh ecs`](/reference/bh/ecs/) | | Deploy an image to an ECS service and wait for it, with the reasons when it fails; scale services |
 | [`bh aca`](/reference/bh/aca/) | | Deploy an image to an Azure Container App and wait for its revision, with system logs when it fails |

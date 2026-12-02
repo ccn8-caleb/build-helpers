@@ -82,6 +82,8 @@ Exit codes: `0` success, `1` the task ran and found a problem (or errored), `2` 
 | `bh terraform fmt-check [dir]` | `terraform fmt -check -recursive -diff` with a clear failure message |
 | `bh terraform validate-all [root]` | `init -backend=false` + `validate` in every directory with `.tf` files |
 | `bh terraform plan-summary` | Count/list plan changes as text or markdown; `--deny-destroy` gate |
+| `bh kubernetes deploy` / `scale` | Set a deployment's image and wait, failing fast on stuck pods with their crash logs; scale |
+| `bh kubernetes kubeconfig` | Fetch AKS or EKS credentials into a new kubeconfig file |
 | `bh kubernetes rollout-wait KIND/NAME ...` | `kubectl rollout status` for several resources in parallel |
 | `bh kubernetes image-lint [paths]` | Flag `:latest`/untagged images; `--require-digest` for strict pinning |
 | `bh docker login` | Log in to ECR, ACR, Google registries or any other, detected from the registry host |
