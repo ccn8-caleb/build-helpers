@@ -1,0 +1,118 @@
+package release
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccn8-caleb/build-helpers/tasks/ecs"
+)
+
+func TestResolveTarget(t *testing.T) {
+	tests := []struct {
+		target, provider, cluster string
+		want, wantErr             string
+	}{
+		{"", "aws", "prod", "ecs", ""},
+		{"k8s", "aws", "prod", "k8s", ""}, // EKS has to be asked for
+		{"", "azure", "", "aca", ""},
+		{"", "azure", "aks-prod", "k8s", ""},
+		{"", "generic", "prod", "", "set --target"},
+		{"", "gcp", "", "", "set --target"},
+		{"ecs", "generic", "prod", "ecs", ""}, // e.g. images on ghcr.io, deployed to ECS
+		{"lambda", "aws", "", "", "unknown deploy target"},
+	}
+	for _, tt := range tests {
+		got, err := ResolveTarget(tt.target, tt.provider, tt.cluster)
+		if tt.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("ResolveTarget(%q, %q, %q) err = %v, want %q", tt.target, tt.provider, tt.cluster, err, tt.wantErr)
+			}
+			continue
+		}
+		if err != nil || got != tt.want {
+			t.Errorf("ResolveTarget(%q, %q, %q) = %q, %v; want %q", tt.target, tt.provider, tt.cluster, got, err, tt.want)
+		}
+	}
+}
+
+// fakeECS records update-service calls and fails every rollout.
+type fakeECS struct {
+	desired []string // --desired-count values, in order
+	deploys int
+	fail    bool
+}
+
+func (f *fakeECS) run(_ context.Context, args ...string) ([]byte, error) {
+	j := func(v any) ([]byte, error) { return json.Marshal(v) }
+	switch args[1] {
+	case "describe-services":
+		dep := map[string]any{"status": "PRIMARY", "taskDefinition": "td:1", "rolloutState": "COMPLETED"}
+		if f.deploys > 0 {
+			state := "COMPLETED"
+			if f.fail {
+				state = "FAILED"
+			}
+			dep = map[string]any{"status": "PRIMARY", "taskDefinition": "td:2", "rolloutState": state}
+		}
+		return j(map[string]any{"services": []any{map[string]any{
+			"status": "ACTIVE", "desiredCount": 0, "taskDefinition": "td:1", "deployments": []any{dep}}}})
+	case "describe-task-definition":
+		return j(map[string]any{"taskDefinition": map[string]any{
+			"family": "api", "containerDefinitions": []any{map[string]any{"name": "api", "image": "old"}}}})
+	case "register-task-definition":
+		return j(map[string]any{"taskDefinition": map[string]any{"taskDefinitionArn": "td:2"}})
+	case "update-service":
+		for i, a := range args {
+			if a == "--desired-count" {
+				f.desired = append(f.desired, args[i+1])
+			}
+			if a == "--task-definition" {
+				f.deploys++
+			}
+		}
+		return j(map[string]any{})
+	case "list-tasks":
+		return j(map[string]any{"taskArns": []string{}})
+	}
+	return j(map[string]any{})
+}
+
+func TestCanaryDeploy(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		f := &fakeECS{fail: fail}
+		var log, out bytes.Buffer
+		c := &ecs.Client{Run: f.run, Log: &log, Poll: time.Millisecond}
+		tf := targetFlags{ecs: ecs.Target{Cluster: "staging", Service: "api"}}
+		err := deployECS(context.Background(), &out, c, tf, "repo/api:main__1a2b3c4d-7", ModeCanary, 1, true)
+
+		want := "1"
+		if fail {
+			want = "1 0" // scaled up, then back to 0
+		}
+		if got := strings.Join(f.desired, " "); got != want {
+			t.Errorf("fail=%v: desired counts %q, want %q\n%s", fail, got, want, log.String())
+		}
+		if (err != nil) != fail {
+			t.Errorf("fail=%v: err = %v", fail, err)
+		}
+		if !fail && out.String() != "repo/api:main__1a2b3c4d-7\n" {
+			t.Errorf("stdout = %q", out.String())
+		}
+	}
+}
+
+func TestStableDeployDoesNotScale(t *testing.T) {
+	f := &fakeECS{}
+	c := &ecs.Client{Run: f.run, Log: &bytes.Buffer{}, Poll: time.Millisecond}
+	tf := targetFlags{ecs: ecs.Target{Cluster: "prod", Service: "api"}}
+	if err := deployECS(context.Background(), &bytes.Buffer{}, c, tf, "repo/api:v1", ModeStable, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.desired) != 0 {
+		t.Errorf("stable deploy changed the desired count: %v", f.desired)
+	}
+}

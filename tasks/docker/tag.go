@@ -61,10 +61,12 @@ func ValidateTag(tag string) error {
 	return nil
 }
 
-// tagFlags are the overrides shared by tag-name and push.
-type tagFlags struct{ ref, sha, build string }
+// TagFlags are the --ref, --sha and --build overrides for generated tags,
+// shared by tag-name, push and bh release.
+type TagFlags struct{ ref, sha, build string }
 
-func (f *tagFlags) register(cmd *cobra.Command) {
+// Register adds the flags to cmd.
+func (f *TagFlags) Register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.ref, "ref", "", "branch or tag name for generated tags (default: from CI, else the current git branch)")
 	cmd.Flags().StringVar(&f.sha, "sha", "", "commit hash for generated tags (default: from CI, else git HEAD)")
 	cmd.Flags().StringVar(&f.build, "build", "", "build number for generated tags (default: the CI pipeline number)")
@@ -73,9 +75,19 @@ func (f *tagFlags) register(cmd *cobra.Command) {
 	}
 }
 
-// resolve fills in the tag inputs: flags first, then the CI platform's
+// Generate returns the generated tag (see TagName) for the inputs Resolve
+// finds.
+func (f *TagFlags) Generate(ctx context.Context) (string, error) {
+	in, err := f.Resolve(ctx)
+	if err != nil {
+		return "", err
+	}
+	return TagName(in)
+}
+
+// Resolve fills in the tag inputs: flags first, then the CI platform's
 // variables, then the local git checkout.
-func (f *tagFlags) resolve(ctx context.Context) (TagInputs, error) {
+func (f *TagFlags) Resolve(ctx context.Context) (TagInputs, error) {
 	env := ci.Detect(os.Getenv)
 	in := TagInputs{Ref: first(f.ref, env.Ref), SHA: first(f.sha, env.SHA), Build: first(f.build, env.Build)}
 	if in.Ref == "" {
@@ -125,7 +137,7 @@ func first(vals ...string) string {
 }
 
 func tagNameCmd() *cobra.Command {
-	var f tagFlags
+	var f TagFlags
 	cmd := &cobra.Command{
 		Use:   "tag-name",
 		Short: "Print a unique, repeatable image tag for this commit and pipeline",
@@ -141,11 +153,7 @@ func tagNameCmd() *cobra.Command {
 		Args:              cli.Args(cobra.NoArgs),
 		ValidArgsFunction: cli.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			in, err := f.resolve(cmd.Context())
-			if err != nil {
-				return err
-			}
-			tag, err := TagName(in)
+			tag, err := f.Generate(cmd.Context())
 			if err != nil {
 				return cli.Failf("%v", err)
 			}
@@ -153,6 +161,6 @@ func tagNameCmd() *cobra.Command {
 			return nil
 		},
 	}
-	f.register(cmd)
+	f.Register(cmd)
 	return cmd
 }

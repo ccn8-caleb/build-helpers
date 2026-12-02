@@ -9,8 +9,10 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 	"github.com/ccn8-caleb/build-helpers/internal/version"
 	"github.com/ccn8-caleb/build-helpers/tasks/docker"
+	"github.com/ccn8-caleb/build-helpers/tasks/ecs"
 	"github.com/ccn8-caleb/build-helpers/tasks/github"
 	"github.com/ccn8-caleb/build-helpers/tasks/kubernetes"
+	"github.com/ccn8-caleb/build-helpers/tasks/release"
 	"github.com/ccn8-caleb/build-helpers/tasks/static"
 	"github.com/ccn8-caleb/build-helpers/tasks/terraform"
 )
@@ -23,6 +25,8 @@ func NewRoot() *cobra.Command {
 		terraform.Command(),
 		kubernetes.Command(),
 		docker.Command(),
+		ecs.Command(),
+		release.Command(),
 		static.Command(),
 	)
 	root.Version = version.Label()
