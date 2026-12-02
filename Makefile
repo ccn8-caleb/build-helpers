@@ -49,6 +49,19 @@ testenv-%-up:
 	$(TF) -chdir=testenv/$* apply -input=false -auto-approve
 
 # make testenv-aws-down / testenv-azure-down: destroy it.
+# On AWS, also delete the task definition revisions bh registered, which
+# terraform doesn't know about. The family and region are read before the
+# destroy removes the outputs.
+testenv-aws-down:
+	$(TF) -chdir=testenv/aws init -input=false
+	@family=$$($(TF) -chdir=testenv/aws output -raw ecs_task_family 2>/dev/null || true); \
+	region=$$($(TF) -chdir=testenv/aws output -raw region 2>/dev/null || true); \
+	$(TF) -chdir=testenv/aws destroy -input=false -auto-approve || exit 1; \
+	if [ -n "$$family" ] && [ -n "$$region" ]; then \
+	  testenv/aws/delete-task-definitions.sh "$$region" "$$family" || \
+	  { echo "Task definitions left behind. Run: testenv/aws/delete-task-definitions.sh $$region $$family"; exit 1; }; \
+	fi
+
 testenv-%-down:
 	$(TF) -chdir=testenv/$* init -input=false
 	$(TF) -chdir=testenv/$* destroy -input=false -auto-approve

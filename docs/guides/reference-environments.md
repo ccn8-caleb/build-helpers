@@ -40,7 +40,7 @@ whole cloud whose environment isn't up.
 ## Cost
 
 These create billed resources. Each environment is meant to exist only for a test run, roughly
-30 to 60 minutes. Rough figures, at list prices when this was written (check current pricing):
+20 to 45 minutes. Rough figures, at list prices when this was written (check current pricing):
 
 | Resource | Roughly |
 | --- | --- |
@@ -93,18 +93,31 @@ in `testenv/<cloud>/`, so this is enough:
 make testenv-aws-down     # or testenv-azure-down
 ```
 
-**For a first run,** leave out the slowest and most expensive part, the Kubernetes cluster. This
-creates only the network, the registry and ECS, in about 15 to 20 minutes, and costs cents:
+**For a first run,** leave out the most expensive part, the Kubernetes cluster. This creates only
+the network, the registry and ECS, and costs cents:
 
 ```sh
 TF_VAR_enable_eks=false make e2e-aws
 TF_VAR_enable_aks=false make e2e-azure
 ```
 
+How long a run takes, from the first runs on AWS (us-east-1, December 2026):
+
+| Run | Create | Tests | Destroy | Total |
+| --- | --- | --- | --- | --- |
+| ECS only (`TF_VAR_enable_eks=false`) | 1 minute | 21 minutes | 1 minute | 23 minutes |
+| EKS only (`TF_VAR_enable_ecs=false`) | 10 minutes | 1.5 minutes | 9.5 minutes | 21 minutes |
+
+The EKS cluster and its node take the time on Kubernetes; the tests themselves take seconds,
+because `bh kubernetes deploy` fails as soon as a pod can't pull its image or keeps crashing. On
+ECS the tests take the time: a failed canary only fails once the deployment circuit breaker has
+seen enough tasks fail, about 10 minutes for an image that doesn't exist. A run with both targets
+should take about 40 minutes. Azure hasn't been timed yet.
+
 To keep an environment up while you work on `bh`:
 
 ```sh
-make testenv-aws-up       # create it (EKS takes about 15 minutes)
+make testenv-aws-up       # create it (EKS takes about 10 minutes)
 make e2e-aws-test         # run the tests; repeat as often as you like
 make testenv-aws-down     # destroy it
 ```
@@ -279,6 +292,19 @@ az group delete --name bh-e2e-rg --yes
 
 On AWS, delete the EKS node group before the cluster, and the ECS services before the cluster. If
 the state file still exists (a local run), `make testenv-aws-down` is easier.
+
+**Task definitions:** every ECS deploy registers a new task definition revision, which Terraform
+doesn't know about. `make testenv-aws-down` deletes them all after destroying, but after a lost
+run they're still there (they cost nothing). Delete them with:
+
+```sh
+testenv/aws/delete-task-definitions.sh us-east-1 bh-e2e-app
+```
+
+**Deleted resources stay in the tag search for a while.** Right after a destroy, the tag search above
+can still list the ECS cluster and services. Check their status
+(`aws ecs describe-clusters --clusters bh-e2e`) before deleting anything: `INACTIVE` means they're
+gone.
 
 ## Using the templates for your own environments
 

@@ -35,3 +35,8 @@ output "region" {
   description = "AWS region."
   value       = var.region
 }
+
+output "ecs_task_family" {
+  description = "Task definition family bh registers revisions of; make testenv-aws-down deletes them all after destroying."
+  value       = var.enable_ecs ? var.image_name : null
+}

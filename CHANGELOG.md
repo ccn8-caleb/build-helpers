@@ -11,7 +11,8 @@ output may still change between releases.
 ## [0.1.7] — 2026-12-02 — Reference environments and real-cloud tests
 
 Terraform for small, short-lived AWS and Azure environments with every `bh release` target, and
-end-to-end tests that run real releases against them. Nothing changes in `bh` itself.
+end-to-end tests that run real releases against them. Nothing changes in `bh` itself. On AWS, all
+five scenarios have passed against real ECS and EKS; Azure hasn't been run yet.
 
 ### Added
 
@@ -22,6 +23,8 @@ end-to-end tests that run real releases against them. Nothing changes in `bh` it
   scenarios against every target (including a missing image and a crashing container), and always
   destroy it. A manually started GitHub workflow does the same through OIDC, with one-time
   bootstrap templates for the cloud identities.
+  `make testenv-aws-down` also deletes the task definition revisions `bh` registers, which
+  Terraform doesn't know about, so a run leaves nothing behind.
 - **CI** checks the templates with `bh tf fmt-check` and `bh tf validate-all` on every push.
 - **Tagged for Kintsugi's policy:** every resource that takes tags carries `env` (default `e2e`),
   `owner` and `managed-by`, so the environments pass Kintsugi's `tf-required-tags` rule and cost
