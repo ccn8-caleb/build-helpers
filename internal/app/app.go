@@ -13,6 +13,7 @@ import (
 	"github.com/ccn8-caleb/build-helpers/tasks/github"
 	"github.com/ccn8-caleb/build-helpers/tasks/kubernetes"
 	"github.com/ccn8-caleb/build-helpers/tasks/release"
+	"github.com/ccn8-caleb/build-helpers/tasks/static"
 	"github.com/ccn8-caleb/build-helpers/tasks/terraform"
 )
 
@@ -26,6 +27,7 @@ func NewRoot() *cobra.Command {
 		docker.Command(),
 		ecs.Command(),
 		release.Command(),
+		static.Command(),
 	)
 	root.Version = version.Label()
 	root.Long = `CI/CD helper tasks, grouped by tool.

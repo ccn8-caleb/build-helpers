@@ -40,12 +40,13 @@ var layout = template.Must(template.New("layout").Parse(layoutHTML))
 
 // sectionOrder fixes the sidebar order of docs/ subdirectories; others
 // follow alphabetically.
-var sectionOrder = []string{"helpers", "guides", "development"}
+var sectionOrder = []string{"helpers", "guides", "development", "decisions"}
 
 var sectionTitles = map[string]string{
 	"helpers":     "How the helpers work",
 	"guides":      "Guides",
 	"development": "Development",
+	"decisions":   "Decision records",
 }
 
 type site struct {

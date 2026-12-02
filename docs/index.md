@@ -19,6 +19,7 @@ bh <group> <command> [flags] [args]
 | [`bh docker`](/reference/bh/docker/) | | Registry login on AWS, Azure, GCP or anywhere, generated image tags, and pushes |
 | [`bh ecs`](/reference/bh/ecs/) | | Deploy an image to an ECS service and wait for it, with the reasons when it fails; scale services |
 | [`bh release`](/reference/bh/release/) | | Push, deploy and clean up a container release, configured once through pipeline variables |
+| [`bh static`](/reference/bh/static/) | `web` | Stamping a static PWA for deployment and checking its version has a changelog entry |
 
 Each helper wraps a chore that pipelines usually do with fragile shell snippets, and gives it clear
 output, consistent [exit codes](#exit-codes) and `--help` text.
@@ -38,6 +39,7 @@ including pipelines:
 ```sh
 go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest    # newest release
 go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.0    # a specific release
+go install github.com/ccn8-caleb/build-helpers/cmd/bh@development  # unreleased work on development
 ```
 
 See [Using bh in GitHub Actions](guides/github-actions.md). The source is at
@@ -89,7 +91,8 @@ have written, so you can preview them.
 
 - **How the helpers work:** what each command does under the hood, with its rules and edge cases:
   [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md),
-  [Docker](helpers/docker.md), [ECS](helpers/ecs.md), [Release](helpers/release.md).
+  [Static sites](helpers/static.md), [Docker](helpers/docker.md), [ECS](helpers/ecs.md),
+  [Release](helpers/release.md).
 - **Guides:** [GitHub Actions workflows](guides/github-actions.md), [GitLab CI/CD pipelines](guides/gitlab-ci.md)
   and [shell completion](guides/shell-completion.md).
 - **Command reference:** every command and flag, generated from the code. Start at [`bh`](/reference/bh/).

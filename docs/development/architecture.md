@@ -29,6 +29,9 @@ belongs in the building blocks, where it's usable on its own, and `release` only
 call. Building blocks export what it needs (`docker.ImageFlags`, `docker.NewPushCmd`, `ecs.Client`,
 `ecs.AddTargetFlags`).
 
+Why container releases are built as layered groups in bh rather than a separate tool:
+[decision 001](../decisions/001-ship-containers-with-layered-bh-commands.md).
+
 Every package, function and type below has a page in the [code reference](/code/), generated from
 its doc comments. See [Code reference](code-reference.md) for what's there and the rule that keeps
 it complete.

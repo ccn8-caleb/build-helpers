@@ -11,7 +11,7 @@ guide builds a complete container release to Amazon ECS with [`bh release`](../h
 ```yaml
 .bh:
   before_script:
-    - go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.3
+    - go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.4
     - export PATH="$PATH:$(go env GOPATH)/bin"
 ```
 
@@ -63,7 +63,7 @@ variables:
   extends: [.aws]
   before_script:
     - !reference [.aws, before_script]
-    - go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.3
+    - go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.4
     - export PATH="$PATH:$(go env GOPATH)/bin"
 
 # Build, push, and deploy to the pre-environment as a canary.

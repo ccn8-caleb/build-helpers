@@ -8,7 +8,7 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
-## [0.1.3] — 2026-12-02 — ECS deploys and bh release
+## [0.1.4] — 2026-12-02 — ECS deploys and bh release
 
 Deploy container images to Amazon ECS and wait until they're running, and run a whole release
 (push, deploy, clean up) from pipeline variables in GitLab CI/CD or GitHub Actions. This replaces
@@ -30,7 +30,7 @@ the old docker-tools release scripts for ECS.
 - **GitLab CI/CD guide** with a complete pre-staging → staging → production pipeline, and an ECS
   section in the GitHub Actions guide.
 
-## [0.1.2] — 2026-12-02 — Docker helpers
+## [0.1.3] — 2026-12-02 — Docker helpers and a code reference
 
 The first building blocks for shipping containers from GitLab CI/CD or GitHub Actions to any cloud:
 registry login, image tags every job agrees on, and pushes, all configurable from pipeline
@@ -52,7 +52,6 @@ variables.
   explicit flag still wins, and `--help` names each variable.
 - **GitLab CI/CD support:** commands that need the branch, commit or pipeline number read them from
   GitLab or GitHub variables alike, or from the git checkout locally.
-
 - **Code reference on the docs site:** every Go package, type and function, generated from the
   source and its doc comments, with links to each declaration's source line. A test makes sure
   every exported identifier is documented, so the reference stays complete.
@@ -61,6 +60,22 @@ variables.
 
 - **A missing required flag now exits `2`** (invalid usage) like every other usage error, instead
   of `1`.
+
+## [0.1.2] — 2026-12-01 — Static site helpers
+
+A new `bh static` group (alias `web`) takes over the `tools/stamp-deploy.sh` script that the
+concatn8 apps each carried a copy of.
+
+### Added
+
+- **`bh static stamp SITE_DIR BUILD`** prepares a static PWA for deployment: `?v=BUILD` on page
+  assets, the manifest and every relative ES module import (including bare and dynamic
+  imports), the build and date in the version file, an `app-version` meta on every page, and
+  the service worker's version and precache list. `--exclude` leaves large folders out of the
+  precache and `--version-ext` picks which precached files get `?v=`. On Reibun, Kanji Nexus,
+  Avalon and Shaberi it produces the same files as their scripts did.
+- **`bh static version-check`** fails if the app's `APP_VERSION` has no `## [x.y.z]` entry in
+  CHANGELOG.md, and prints the version.
 
 ## [0.1.1] — 2026-12-01 — Tagged releases
 
