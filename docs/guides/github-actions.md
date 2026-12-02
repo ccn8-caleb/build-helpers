@@ -79,6 +79,68 @@ Notes:
 - `--marker tf-plan` keeps one comment per PR, edited on each push. See
   [how sticky comments work](../helpers/github.md#pull-request-comments).
 
+## Build and push an image
+
+On every push to `main`, build the image and push it to Amazon ECR under a
+[generated tag](../helpers/docker.md#generated-tags) and `stable`. AWS credentials come from OIDC,
+so no keys are stored in the repository. The registry details are set once in `env`, which `bh`
+reads in place of flags.
+
+```yaml
+name: image
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write               # OIDC to AWS
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    env:
+      DOCKER_REGISTRY_URI: ${{ vars.ECR_REGISTRY }}   # 123456789012.dkr.ecr.us-east-1.amazonaws.com
+      SOURCE_IMAGE: myapp-api
+      TAG: auto,stable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - run: go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PUSH_ROLE }}
+          aws-region: us-east-1
+
+      - run: docker build -t myapp-api .
+
+      - id: push
+        run: |
+          refs=$(bh docker push --login)
+          bh gh output image="$(echo "$refs" | sed -n 1p)"
+```
+
+The last step logs in to ECR, pushes both tags, and records the first pushed reference (the
+generated tag) as the step output `image` for later steps or jobs.
+
+For GitHub's own registry, use `ghcr.io/<owner>` as the registry (in lowercase: image paths
+can't contain capitals). `bh` logs in with
+`GITHUB_ACTOR` and `GITHUB_TOKEN`, but the token has to be passed to the step, and the job needs
+`packages: write`:
+
+```yaml
+permissions:
+  contents: read
+  packages: write
+...
+      - run: bh docker push --login -s myapp-api -r ghcr.io/${{ github.repository_owner }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
 ## Deploy and wait for rollouts
 
 ```yaml
