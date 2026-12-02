@@ -8,6 +8,37 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.3] — 2026-12-02 — Docker helpers and a code reference
+
+The first building blocks for shipping containers from GitLab CI/CD or GitHub Actions to any cloud:
+registry login, image tags every job agrees on, and pushes, all configurable from pipeline
+variables.
+
+### Added
+
+- **`bh docker`:**
+  - `login` logs in to Amazon ECR, Azure Container Registry, Google Artifact Registry or any
+    other registry, picking the method from the registry host. Passwords only ever travel on stdin.
+    GitLab's own registry and ghcr.io work without extra credentials.
+  - `tag-name` prints a tag such as `feature-login__1a2b3c4d-42` from the branch, commit and
+    pipeline number. Every job in a pipeline gets the same tag, so deploy jobs can compute what
+    the build job pushed.
+  - `push` tags a built image and pushes it under one or more tags (`auto` for the generated one),
+    printing only the pushed references to stdout.
+- **Settings from environment variables:** flags such as `--registry` and `--source` fall back to
+  pipeline variables (`DOCKER_REGISTRY_URI`, `SOURCE_IMAGE`, …), so a pipeline sets them once. An
+  explicit flag still wins, and `--help` names each variable.
+- **GitLab CI/CD support:** commands that need the branch, commit or pipeline number read them from
+  GitLab or GitHub variables alike, or from the git checkout locally.
+- **Code reference on the docs site:** every Go package, type and function, generated from the
+  source and its doc comments, with links to each declaration's source line. A test makes sure
+  every exported identifier is documented, so the reference stays complete.
+
+### Fixed
+
+- **A missing required flag now exits `2`** (invalid usage) like every other usage error, instead
+  of `1`.
+
 ## [0.1.2] — 2026-12-01 — Static site helpers
 
 A new `bh static` group (alias `web`) takes over the `tools/stamp-deploy.sh` script that the

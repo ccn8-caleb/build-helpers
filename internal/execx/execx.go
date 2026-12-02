@@ -37,6 +37,26 @@ func Run(ctx context.Context, dir, name string, args ...string) error {
 	return cmd.Run()
 }
 
+// RunLog is Run with the tool's stdout sent to Stderr as well, for
+// commands that keep their own stdout for results (bh docker push prints
+// only the pushed references there).
+func RunLog(ctx context.Context, dir, name string, args ...string) error {
+	return RunInput(ctx, dir, nil, name, args...)
+}
+
+// RunInput is RunLog with stdin read from in. Use it to hand a tool a
+// secret (docker login --password-stdin) instead of putting it in the
+// arguments, which are logged and visible to other processes.
+func RunInput(ctx context.Context, dir string, in io.Reader, name string, args ...string) error {
+	cmd, err := command(ctx, dir, name, args)
+	if err != nil {
+		return err
+	}
+	cmd.Stdin = in
+	cmd.Stdout, cmd.Stderr = Stderr, Stderr
+	return cmd.Run()
+}
+
 // Output runs a command and returns its stdout; stderr is streamed.
 func Output(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
 	cmd, err := command(ctx, dir, name, args)

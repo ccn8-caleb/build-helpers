@@ -16,6 +16,7 @@ bh <group> <command> [flags] [args]
 | [`bh github`](/reference/bh/github/) | `gh` | Step outputs, env vars, job summaries and update-in-place PR comments in GitHub Actions |
 | [`bh terraform`](/reference/bh/terraform/) | `tf` | Formatting and validation checks, plan summaries and a "no destroys" gate |
 | [`bh kubernetes`](/reference/bh/kubernetes/) | `k8s` | Waiting on rollouts and linting container image references in manifests |
+| [`bh docker`](/reference/bh/docker/) | | Registry login on AWS, Azure, GCP or anywhere, generated image tags, and pushes |
 | [`bh static`](/reference/bh/static/) | `web` | Stamping a static PWA for deployment and checking its version has a changelog entry |
 
 Each helper wraps a chore that pipelines usually do with fragile shell snippets, and gives it clear
@@ -53,6 +54,8 @@ bh tf fmt-check infra/                      # fail if any .tf file needs formatt
 bh tf plan-summary -p tfplan -C infra -o markdown
 bh k8s image-lint k8s/                      # flag :latest and untagged images
 bh k8s rollout-wait -n prod deploy/api deploy/worker
+bh docker tag-name                          # e.g. main__1a2b3c4d
+bh docker push -s myapp-api -r ghcr.io/acme -t auto -t stable --login
 ```
 
 Set up [shell completion](guides/shell-completion.md) to tab-complete commands, flags, and even
@@ -74,15 +77,20 @@ Results meant to be piped (summaries, findings, comment URLs) go to stdout.
 
 ## Running outside CI
 
-Every command works on your machine too. The `bh github output`, `env` and `summary` commands
+Every command works on your machine too, and in GitLab CI/CD as well as GitHub Actions.
+Commands that need pipeline details, like `bh docker tag-name`, read them from either platform's
+variables, or from your git checkout locally. The `bh github output`, `env` and `summary` commands
 write to files that only exist inside GitHub Actions; outside Actions they print what they would
 have written, so you can preview them.
 
 ## Where to next
 
 - **How the helpers work:** what each command does under the hood, with its rules and edge cases:
-  [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md), [Static sites](helpers/static.md).
+  [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md),
+  [Static sites](helpers/static.md), [Docker](helpers/docker.md).
 - **Guides:** [GitHub Actions workflows](guides/github-actions.md) and [shell completion](guides/shell-completion.md).
 - **Command reference:** every command and flag, generated from the code. Start at [`bh`](/reference/bh/).
-- **Development:** [architecture](development/architecture.md), [adding commands](development/adding-commands.md)
-  and [this docs site](development/docs-site.md).
+- **Code reference:** every Go package, type and function, generated from the source and its doc
+  comments, for extending `bh`. Start at [Packages](/code/).
+- **Development:** [architecture](development/architecture.md), [adding commands](development/adding-commands.md),
+  [the code reference](development/code-reference.md) and [this docs site](development/docs-site.md).
