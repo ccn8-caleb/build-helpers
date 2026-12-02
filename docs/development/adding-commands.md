@@ -71,13 +71,13 @@ a temporary directory tree.
 
 ## Add a new group
 
-For a new tool, e.g. Docker:
+For a new tool, e.g. Helm:
 
-1. Create `tasks/docker/docker.go`:
+1. Create `tasks/helm/helm.go`:
 
     ```go
-    // Package docker holds Docker helpers.
-    package docker
+    // Package helm holds Helm helpers.
+    package helm
 
     import (
     	"github.com/spf13/cobra"
@@ -85,16 +85,16 @@ For a new tool, e.g. Docker:
     	"github.com/ccn8-caleb/build-helpers/internal/cli"
     )
 
-    // Command returns the `bh docker` command group.
+    // Command returns the `bh helm` command group.
     func Command() *cobra.Command {
-    	return cli.Group("docker", "Docker build and push helpers", nil,
-    		// pushCmd(), ...
+    	return cli.Group("helm", "Helm chart checks", nil,
+    		// lintCmd(), ...
     	)
     }
     ```
 
-2. Add `docker.Command()` to `NewRoot` in `internal/app/app.go`.
-3. Add `docs/helpers/docker.md` explaining how its commands work.
+2. Add `helm.Command()` to `NewRoot` in `internal/app/app.go`.
+3. Add `docs/helpers/helm.md` explaining how its commands work.
 
 That's all. The group appears in `bh --help`, in shell completion and in this site's command
 reference automatically.
@@ -108,6 +108,11 @@ reference automatically.
 - **External tools:** call them through `execx`, passing `cmd.Context()` so Ctrl-C cancels them.
 - **Flags:** give frequently used flags a short form. Don't put backticks in flag help: pflag
   treats backticked text as the value placeholder.
+- **Pipeline settings:** when a flag is something a pipeline sets once for every job (a registry,
+  a cluster, a service), back it with an environment variable: `cli.FlagEnv(cmd, "registry",
+  "DOCKER_REGISTRY_URI")` after defining the flag. An explicit flag still wins, the variable
+  satisfies `MarkFlagRequired`, and `(env NAME)` is added to the help text. Never do this for
+  secrets: read those from the environment or stdin directly, so they can't end up in arguments.
 - **Completion:** add a `ValidArgsFunction` for positional args, and `RegisterFlagCompletionFunc`
   or `MarkFlagFilename` / `MarkFlagDirname` for flags. Completion functions that call other tools
   must be fast and fail quietly. See `tasks/kubernetes/complete.go`.
@@ -121,6 +126,8 @@ The [command reference](/reference/bh/) updates itself from the code, so these a
 manual steps:
 
 - [ ] `Short`, `Long`, `Example` and flag help text are accurate.
+- [ ] Every new package has a package comment and every exported identifier a doc comment; they
+      become the [code reference](code-reference.md). `go test ./cmd/docs` fails on a gap.
 - [ ] `docs/helpers/<group>.md` explains how the new or changed command works: its rules, edge
       cases and output.
 - [ ] Guides in `docs/guides/` are updated if a workflow changes.

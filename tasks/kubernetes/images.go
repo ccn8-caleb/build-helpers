@@ -71,6 +71,7 @@ type Finding struct {
 	Problem string
 }
 
+// String formats the finding as image-lint prints it: file:line: image: problem.
 func (f Finding) String() string {
 	return fmt.Sprintf("%s:%d: %s: %s", f.File, f.Line, f.Image, f.Problem)
 }

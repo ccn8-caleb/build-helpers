@@ -22,6 +22,7 @@ import (
 // UsageError means the command was invoked incorrectly (exit code 2).
 type UsageError struct{ Msg string }
 
+// Error returns the message, printed after the command path.
 func (e *UsageError) Error() string { return e.Msg }
 
 // Usagef builds a UsageError.
@@ -36,6 +37,7 @@ type ExitError struct {
 	Msg  string
 }
 
+// Error returns the message, printed after the command path.
 func (e *ExitError) Error() string { return e.Msg }
 
 // Failf returns an ExitError with exit code 1.
@@ -68,6 +70,11 @@ func Group(use, short string, aliases []string, subcommands ...*cobra.Command) *
 		// Completion for a group is just its subcommand names, which Cobra
 		// adds itself; don't fall back to file names.
 		ValidArgsFunction: NoFileCompletions,
+		// Cobra runs the nearest ancestor's hook, so every command under a
+		// group gets its flags' environment fallbacks (see FlagEnv).
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			return prepareFlags(cmd)
+		},
 	}
 	cmd.AddCommand(subcommands...)
 	return cmd

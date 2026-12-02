@@ -40,12 +40,13 @@ var layout = template.Must(template.New("layout").Parse(layoutHTML))
 
 // sectionOrder fixes the sidebar order of docs/ subdirectories; others
 // follow alphabetically.
-var sectionOrder = []string{"helpers", "guides", "development"}
+var sectionOrder = []string{"helpers", "guides", "development", "decisions"}
 
 var sectionTitles = map[string]string{
 	"helpers":     "How the helpers work",
 	"guides":      "Guides",
 	"development": "Development",
+	"decisions":   "Decision records",
 }
 
 type site struct {
@@ -56,6 +57,7 @@ type site struct {
 
 	mu       sync.Mutex
 	buildErr string
+	codeRels []string // packages from the last contents() call, for the sidebar
 }
 
 // page is one Markdown file. Every URL ends in "/" (docs/a/b.md is
@@ -199,8 +201,9 @@ func notFound(p string) content {
 	return content{Title: "Not found", URL: p, Markdown: []byte(md)}
 }
 
-// contents lists every page on the site: the Markdown pages followed by one
-// generated reference page per command.
+// contents lists every page on the site: the Markdown pages, one generated
+// reference page per command, then the code reference: an index and one
+// page per Go package.
 func (s *site) contents() ([]content, []page, error) {
 	pages, err := s.pages()
 	if err != nil {
@@ -223,6 +226,20 @@ func (s *site) contents() ([]content, []page, error) {
 	for _, c := range commands(s.root) {
 		all = append(all, content{Title: c.CommandPath(), URL: refURL(c), Markdown: []byte(commandMarkdown(c))})
 	}
+
+	pkgs, err := loadCode(s.moduleRoot())
+	if err != nil {
+		return nil, nil, fmt.Errorf("code reference: %w", err)
+	}
+	rels := make([]string, len(pkgs))
+	all = append(all, content{Title: "Code reference", URL: "/code/", Markdown: []byte(codeIndexMarkdown(pkgs))})
+	for i, p := range pkgs {
+		rels[i] = p.Rel
+		all = append(all, content{Title: p.Rel, URL: codeURL(p.Rel), Markdown: []byte(codeMarkdown(p, pkgs))})
+	}
+	s.mu.Lock()
+	s.codeRels = rels
+	s.mu.Unlock()
 	return all, pages, nil
 }
 
@@ -394,7 +411,15 @@ func (s *site) nav(pages []page, current string) []navSection {
 			Mono:   true,
 		})
 	}
-	return append(out, ref)
+
+	code := navSection{Title: "Code reference", Items: []navItem{{Title: "Packages", URL: "/code/", Active: current == "/code/"}}}
+	s.mu.Lock()
+	rels := s.codeRels
+	s.mu.Unlock()
+	for _, rel := range rels {
+		code.Items = append(code.Items, navItem{Title: rel, URL: codeURL(rel), Pad: 22, Active: codeURL(rel) == current, Mono: true})
+	}
+	return append(out, ref, code)
 }
 
 // token changes whenever the server restarts, a page file changes or the

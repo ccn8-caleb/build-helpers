@@ -5,8 +5,8 @@ flags may still change; see [CHANGELOG.md](CHANGELOG.md). Releases follow
 [docs/development/releasing.md](docs/development/releasing.md).
 
 **Full documentation: [build-docs.concatn8.com](https://build-docs.concatn8.com)**, published from
-`master` on every push. It covers how each helper works, workflow guides, and a command reference
-generated from the code. Locally, `make docs` serves a live preview on http://localhost:6060, and
+`master` on every push. It covers how each helper works, workflow guides, a command reference
+generated from the code, and a code reference of every Go package generated from its doc comments. Locally, `make docs` serves a live preview on http://localhost:6060, and
 the pages are readable as Markdown in [`docs/`](docs/index.md).
 
 ## Install
@@ -58,9 +58,11 @@ cmd/docs/          documentation server (make docs)
 internal/app/      root command: lists the enabled groups
 internal/cli/      Cobra helpers: groups, exit codes, completion helpers
 internal/execx/    running external tools (terraform, kubectl, ...)
+internal/ci/       GitLab CI/CD / GitHub Actions detection (branch, commit, pipeline number)
 tasks/github/      bh github     (alias: gh)
 tasks/terraform/   bh terraform  (alias: tf)
 tasks/kubernetes/  bh kubernetes (alias: k8s)
+tasks/docker/      bh docker
 tasks/static/      bh static     (alias: web)
 ```
 
@@ -79,6 +81,9 @@ Exit codes: `0` success, `1` the task ran and found a problem (or errored), `2` 
 | `bh terraform plan-summary` | Count/list plan changes as text or markdown; `--deny-destroy` gate |
 | `bh kubernetes rollout-wait KIND/NAME ...` | `kubectl rollout status` for several resources in parallel |
 | `bh kubernetes image-lint [paths]` | Flag `:latest`/untagged images; `--require-digest` for strict pinning |
+| `bh docker login` | Log in to ECR, ACR, Google registries or any other, detected from the registry host |
+| `bh docker tag-name` | Print a tag (`branch__sha8-build`) that every job in a GitLab or GitHub pipeline agrees on |
+| `bh docker push` | Tag a built image and push it under one or more tags; settings can come from CI variables |
 | `bh static stamp SITE_DIR BUILD` | Versioned asset URLs, build stamp and service worker precache for a static PWA |
 | `bh static version-check` | Fail if the app version has no CHANGELOG.md entry |
 
