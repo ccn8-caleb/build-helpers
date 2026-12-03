@@ -115,18 +115,22 @@ func TestDeployFailureShowsSystemLogs(t *testing.T) {
 		app:       app(Container{"web", "reg/api:old"}),
 		newRev:    "myapp-api--rev2",
 		revisions: []Revision{failed},
-		logs:      "ContainerCreating: pulling image\nImagePullBackOff: manifest unknown\n",
+		logs: `{"TimeStamp":"2026-12-03T04:42:10Z","Type":"Warning","RevisionName":"myapp-api--rev2","ReplicaName":"myapp-api--rev2-abc","Msg":"manifest unknown","Reason":"ImagePullBackOff"}` + "\n" +
+			`{"TimeStamp":"2026-12-03T04:40:00Z","Type":"Normal","RevisionName":"myapp-api--rev1","Msg":"old revision noise","Reason":"Started"}` + "\n",
 	}
 	var log bytes.Buffer
 	_, err := f.client(&log).Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:bad", nil, true)
 	if err == nil || !strings.Contains(err.Error(), "Failed to pull image") {
 		t.Fatalf("err = %v", err)
 	}
-	if !strings.Contains(log.String(), "ImagePullBackOff: manifest unknown") {
+	if !strings.Contains(log.String(), "Warning  ImagePullBackOff  myapp-api--rev2-abc  manifest unknown") {
 		t.Errorf("system logs missing:\n%s", log.String())
 	}
-	// az 2.94 rejects --revision with --type system.
-	if l := f.called("logs"); strings.Contains(l, "--revision") || !strings.Contains(l, "--type system") {
+	if strings.Contains(log.String(), "old revision noise") {
+		t.Errorf("another revision's entries shown:\n%s", log.String())
+	}
+	// az 2.94 rejects --revision and --format text with --type system.
+	if l := f.called("logs"); strings.Contains(l, "--revision") || !strings.Contains(l, "--type system") || !strings.Contains(l, "--format json") {
 		t.Errorf("logs call = %q", l)
 	}
 	if strings.Contains(f.called("update"), "--min-replicas") {
@@ -145,7 +149,7 @@ func TestDeployActivationFailed(t *testing.T) {
 			rev("myapp-api--rev2", "Provisioned", "Activating", "None", 1),
 			rev("myapp-api--rev2", "Provisioned", "ActivationFailed", "Unhealthy", 1),
 		},
-		logs: "PullingImage: reg/api:missing\nImagePullFailure: manifest unknown\n",
+		logs: "not json: ImagePullFailure: manifest unknown\n",
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -154,7 +158,7 @@ func TestDeployActivationFailed(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "gave up starting the revision") || strings.Contains(err.Error(), "gave up waiting") {
 		t.Fatalf("err = %v", err)
 	}
-	if !strings.Contains(log.String(), "ImagePullFailure: manifest unknown") {
+	if !strings.Contains(log.String(), "not json: ImagePullFailure: manifest unknown") {
 		t.Errorf("system logs missing:\n%s", log.String())
 	}
 }
@@ -297,5 +301,25 @@ func TestSetMinReplicasUnchanged(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "min replicas already 0") {
 		t.Errorf("log:\n%s", log.String())
+	}
+}
+
+func TestFormatSystemLog(t *testing.T) {
+	tests := []struct {
+		name, raw, want string
+		show            bool
+	}{
+		{"entry", `{"TimeStamp":"t","Type":"Warning","RevisionName":"r2","ReplicaName":"r2-x","Msg":"Back-off pulling image","Reason":"BackOff"}`, "t  Warning  BackOff  r2-x  Back-off pulling image", true},
+		{"no revision named", `{"Msg":"Connecting to the events collector...","Reason":"StartingGettingEvents"}`, "StartingGettingEvents  Connecting to the events collector...", true},
+		{"other revision", `{"RevisionName":"r1","Msg":"x"}`, "", false},
+		{"not json", "WARNING: something az printed", "WARNING: something az printed", true},
+		{"json without a message", `{"other":"shape"}`, `{"other":"shape"}`, true},
+		{"blank", "   ", "", false},
+	}
+	for _, tt := range tests {
+		got, show := FormatSystemLog(tt.raw, "r2")
+		if got != tt.want || show != tt.show {
+			t.Errorf("%s: FormatSystemLog = %q, %v; want %q, %v", tt.name, got, show, tt.want, tt.show)
+		}
 	}
 }

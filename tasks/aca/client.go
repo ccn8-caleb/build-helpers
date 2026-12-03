@@ -238,7 +238,7 @@ func (c *Client) Wait(ctx context.Context, group, app, revision string, goal Goa
 	}
 	last := ""
 	fail := func(msg string) error {
-		c.logSystemLogs(group, app)
+		c.logSystemLogs(group, app, revision)
 		return fmt.Errorf("%s: %s", app, msg)
 	}
 	for {
@@ -272,25 +272,74 @@ func (c *Client) Wait(ctx context.Context, group, app, revision string, goal Goa
 	}
 }
 
-// logSystemLogs prints the app's recent system logs, which is where
-// Container Apps reports image pull, probe and start-up failures. They're
-// the app's, not one revision's: az rejects --revision (and --container,
-// --replica) with --type system. Problems getting them are only logged.
-func (c *Client) logSystemLogs(group, app string) {
+// logSystemLogs prints recent system logs for the revision, which is where
+// Container Apps reports image pull, probe and start-up failures. az only
+// returns them for the whole app (it rejects --revision, --container and
+// --replica with --type system) and only as JSON, one entry per line, so
+// this asks for more than it shows, keeps the revision's entries and
+// formats them with FormatSystemLog. Problems getting them are only logged.
+func (c *Client) logSystemLogs(group, app, revision string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	out, err := c.Run(ctx, "containerapp", "logs", "show", "--name", app, "--resource-group", group,
-		"--type", "system", "--tail", "30", "--format", "text")
+		"--type", "system", "--tail", "100", "--format", "json")
 	if err != nil {
 		fmt.Fprintf(c.Log, "(couldn't read system logs: %v)\n", err)
 		return
 	}
-	if text := strings.TrimSpace(string(out)); text != "" {
-		fmt.Fprintf(c.Log, "Recent system logs for %s:\n", app)
-		for _, line := range strings.Split(text, "\n") {
-			fmt.Fprintln(c.Log, "  "+line)
+	var lines []string
+	for _, raw := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line, ok := FormatSystemLog(raw, revision); ok {
+			lines = append(lines, line)
 		}
 	}
+	if len(lines) > 30 {
+		lines = lines[len(lines)-30:]
+	}
+	if len(lines) == 0 {
+		return
+	}
+	fmt.Fprintf(c.Log, "Recent system logs for %s:\n", revision)
+	for _, line := range lines {
+		fmt.Fprintln(c.Log, "  "+line)
+	}
+}
+
+// SystemLog is one system log entry as az containerapp logs show --type
+// system --format json prints it.
+type SystemLog struct {
+	TimeStamp    string
+	Type         string // Normal or Warning
+	RevisionName string
+	ReplicaName  string
+	Msg          string
+	Reason       string
+}
+
+// FormatSystemLog turns one line of az's system log output into a readable
+// line, and reports whether to show it: not when it's blank, or when it
+// names a revision other than revision. A line that isn't a JSON entry, or
+// has no message, is shown as it is, so nothing is hidden if az's format
+// changes.
+func FormatSystemLog(raw, revision string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", false
+	}
+	var e SystemLog
+	if err := json.Unmarshal([]byte(raw), &e); err != nil || e.Msg == "" {
+		return raw, true
+	}
+	if revision != "" && e.RevisionName != "" && e.RevisionName != revision {
+		return "", false
+	}
+	var parts []string
+	for _, p := range []string{e.TimeStamp, e.Type, e.Reason, e.ReplicaName} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return strings.Join(append(parts, e.Msg), "  "), true
 }
 
 // DeployResult describes a finished deploy.

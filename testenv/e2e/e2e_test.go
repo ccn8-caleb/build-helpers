@@ -192,11 +192,15 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 }
 
 // notTimedOut fails the test if a deploy that was meant to fail only ran
-// into its --timeout: bh should recognise the failure and say why.
+// into its --timeout, or couldn't read the logs that explain the failure:
+// bh should recognise the failure and say why.
 func notTimedOut(t *testing.T, r result) {
 	t.Helper()
 	if strings.Contains(r.stderr, "gave up waiting") {
 		t.Error("bh only gave up waiting: it didn't recognise the failure")
+	}
+	if strings.Contains(r.stderr, "couldn't read system logs") {
+		t.Error("bh couldn't read the system logs that explain the failure")
 	}
 }
 

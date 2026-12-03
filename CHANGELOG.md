@@ -20,9 +20,10 @@ in `bh` when a canary fails, fixed here ([#15](https://github.com/ccn8-caleb/bui
   crashing container). That state isn't in the API reference, so `bh` treated it as still in
   progress and waited until `--timeout`, then said only "gave up waiting". Failing sooner than
   Azure's 10 minutes is [#17](https://github.com/ccn8-caleb/build-helpers/issues/17).
-- **Container Apps: system logs on failure.** `bh` asked `az` for one revision's system logs, which
-  `az` doesn't support (`--revision not supported for system logs`), so a failed deploy explained
-  nothing. It now prints the app's system logs.
+- **Container Apps: system logs on failure.** `bh` asked `az` for one revision's system logs as
+  text, and `az` supports neither (`--revision not supported for system logs`, `only json logs
+  supported for system logs`), so a failed deploy explained nothing. It now reads the app's system
+  logs as JSON and prints the failed revision's entries.
 - **`bh release cleanup` and `bh aca scale --min-replicas 0` after a failed canary.** Scaling to
   zero waited for the new revision to become ready, which a revision with a broken image never does,
   so cleanup failed at its timeout exactly when it was needed. At 0 it now waits only until the
@@ -31,8 +32,8 @@ in `bh` when a canary fails, fixed here ([#15](https://github.com/ccn8-caleb/bui
 
 ### Changed
 
-- **Real-cloud tests:** the failure scenarios now fail if `bh` only timed out, instead of
-  accepting any exit 1. That's what let the Container Apps bugs pass.
+- **Real-cloud tests:** the failure scenarios now fail if `bh` only timed out or couldn't read the
+  system logs, instead of accepting any exit 1. That's what let the Container Apps bugs pass.
 - **Azure reference environment:** the AKS node defaults to `Standard_D2s_v4`. `Standard_B2s`
   wasn't offered in eastus to a new subscription, and sizes vary by subscription and region.
 - **Reference environments guide:** registering Azure's resource providers on a new subscription,
