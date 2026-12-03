@@ -1,0 +1,141 @@
+package terraform
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ccn8-caleb/build-helpers/internal/clitest"
+)
+
+// These tests run the bh terraform commands end to end against a fake
+// terraform, which records the directory it was run in.
+
+const recordDir = `printf '%s %s\n' "$1" "$(pwd)" >> "$HOME/dirs"`
+
+func dirs(t *testing.T, env *clitest.Env) string {
+	t.Helper()
+	data, _ := os.ReadFile(filepath.Join(env.Dir(), "dirs"))
+	return string(data)
+}
+
+func tree(t *testing.T, files ...string) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, f := range files {
+		path := filepath.Join(root, f)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func TestFmtCheck(t *testing.T) {
+	root := tree(t, "main.tf")
+	env := clitest.New(t)
+	env.On("terraform", clitest.Reply{Script: recordDir})
+	env.Expect(env.Run(Command(), "terraform", "fmt-check", root), 0)
+	env.MustCall("terraform", "fmt -check -recursive -diff")
+	if got := dirs(t, env); got != "fmt "+root+"\n" {
+		t.Errorf("ran in %q", got)
+	}
+
+	env = clitest.New(t)
+	env.On("terraform", clitest.Reply{Exit: 3, Stdout: "main.tf\n"})
+	r := env.Run(Command(), "tf", "fmt-check", root)
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "run: terraform fmt -recursive "+root) {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+}
+
+func TestValidateAll(t *testing.T) {
+	root := tree(t, "main.tf", "modules/net/main.tf", "modules/empty/README.md", ".terraform/modules/x/main.tf")
+	env := clitest.New(t)
+	env.On("terraform", clitest.Reply{Script: recordDir})
+
+	r := env.Run(Command(), "terraform", "validate-all", root)
+	env.Expect(r, 0)
+	want := "init " + root + "\nvalidate " + root + "\ninit " + root + "/modules/net\nvalidate " + root + "/modules/net\n"
+	if got := dirs(t, env); got != want {
+		t.Errorf("ran:\n%s\nwant:\n%s", got, want)
+	}
+	if !strings.Contains(r.Stderr, "all 2 directories valid") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+}
+
+func TestValidateAllFailures(t *testing.T) {
+	root := tree(t, "a/main.tf", "b/main.tf")
+	env := clitest.New(t)
+	// b fails to validate; a still gets checked, and both are reported.
+	env.On("terraform", clitest.Reply{Script: `case "$(pwd)" in */b) exit 1 ;; esac`})
+	r := env.Run(Command(), "terraform", "validate-all", root)
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "1 of 2 directories failed validation:\n  "+filepath.Join(root, "b")) {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+
+	env.Expect(env.Run(Command(), "terraform", "validate-all", tree(t, "README.md")), 1)
+	env.Expect(env.Run(Command(), "terraform", "validate-all", filepath.Join(root, "missing")), 1)
+}
+
+const destroyPlan = `{"format_version":"1.2","resource_changes":[
+	{"address":"aws_s3_bucket.logs","change":{"actions":["delete"]}},
+	{"address":"aws_instance.web","change":{"actions":["create"]}}]}`
+
+func TestPlanSummary(t *testing.T) {
+	env := clitest.New(t)
+	env.On("terraform", clitest.Reply{Stdout: destroyPlan, Script: recordDir}, "show -json tfplan")
+	infra := t.TempDir()
+
+	r := env.Run(Command(), "terraform", "plan-summary", "--plan", "tfplan", "-C", infra)
+	env.Expect(r, 0)
+	if r.Stdout != "Plan: 1 to add, 0 to change, 0 to replace, 1 to destroy\n  +   aws_instance.web\n  -   aws_s3_bucket.logs\n" {
+		t.Errorf("stdout = %q", r.Stdout)
+	}
+	if got := dirs(t, env); got != "show "+infra+"\n" {
+		t.Errorf("terraform show ran in %q", got)
+	}
+
+	r = env.RunStdin(destroyPlan, Command(), "terraform", "plan-summary", "--json", "-", "-o", "markdown", "--deny-destroy")
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stdout, "> [!WARNING]") || !strings.Contains(r.Stderr, "plan destroys 1 resource(s)") {
+		t.Errorf("stdout:\n%s\nstderr:\n%s", r.Stdout, r.Stderr)
+	}
+
+	file := filepath.Join(env.Dir(), "plan.json")
+	os.WriteFile(file, []byte(`{"format_version":"1.2"}`), 0o644)
+	r = env.Run(Command(), "terraform", "plan-summary", "--json", file, "--deny-destroy")
+	env.Expect(r, 0)
+	if r.Stdout != "No changes.\n" {
+		t.Errorf("stdout = %q", r.Stdout)
+	}
+}
+
+func TestPlanSummaryErrors(t *testing.T) {
+	env := clitest.New(t)
+	env.On("terraform", clitest.Reply{Exit: 1, Stderr: "no such plan\n"})
+	for _, tt := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"--plan", "tfplan"}, 1},
+		{[]string{"--json", filepath.Join(env.Dir(), "missing.json")}, 1},
+		{[]string{}, 2},
+		{[]string{"--plan", "a", "--json", "b"}, 2},
+		{[]string{"--json", "-", "-o", "html"}, 2},
+	} {
+		if r := env.Run(Command(), append([]string{"terraform", "plan-summary"}, tt.args...)...); r.Code != tt.code {
+			t.Errorf("%q: exit %d, want %d\n%s", tt.args, r.Code, tt.code, r.Stderr)
+		}
+	}
+	if r := env.RunStdin("{}", Command(), "terraform", "plan-summary", "--json", "-"); r.Code != 1 {
+		t.Errorf("non-plan JSON: exit %d, want 1", r.Code)
+	}
+}

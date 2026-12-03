@@ -10,7 +10,8 @@ session can't read that repository, say so before starting.
 
 ## Commands
 
-- `make check`: `go vet` + `go test ./...` (includes the docs link checker)
+- `make check`: `go vet` + the tests with coverage (`tools/coverage.sh`: includes the docs link
+  checker, fails below the floor in `tools/coverage-floor`)
 - `make build`: builds `bin/bh`
 - `make docs`: docs site on http://localhost:6060; rebuilds itself on code changes
 - `make testenv-check`: terraform fmt/validate of `testenv/` and a compile check of the e2e tests
@@ -60,6 +61,10 @@ Every change that adds or alters behaviour updates the docs **in the same change
   `go test ./cmd/docs` fails on broken links or anchors.
 
 ## Conventions
+
+- Every command gets a test in its package's `command_test.go` that runs it through Cobra with
+  `internal/clitest` fakes for the tools it calls (details: `docs/development/architecture.md#testing`).
+  Raise `tools/coverage-floor` when coverage goes up; never lower it to pass.
 
 - Bad usage → `cli.Usagef` / `cli.Args(...)` (exit 2). A check that finds problems → `cli.Failf` (exit 1).
 - Output through `cmd.OutOrStdout()` / `cmd.ErrOrStderr()`. External tools via `internal/execx` with `cmd.Context()`.

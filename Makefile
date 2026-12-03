@@ -5,7 +5,7 @@ TF      ?= terraform
 # rollouts, so they get a long timeout.
 E2E_TIMEOUT ?= 150m
 
-.PHONY: build test vet fmt check install clean docs docs-export testenv-check
+.PHONY: build test vet fmt check cover install clean docs docs-export testenv-check
 
 build:
 	$(GO) build -trimpath -ldflags "-s -w" -o $(BIN) ./cmd/bh
@@ -19,7 +19,11 @@ vet:
 fmt:
 	gofmt -l -w .
 
-check: vet test
+# check fails if total coverage drops below tools/coverage-floor.
+check: vet cover
+
+cover:
+	tools/coverage.sh
 
 install:
 	$(GO) install ./cmd/bh
@@ -32,7 +36,7 @@ docs-export:
 	$(GO) run ./cmd/docs -export _site
 
 clean:
-	rm -rf bin _site
+	rm -rf bin _site cover.out
 
 # Reference environments (testenv/, docs/guides/reference-environments.md).
 # testenv-check needs terraform but no cloud access; the rest need a cloud

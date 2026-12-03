@@ -77,3 +77,14 @@ func TestFromBuildInfo(t *testing.T) {
 		t.Errorf("ChangelogURL = %q", ChangelogURL)
 	}
 }
+
+func TestLabels(t *testing.T) {
+	// The test binary has build info, whatever it holds.
+	if got := Label(); !strings.HasPrefix(got, Version+" "+Stage+" (") {
+		t.Errorf("Label() = %q", got)
+	}
+	_ = Build()
+	if got := LabelFor("1dfb4b8e0c2a", "2026-12-01"); got != Version+" "+Stage+" (build 1dfb4b8, 2026-12-01)" {
+		t.Errorf("LabelFor = %q", got)
+	}
+}

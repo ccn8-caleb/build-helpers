@@ -63,9 +63,12 @@ return cli.Group("terraform", "Terraform checks and plan summaries", []string{"t
 )
 ```
 
-**3. Test the logic.** Put the core work in plain functions that take inputs and return values,
+**3. Test it.** Put the core work in plain functions that take inputs and return values,
 and test those in `tasks/terraform/terraform_test.go`. See `TestModuleDirs` for a test that builds
-a temporary directory tree.
+a temporary directory tree. Then test the command itself in `tasks/terraform/command_test.go` with
+`internal/clitest`: run it with its flags and environment variables against a fake `terraform`,
+and check the calls, the output and the exit code, including a usage error (exit 2). See
+[Testing](architecture.md#testing).
 
 **4. Document it** (see the checklist below).
 
@@ -134,4 +137,5 @@ manual steps:
       cases and output.
 - [ ] Guides in `docs/guides/` are updated if a workflow changes.
 - [ ] A line in the next release's `CHANGELOG.md` entry. See [Releasing](releasing.md).
-- [ ] `go test ./...` passes. It checks that every page renders and every internal link resolves.
+- [ ] `make check` passes. It checks that every page renders and every internal link resolves,
+      and that coverage stays above the floor.
