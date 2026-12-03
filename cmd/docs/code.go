@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/doc"
@@ -298,35 +299,34 @@ func (r *codeRenderer) has(keep func(string) bool) bool {
 
 // section writes the constants, variables, functions and types whose names
 // pass keep. h2 heads each group, h3 each declaration.
+//
+// Each group is in source order: files in the order of the page's source
+// file list (by name), then by position in the file. go/doc sorts by name
+// and files functions that return a type under that type as constructors;
+// pages don't follow either, so a page reads in the order the code was
+// written. Methods are listed under their type, also in source order.
+// TestCodePagesFollowSourceOrder checks every package's page.
 func (r *codeRenderer) section(h2, h3, constTitle, varTitle string, keep func(string) bool) {
 	d := r.pkg.Doc
 	var consts, vars []*doc.Value
 	consts = append(consts, d.Consts...)
 	vars = append(vars, d.Vars...)
+	funcs := slices.Clone(d.Funcs)
 	for _, t := range d.Types {
 		consts = append(consts, t.Consts...)
 		vars = append(vars, t.Vars...)
+		funcs = append(funcs, t.Funcs...)
 	}
+	byPos := func(a, b ast.Node) int { return cmp.Compare(a.Pos(), b.Pos()) }
+	valueOrder := func(a, b *doc.Value) int { return byPos(a.Decl, b.Decl) }
+	funcOrder := func(a, b *doc.Func) int { return byPos(a.Decl, b.Decl) }
+	slices.SortFunc(consts, valueOrder)
+	slices.SortFunc(vars, valueOrder)
+	slices.SortFunc(funcs, funcOrder)
 	r.values(h2+constTitle, consts, keep)
 	r.values(h2+varTitle, vars, keep)
 
-	var funcs []*doc.Func
-	for _, f := range d.Funcs {
-		if keep(f.Name) {
-			funcs = append(funcs, f)
-		}
-	}
-	for _, t := range d.Types {
-		// Constructors of a type the section doesn't show (an exported
-		// NewX returning an unexported x) are listed as plain functions.
-		if !keep(t.Name) {
-			for _, f := range t.Funcs {
-				if keep(f.Name) {
-					funcs = append(funcs, f)
-				}
-			}
-		}
-	}
+	funcs = slices.DeleteFunc(funcs, func(f *doc.Func) bool { return !keep(f.Name) })
 	if len(funcs) > 0 {
 		r.b.WriteString(strings.TrimSuffix(h2, " ") + " Functions\n\n")
 		for _, f := range funcs {
@@ -343,6 +343,7 @@ func (r *codeRenderer) section(h2, h3, constTitle, varTitle string, keep func(st
 	if len(types) == 0 {
 		return
 	}
+	slices.SortFunc(types, func(a, b *doc.Type) int { return byPos(a.Decl, b.Decl) })
 	r.b.WriteString(strings.TrimSuffix(h2, " ") + " Types\n\n")
 	sub := "#" + h3
 	for _, t := range types {
@@ -351,11 +352,13 @@ func (r *codeRenderer) section(h2, h3, constTitle, varTitle string, keep func(st
 			r.decl(t.Decl)
 			r.b.WriteString(r.comment(t.Doc))
 			r.source(t.Decl)
-			for _, f := range t.Funcs {
-				r.fn(sub, f)
-			}
+		} else {
+			// Unexported methods of an exported type, under Internals.
+			fmt.Fprintf(r.b, "%sMethods of %s\n\n", h3, t.Name)
 		}
-		for _, m := range t.Methods {
+		methods := slices.Clone(t.Methods)
+		slices.SortFunc(methods, funcOrder)
+		for _, m := range methods {
 			if keep(m.Name) {
 				r.fn(sub, m)
 			}
