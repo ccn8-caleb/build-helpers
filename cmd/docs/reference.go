@@ -31,7 +31,7 @@ func commandMarkdown(c *cobra.Command) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", c.CommandPath())
 	if c.Short != "" {
-		fmt.Fprintf(&b, "%s\n\n", c.Short)
+		fmt.Fprintf(&b, "%s\n\n", escapeProse(c.Short))
 	}
 	if long := strings.TrimSpace(strings.TrimPrefix(c.Long, c.Short)); long != "" {
 		b.WriteString(terminalTextToMarkdown(long))
@@ -113,18 +113,54 @@ func flagRows(fs *pflag.FlagSet) string {
 	return b.String()
 }
 
-// cell escapes text for a Markdown table cell.
+// cell escapes text for a Markdown table cell: [escapeProse], then pipes
+// and line breaks.
 func cell(s string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(s, "|", `\|`), "\n", " ")
+	return strings.ReplaceAll(strings.ReplaceAll(escapeProse(s), "|", `\|`), "\n", " ")
+}
+
+// markdownPunct is the punctuation escapeProse escapes: what Markdown would
+// read as HTML (<registry>), emphasis (CI_REGISTRY_*, a__b), links or
+// escapes, rather than text. Not #: it only matters at the start of a line,
+// where Cobra's own help text (completion) uses it for headings.
+const markdownPunct = `\<>*_[]&`
+
+// escapeProse makes help text written for the terminal appear in the
+// rendered page exactly as typed. It backslash-escapes [markdownPunct]
+// outside `code spans`, which help text uses on purpose and which Markdown
+// shows literally anyway.
+func escapeProse(s string) string {
+	var b strings.Builder
+	parts := strings.Split(s, "`")
+	for i, part := range parts {
+		if i > 0 {
+			b.WriteByte('`')
+		}
+		// Odd parts are inside a code span, except after a final unmatched
+		// backtick, which Markdown shows as a plain backtick.
+		if i%2 == 1 && !(i == len(parts)-1 && len(parts)%2 == 0) {
+			b.WriteString(part)
+			continue
+		}
+		for _, r := range part {
+			if strings.ContainsRune(markdownPunct, r) {
+				b.WriteByte('\\')
+			}
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // terminalTextToMarkdown converts help text written for the terminal:
-// indented lines become code blocks, everything else stays prose.
+// indented lines (two spaces, as bh writes them, or a tab, as Cobra's own
+// completion help does) become code blocks; everything else stays prose,
+// escaped with [escapeProse] so it shows as typed.
 func terminalTextToMarkdown(s string) string {
 	var b strings.Builder
 	inCode := false
 	for _, line := range strings.Split(s, "\n") {
-		indented := strings.HasPrefix(line, "  ")
+		indented := strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "\t")
 		switch {
 		case indented && !inCode:
 			b.WriteString("\n```sh\n")
@@ -134,7 +170,9 @@ func terminalTextToMarkdown(s string) string {
 			inCode = false
 		}
 		if inCode {
-			line = strings.TrimPrefix(line, "  ")
+			line = strings.TrimPrefix(strings.TrimPrefix(line, "\t"), "  ")
+		} else {
+			line = escapeProse(line)
 		}
 		b.WriteString(line + "\n")
 	}
