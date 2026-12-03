@@ -2,8 +2,9 @@
 
 - **`bh changelog`.** `check` makes sure every pull request adds a change file to `changes/`, and
   `release` turns those files into the next version and its `CHANGELOG.md` entry. It reads a Go
-  `const Version` or a JavaScript `APP_VERSION`, and tells released versions from git tags or, for
-  sites without tags, from another branch.
+  `const Version` or a JavaScript `APP_VERSION`, tells released versions from git tags or, for
+  sites without tags, from another branch, and with `--allow-empty` makes a maintenance release
+  when there are no change files.
 
 ### Changed
 

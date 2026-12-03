@@ -64,7 +64,7 @@ func releaseCmd() *cobra.Command {
 		versionFile, changelog, dir string
 		title, summary, date        string
 		releasedRef                 string
-		minor                       bool
+		minor, allowEmpty           bool
 	)
 	cmd := &cobra.Command{
 		Use:   "release",
@@ -75,7 +75,8 @@ func releaseCmd() *cobra.Command {
 			"--minor, one minor) and a new entry is added above the newest one, headed by --title. If\n" +
 			"it isn't released yet (an earlier run prepared it), the change files are added to its\n" +
 			"existing entry and the version stays. With no change files, an unreleased version means\n" +
-			"there's nothing more to do; a released one fails, since there's nothing to release.\n\n" +
+			"there's nothing more to do; a released one fails, since there's nothing to release, unless\n" +
+			"--allow-empty makes it a maintenance release (for changes users don't see, such as CI).\n\n" +
 			"Released means a git tag v<version> exists, or with --released-ref, that ref's version\n" +
 			"file has the same version (for deployed sites without tags). --version-file holds a Go\n" +
 			"`const Version = \"x.y.z\"` or a JavaScript `export const APP_VERSION = 'x.y.z';`.\n" +
@@ -103,9 +104,12 @@ func releaseCmd() *cobra.Command {
 			if err != nil {
 				return cli.Failf("%v", err)
 			}
-			if len(paths) == 0 {
+			if len(paths) == 0 && released && allowEmpty {
+				changes = Maintenance
+				fmt.Fprintf(log, "no change files: a maintenance release (--allow-empty)\n")
+			} else if len(paths) == 0 {
 				if released {
-					return cli.Failf("nothing to release: %s is released and %s/ has no change files", current, dir)
+					return cli.Failf("nothing to release: %s is released and %s/ has no change files (--allow-empty makes a maintenance release)", current, dir)
 				}
 				fmt.Fprintf(log, "%s isn't released yet and there are no new change files: nothing to do\n", current)
 				fmt.Fprintln(cmd.OutOrStdout(), current)
@@ -153,7 +157,11 @@ func releaseCmd() *cobra.Command {
 					return err
 				}
 			}
-			fmt.Fprintf(log, "%s: %s entry from %d change file(s): %s\n", changelog, version, len(paths), strings.Join(paths, ", "))
+			if len(paths) > 0 {
+				fmt.Fprintf(log, "%s: %s entry from %d change file(s): %s\n", changelog, version, len(paths), strings.Join(paths, ", "))
+			} else {
+				fmt.Fprintf(log, "%s: %s maintenance entry\n", changelog, version)
+			}
 			fmt.Fprintln(cmd.OutOrStdout(), version)
 			return nil
 		},
@@ -171,6 +179,7 @@ func releaseCmd() *cobra.Command {
 	f.StringVar(&date, "date", "", "the entry's date, YYYY-MM-DD (default: today, UTC)")
 	f.StringVar(&releasedRef, "released-ref", "", "git ref whose version file is the released version (default: check git tags)")
 	f.BoolVar(&minor, "minor", false, "bump the minor number: a milestone, called out on purpose")
+	f.BoolVar(&allowEmpty, "allow-empty", false, "with no change files, make a maintenance release instead of failing")
 	for _, name := range []string{"title", "summary", "date", "released-ref"} {
 		_ = cmd.RegisterFlagCompletionFunc(name, cobra.NoFileCompletions)
 	}

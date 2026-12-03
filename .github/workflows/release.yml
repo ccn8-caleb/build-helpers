@@ -1,5 +1,5 @@
 # Prepares a release on the pull request from development into master. The
-# version is never edited by hand: every pull request into development adds
+# version and changelog entries aren't written by hand: every pull request into development adds
 # a change file to changes/, and this workflow turns them into the next
 # version and its CHANGELOG.md entry, commits that to development (which
 # updates this pull request), and checks the result. Merging the pull
@@ -7,7 +7,8 @@
 #
 # The entry's title is the pull request's title (without a leading
 # "Release:"), and its summary the first paragraph of the description. A
-# "minor" label bumps the minor version, for a milestone. Change files that
+# "minor" label bumps the minor version, for a milestone; a "maintenance"
+# label releases with no change files (CI or upkeep only). Change files that
 # reach development while the pull request is open are added to the same
 # entry on the next run. How it works: docs/development/releasing.md
 name: Prepare release
@@ -47,11 +48,13 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
           BODY: ${{ github.event.pull_request.body }}
           MINOR: ${{ contains(github.event.pull_request.labels.*.name, 'minor') }}
+          MAINTENANCE: ${{ contains(github.event.pull_request.labels.*.name, 'maintenance') }}
         run: |
           summary=$(printf '%s\n' "$BODY" | tr -d '\r' | awk 'NF { p = 1 } p && !NF { exit } p')
           args=(--version-file internal/version/version.go --title "$TITLE")
           if [ -n "$summary" ]; then args+=(--summary "$summary"); fi
           if [ "$MINOR" = true ]; then args+=(--minor); fi
+          if [ "$MAINTENANCE" = true ]; then args+=(--allow-empty); fi
           version=$(go run ./cmd/bh changelog release "${args[@]}")
           if [ -z "$(git status --porcelain)" ]; then
             echo "Release $version is already prepared."

@@ -104,6 +104,30 @@ func TestReleaseGrowsUnreleased(t *testing.T) {
 	}
 }
 
+func TestReleaseMaintenance(t *testing.T) {
+	env := clitest.New(t)
+	project(t, env, nil)
+	env.On("git", clitest.Reply{Stdout: "v0.1.10\n"}, "tag --list v0.1.10")
+	r := env.Run(Command(), append(releaseArgs, "--title", "Release: CI upkeep", "--allow-empty")...)
+	env.Expect(r, 0)
+	if r.Stdout != "0.1.11\n" {
+		t.Errorf("stdout = %q", r.Stdout)
+	}
+	want := "## [0.1.11] — 2026-12-04 — CI upkeep\n\n### Changed\n\n- **Maintenance release.** No user-facing changes"
+	if got := read(t, "CHANGELOG.md"); !strings.Contains(got, want) {
+		t.Errorf("CHANGELOG.md =\n%s", got)
+	}
+
+	// With change files, --allow-empty changes nothing.
+	env = clitest.New(t)
+	project(t, env, map[string]string{"changes/x.md": "### Added\n\n- **X.**\n"})
+	env.On("git", clitest.Reply{Stdout: "v0.1.10\n"}, "tag --list")
+	env.Expect(env.Run(Command(), append(releaseArgs, "--title", "X", "--allow-empty")...), 0)
+	if got := read(t, "CHANGELOG.md"); strings.Contains(got, "Maintenance") || !strings.Contains(got, "- **X.**") {
+		t.Errorf("CHANGELOG.md =\n%s", got)
+	}
+}
+
 func TestReleaseFromRef(t *testing.T) {
 	env := clitest.New(t)
 	project(t, env, map[string]string{

@@ -76,6 +76,10 @@ func ParseFragment(text string) (Fragment, error) {
 	return f, nil
 }
 
+// Maintenance is the entry's change for a release with no change files,
+// made with --allow-empty: work users don't see, such as CI or upkeep.
+var Maintenance = Fragment{"Changed": {"- **Maintenance release.** No user-facing changes: build, CI or upkeep only."}}
+
 // Merge adds other's items to f, after f's own.
 func (f Fragment) Merge(other Fragment) {
 	for s, items := range other {

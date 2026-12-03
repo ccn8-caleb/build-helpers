@@ -2,7 +2,7 @@
 
 `bh changelog` keeps release notes conflict-free with several contributors. Every pull request
 describes its change in its own file under `changes/`. At release time, the files become the next
-version and its `CHANGELOG.md` entry, so nobody edits either by hand, and nobody opens a pull
+version and its `CHANGELOG.md` entry, so nobody writes either by hand, and nobody opens a pull
 request just to bump a version. Source: `tasks/changelog/`.
 
 This is how build-helpers itself is released: see [Releasing](../development/releasing.md).
@@ -75,7 +75,9 @@ bh changelog release --version-file site/js/core/version.js --released-ref origi
 5. **The change files are deleted.** `README.md` stays.
 
 With no change files, an unreleased version has nothing more to do (exit 0, the version printed),
-and a released one fails: there's nothing to release.
+and a released one fails: there's nothing to release. With `--allow-empty` it's a **maintenance
+release** instead: bumped as usual, with one `### Changed` item saying there are no user-facing
+changes (build, CI or upkeep only). Use it when only changes without change files are waiting.
 
 Exit codes: 0 prepared (or nothing more to do), 1 a bad change file, version file or changelog, or
 nothing to release, 2 bad usage, such as a new release without `--title`.
@@ -84,7 +86,8 @@ nothing to release, 2 bad usage, such as a new release without `--title`.
 
 build-helpers runs `release` from `.github/workflows/release.yml` on the pull request from
 `development` into `master`. It checks out `development` with its tags, passes the pull request's
-title and the first paragraph of its description, adds `--minor` for a `minor` label, commits the
+title and the first paragraph of its description, adds `--minor` for a `minor` label and
+`--allow-empty` for a `maintenance` label, commits the
 result to `development` and runs the checks on it.
 
 A push made with the workflow's own `GITHUB_TOKEN` starts no other workflows (GitHub's rule against

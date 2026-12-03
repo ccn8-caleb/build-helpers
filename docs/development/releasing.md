@@ -37,8 +37,8 @@ One or two sentences on what this release is about.
 that it's the newest one. A version bump without a changelog entry therefore fails the tests, and
 CI fails with it.
 
-Nobody edits the version or `CHANGELOG.md` by hand, though. Both are written at release time from
-change files.
+Nobody bumps the version or writes a `CHANGELOG.md` entry by hand, though. Both are written at
+release time from change files. Editing a prepared entry's wording is fine.
 
 ## Change files
 
@@ -99,15 +99,19 @@ feature/<topic>  →  development  →  master
 
 1. Open a pull request from `development` into `master`. Its **title** becomes the changelog
    entry's title (a leading `Release:` is dropped) and the first paragraph of its **description**
-   the entry's summary. Add the `minor` label for a milestone.
+   the entry's summary. Add the `minor` label for a milestone. If only changes without change
+   files are waiting (CI, upkeep), add the `maintenance` label: the release gets a stock "no
+   user-facing changes" entry instead of failing with "nothing to release".
 2. The **Prepare release** workflow (`.github/workflows/release.yml`) runs
    [`bh changelog release`](/reference/bh/changelog/release/): it bumps the patch number in
    `internal/version/version.go`, writes the change files into a new `CHANGELOG.md` entry, deletes
    them, and pushes that as a `Release x.y.z` commit to `development`, which updates the pull
    request. Then it runs the checks and the [version gate](#the-version-gate) on that commit.
-3. Review the entry in the pull request. Edit `CHANGELOG.md` on `development` if it needs it. If
-   more change files reach `development` while the pull request is open, the next run adds them to
-   the same entry; the version doesn't move again.
+3. Review the entry in the pull request, and edit its wording in `CHANGELOG.md` on `development`
+   if it needs it. Retitling the pull request after this doesn't change the entry (the change files
+   are gone by then), so fix the heading by hand. If more change files reach `development` while
+   the pull request is open, the next run adds them to the same entry; the version doesn't move
+   again.
 4. Merge the pull request.
 5. Watch the **Check, deploy docs and tag release** workflow in the Actions tab. When it's green:
    - the `tag` job has pushed `v<version>`;
@@ -160,7 +164,22 @@ request (docs/development/releasing.md).
 for example a change merged into `master` from a branch other than `development`.
 
 A push made with a workflow's own token starts no other workflows, so the Prepare release workflow
-checks its release commit itself, and `docs.yml` checks it again when it reaches `master`.
+checks its release commit itself, and `docs.yml` checks it again when it reaches `master`. If its
+push fails because someone pushed to `development` at the same moment, re-run the workflow.
+
+### Hotfixes
+
+The Prepare release workflow only prepares pull requests from `development`. The usual way to ship a
+fix fast is still a pull request into `development` (with its change file) and then the release pull
+request. If a fix has to go straight to `master` from its own branch, prepare it on that branch:
+
+```sh
+go run ./cmd/bh changelog release --version-file internal/version/version.go --title "Fix …"
+git commit -am "Release x.y.z"
+```
+
+Then merge `master` back into `development`, so the version and entry are there for the next
+release.
 
 New tags reach the Go module proxy (`proxy.golang.org`) within minutes. If the proxy briefly
 reports a new version as `not found`, it cached a failed fetch; that clears on its own, usually

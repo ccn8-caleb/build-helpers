@@ -282,7 +282,7 @@ Details: [Adding commands](docs/development/adding-commands.md).
   next release. Pushes and pull requests run gofmt, vet, the tests and `make testenv-check`, but never release. A release
   is a pull request from `development` into **`master`**.
 - **Version:** semver in `internal/version/version.go`, a patch bump for every release (0.1.7,
-  0.1.8, …), with a `## [x.y.z]` entry in [CHANGELOG.md](CHANGELOG.md). Neither is edited by hand:
+  0.1.8, …), with a `## [x.y.z]` entry in [CHANGELOG.md](CHANGELOG.md). Neither is written by hand:
   every pull request adds a **change file** to [`changes/`](changes/README.md), and opening the
   release pull request turns them into the version and its changelog entry (`bh changelog`).
 - **Every push to `master` is a release:** CI checks that the version isn't released yet, tags it
