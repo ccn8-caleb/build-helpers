@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="Version 0.1.8" src="https://img.shields.io/badge/version-0.1.8-84cc16"></a>
+  <a href="CHANGELOG.md"><img alt="Version 0.1.9" src="https://img.shields.io/badge/version-0.1.9-84cc16"></a>
   <a href="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml"><img alt="CI" src="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml/badge.svg?branch=master"></a>
   <a href="#tests-and-coverage"><img alt="Coverage 56%" src="https://img.shields.io/badge/coverage-56%25-f59e0b"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-64748b"></a>
@@ -34,8 +34,8 @@
 
 | | |
 | --- | --- |
-| **Version** | 0.1.8 (alpha: commands and flags may still change). Docs at [build-docs.concatn8.com](https://build-docs.concatn8.com) |
-| **Tests** | 72 unit tests in 14 packages: **56% of statements**, 60% of functions. Go measures statements, not lines or branches. The command wiring and the `bh` entry point aren't unit-tested. [Details](#tests-and-coverage) |
+| **Version** | 0.1.9 (alpha: commands and flags may still change). Docs at [build-docs.concatn8.com](https://build-docs.concatn8.com) |
+| **Tests** | 75 unit tests in 14 packages: **56% of statements**, 60% of functions. Go measures statements, not lines or branches. The command wiring and the `bh` entry point aren't unit-tested. [Details](#tests-and-coverage) |
 | **Real clouds** | `bh release` passes its five scenarios on Amazon ECS, Amazon EKS, Azure Kubernetes Service and Azure Container Apps, in environments the tests create and destroy. [Details](#real-cloud-tests) |
 | **Install** | `go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest` |
 | **Requires** | Go 1.22 or newer to install. Each group calls its tool's own CLI (`terraform`, `kubectl`, `docker`, `aws`, `az`) when you use it |
@@ -78,7 +78,7 @@ code reference of every Go package. The same pages are readable as Markdown in [
 
    ```sh
    go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest     # newest release
-   go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.8     # pin one in pipelines
+   go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.9     # pin one in pipelines
    bh --version
    ```
 
@@ -198,7 +198,7 @@ that every exported identifier has a doc comment. Coverage on 2026-12-03, in sta
 | `internal/ci` | 94% |
 | `internal/cli` | 88% |
 | `internal/version` | 83% |
-| `cmd/docs` | 76% |
+| `cmd/docs` | 78% |
 | `tasks/static` | 73% |
 | `tasks/aca` | 61% |
 | `tasks/ecs` | 58% |

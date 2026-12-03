@@ -8,6 +8,31 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.9] — 2026-12-03 — Docs: README, command reference and code reference fixes
+
+Documentation only: nothing changes in `bh` itself.
+
+### Fixed
+
+- **Command reference: placeholders in help text.** Help text was rendered as Markdown without
+  escaping, so `<registry>/<name>:<tag>` was dropped as HTML on four pages (`bh`, `docker push`,
+  `docker tag-name`, `release deploy`). Help text now appears exactly as typed; text between
+  backticks is still code, and Cobra's tab-indented completion examples are code blocks.
+- **Code reference: order.** Pages listed declarations alphabetically and moved functions under the
+  type they return, so constants appeared reversed and functions were scattered; unexported
+  constructors of exported types were listed twice. Each group is now in source order (by file, then
+  line), functions stay under Functions, and methods sit under their type. A test checks every
+  package's page.
+
+### Changed
+
+- **README** follows the concatn8 README layout: header with badges and docs-site screenshots, an
+  *At a glance* table (version, tests and coverage, real-cloud results, install), using and
+  developing sections, and credits.
+- **Help text and code pages** are documented: help text shows as typed (`adding-commands.md`), and
+  code pages follow the source order, so declarations go in the order they should be read
+  (`code-reference.md`, `CLAUDE.md`).
+
 ## [0.1.8] — 2026-12-02 — Container Apps failures, and Azure tested
 
 The first real-cloud runs on Azure. AKS passed all five scenarios. Container Apps showed three bugs
