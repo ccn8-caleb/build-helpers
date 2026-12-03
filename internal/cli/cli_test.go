@@ -74,3 +74,18 @@ func TestCompletionScriptsGenerate(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorsAndCompletions(t *testing.T) {
+	if err := Usagef("bad %s", "flag"); err.Error() != "bad flag" {
+		t.Errorf("UsageError = %q", err)
+	}
+	if err := Failf("%d problems", 2); err.Error() != "2 problems" {
+		t.Errorf("ExitError = %q", err)
+	}
+	if got, dir := NoFileCompletions(nil, nil, ""); got != nil || dir != cobra.ShellCompDirectiveNoFileComp {
+		t.Errorf("NoFileCompletions = %v, %v", got, dir)
+	}
+	if got, dir := FixedCompletions("a", "b")(nil, nil, ""); strings.Join(got, ",") != "a,b" || dir != cobra.ShellCompDirectiveNoFileComp {
+		t.Errorf("FixedCompletions = %v, %v", got, dir)
+	}
+}
