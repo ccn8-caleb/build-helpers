@@ -2,6 +2,9 @@
 /bin/
 /_site/
 
+# Coverage profile (tools/coverage.sh)
+cover.out
+
 # Terraform files from local runs
 .terraform/
 *.tfplan

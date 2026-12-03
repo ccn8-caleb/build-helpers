@@ -22,16 +22,31 @@ permissions:
 
 jobs:
   # gofmt, vet and the full test suite (which also renders the whole docs
-  # site and fails on any broken link or anchor in the static export).
+  # site and fails on any broken link or anchor in the static export), with
+  # a coverage floor.
   check:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # Full history: the change-file check compares with the base branch.
+          fetch-depth: 0
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # Every pull request into development adds a change file to changes/,
+      # which the release turns into the changelog entry (docs/development/
+      # releasing.md). A "no changelog" label skips it, for changes users
+      # won't notice. The format of every change file is checked on all runs.
+      - name: Check the change files
+        run: |
+          if [ "${{ github.base_ref }}" = development ] && [ "${{ contains(github.event.pull_request.labels.*.name, 'no changelog') }}" != true ]; then
+            go run ./cmd/bh changelog check --base "origin/${{ github.base_ref }}"
+          else
+            go run ./cmd/bh changelog check
+          fi
       - name: Check formatting
         run: |
           unformatted=$(gofmt -l .)
@@ -41,8 +56,9 @@ jobs:
           fi
       - name: Vet
         run: go vet ./...
+      # The full suite with coverage; fails below tools/coverage-floor.
       - name: Test
-        run: go test ./...
+        run: tools/coverage.sh
       # The reference environments (testenv/): terraform fmt and validate on
       # every template, checked with bh's own tf helpers, and a compile check
       # of the e2e tests. No cloud access: the e2e runs are in e2e.yml.
@@ -52,11 +68,13 @@ jobs:
           terraform_wrapper: false
       - name: Check the reference environments
         run: make testenv-check
-      # Every change to master is a release, so it needs a version that hasn't
-      # been released yet. Fails before anything is deployed or tagged.
+      # Every push to master is a release, so it needs a version that hasn't
+      # been released yet. Fails before anything is deployed or tagged. Pull
+      # requests into master get it from release.yml, after it has prepared
+      # the version and changelog.
       - name: Check the version is a new release
-        if: github.ref == 'refs/heads/master' || github.base_ref == 'master'
-        run: tools/release-tag.sh check "${{ github.event.pull_request.head.sha || github.sha }}"
+        if: github.ref == 'refs/heads/master'
+        run: tools/release-tag.sh check "${{ github.sha }}"
 
   # Export the site as static files and package it as the Pages artifact.
   build:

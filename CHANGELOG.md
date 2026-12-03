@@ -8,6 +8,38 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.10] — 2026-12-03 — Every command tested end to end
+
+Tests and one help-text fix: what `bh` does is unchanged.
+
+### Added
+
+- **Command tests.** Every command is now tested the way a pipeline runs it: through the real
+  command tree, with flags, environment variables, stdin, output and exit codes. The external tools
+  (`aws`, `az`, `kubectl`, `docker`, `git`, `terraform`, …) are fakes from the new `internal/clitest`
+  package, the only programs on `PATH`, so a test can never reach a real cloud. Coverage went from
+  56% to 86% of statements (75 tests to 142).
+- **Coverage floor.** `tools/coverage.sh` runs the tests with coverage and fails below the floor in
+  `tools/coverage-floor` (85%). `make check` and CI run it.
+- **`bh changelog`.** `check` makes sure every pull request adds a change file to `changes/`, and
+  `release` turns those files into the next version and its `CHANGELOG.md` entry. It reads a Go
+  `const Version` or a JavaScript `APP_VERSION`, tells released versions from git tags or, for
+  sites without tags, from another branch, and with `--allow-empty` makes a maintenance release
+  when there are no change files.
+
+### Changed
+
+- **Releases no longer need a version-bump pull request.** Each pull request describes itself in a
+  change file instead of editing the version or the changelog, so pull requests don't conflict.
+  Opening the pull request from `development` into `master` prepares the release: the Prepare
+  release workflow bumps the version, writes the changelog entry and checks the result.
+
+### Fixed
+
+- **`bh release --region` help.** It said ECS deploys default to the registry's region. Only EKS
+  does (as the docs already said); ECS uses the aws CLI's configuration, so an ECR in one region can
+  serve a service in another.
+
 ## [0.1.9] — 2026-12-03 — Docs: README, command reference and code reference fixes
 
 Documentation only: nothing changes in `bh` itself.

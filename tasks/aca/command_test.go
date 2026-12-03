@@ -1,0 +1,164 @@
+package aca
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/ccn8-caleb/build-helpers/internal/clitest"
+)
+
+// These tests run the bh aca commands end to end against a fake az.
+
+func jsonOf(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// rolled is the app after an update that created rev2, ready.
+func rolled(a App) App {
+	a.Properties.LatestRevisionName = "myapp-api--rev2"
+	a.Properties.LatestReadyRevisionName = "myapp-api--rev2"
+	return a
+}
+
+// fakeDeploy answers a deploy that creates rev2: show returns the app as
+// it was once, then as it is after the update.
+func fakeDeploy(t *testing.T, env *clitest.Env, revision Revision) {
+	before := app(Container{"myapp-api", "reg/api:old"})
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, before), Once: true}, "containerapp show")
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, rolled(before))}, "containerapp show")
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, rolled(before))}, "containerapp update")
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, revision)}, "containerapp revision show")
+}
+
+func TestDeployCommand(t *testing.T) {
+	env := clitest.New(t)
+	env.Set("CONTAINER_GROUP", "rg")
+	env.Set("CONTAINER_SERVICE", "myapp-api")
+	fakeDeploy(t, env, rev("myapp-api--rev2", "Provisioned", "Running", "Healthy", 1))
+
+	r := env.Run(Command(), "aca", "deploy", "-i", "reg/api:new")
+	env.Expect(r, 0)
+	if r.Stdout != "myapp-api--rev2\n" {
+		t.Errorf("stdout = %q, want the revision", r.Stdout)
+	}
+	env.MustCall("az", "containerapp update", "--name myapp-api", "--resource-group rg",
+		"--container-name myapp-api", "--image reg/api:new", "--output json")
+	env.MustCall("az", "revision show", "--revision myapp-api--rev2")
+	env.MustNotCall("az", "--min-replicas")
+	if !strings.Contains(r.Stderr, "myapp-api: reg/api:old -> reg/api:new") {
+		t.Errorf("progress not logged:\n%s", r.Stderr)
+	}
+}
+
+func TestDeployCommandNoWait(t *testing.T) {
+	env := clitest.New(t)
+	fakeDeploy(t, env, Revision{})
+	r := env.Run(Command(), "aca", "deploy", "-g", "rg", "-a", "myapp-api", "-i", "reg/api:new", "--wait=false")
+	env.Expect(r, 0)
+	env.MustNotCall("az", "revision show")
+}
+
+func TestDeployCommandFails(t *testing.T) {
+	env := clitest.New(t)
+	fakeDeploy(t, env, rev("myapp-api--rev2", "Provisioned", "ActivationFailed", "None", 0))
+	env.On("az", clitest.Reply{Stdout: `{"TimeStamp":"2026-12-03T05:20:01Z","Type":"Warning","RevisionName":"myapp-api--rev2","ReplicaName":"","Msg":"Failed to pull image","Reason":"ImagePullFail"}`},
+		"logs show", "--type system")
+
+	r := env.Run(Command(), "aca", "deploy", "-g", "rg", "-a", "myapp-api", "-i", "reg/api:missing")
+	env.Expect(r, 1)
+	if r.Stdout != "myapp-api--rev2\n" {
+		t.Errorf("stdout = %q: a failed deploy still names its revision", r.Stdout)
+	}
+	for _, want := range []string{"Container Apps gave up starting the revision", "Recent system logs for myapp-api--rev2", "ImagePullFail"} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+		}
+	}
+}
+
+func TestDeployCommandAzFails(t *testing.T) {
+	env := clitest.New(t)
+	env.On("az", clitest.Reply{Stderr: "ERROR: (ResourceNotFound)\n", Exit: 3}, "containerapp show")
+	r := env.Run(Command(), "aca", "deploy", "-g", "rg", "-a", "nope", "-i", "reg/api:new")
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "bh aca deploy: az containerapp show: exit status 3") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+}
+
+func TestCommandUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"aca", "deploy", "-g", "rg", "-a", "myapp-api"}, // no --image
+		{"aca", "deploy", "-a", "myapp-api", "-i", "x"},  // no --group
+		{"aca", "deploy", "-g", "rg", "-a", "a", "-i", "x", "extra"},
+		{"aca", "scale", "-g", "rg", "-a", "myapp-api"}, // no --min-replicas
+		{"aca", "scale", "-g", "rg", "-a", "myapp-api", "--min-replicas", "-1"},
+		{"aca", "wait", "-g", "rg"},
+		{"aca", "wait", "-g", "rg", "-a", "a", "--timeout", "soon"},
+	} {
+		env := clitest.New(t)
+		if r := env.Run(Command(), args...); r.Code != 2 {
+			t.Errorf("%q: exit %d, want 2\n%s", args, r.Code, r.Stderr)
+		}
+		if n := len(env.Calls()); n != 0 {
+			t.Errorf("%q: az was called on bad usage", args)
+		}
+	}
+}
+
+func TestScaleCommand(t *testing.T) {
+	env := clitest.New(t)
+	before := app(Container{"myapp-api", "reg/api:old"})
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, before), Once: true}, "containerapp show")
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, rolled(before))}, "containerapp show")
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, rolled(before))}, "containerapp update")
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, rev("myapp-api--rev2", "Provisioned", "Running", "Healthy", 1))}, "revision show")
+
+	r := env.Run(Command(), "aca", "scale", "-g", "rg", "-a", "myapp-api", "--min-replicas", "1")
+	env.Expect(r, 0)
+	env.MustCall("az", "containerapp update", "--min-replicas 1")
+	env.MustNotCall("az", "--image")
+	if !strings.Contains(r.Stderr, "min replicas unset -> 1") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+}
+
+func TestScaleCommandAlreadySet(t *testing.T) {
+	env := clitest.New(t)
+	a := app(Container{"myapp-api", "reg/api:old"})
+	zero := 0
+	a.Properties.Template.Scale.MinReplicas = &zero
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, a)}, "containerapp show")
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, rev("myapp-api--rev1", "Provisioned", "ActivationFailed", "None", 0))}, "revision show")
+
+	r := env.Run(Command(), "aca", "scale", "-g", "rg", "-a", "myapp-api", "--min-replicas", "0")
+	env.Expect(r, 0) // at 0, a revision that never started is fine
+	env.MustNotCall("az", "containerapp update")
+}
+
+func TestWaitCommand(t *testing.T) {
+	env := clitest.New(t)
+	a := app(Container{"myapp-api", "reg/api:old"})
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, a)}, "containerapp show")
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, rev("myapp-api--rev1", "Provisioned", "Running", "Healthy", 2))}, "revision show")
+
+	r := env.Run(Command(), "aca", "wait", "-g", "rg", "-a", "myapp-api")
+	env.Expect(r, 0)
+	env.MustCall("az", "revision show", "--revision myapp-api--rev1")
+}
+
+func TestWaitCommandFails(t *testing.T) {
+	env := clitest.New(t)
+	env.On("az", clitest.Reply{Exit: 1, Stderr: "ERROR: not logged in\n"})
+	r := env.Run(Command(), "aca", "wait", "-g", "rg", "-a", "myapp-api")
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "not logged in") {
+		t.Errorf("az's error not shown:\n%s", r.Stderr)
+	}
+}

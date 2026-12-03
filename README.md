@@ -11,9 +11,9 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="Version 0.1.9" src="https://img.shields.io/badge/version-0.1.9-84cc16"></a>
+  <a href="CHANGELOG.md"><img alt="Latest release" src="https://img.shields.io/github/v/tag/ccn8-caleb/build-helpers?sort=semver&label=version&color=84cc16"></a>
   <a href="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml"><img alt="CI" src="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml/badge.svg?branch=master"></a>
-  <a href="#tests-and-coverage"><img alt="Coverage 56%" src="https://img.shields.io/badge/coverage-56%25-f59e0b"></a>
+  <a href="#tests-and-coverage"><img alt="Coverage 86%" src="https://img.shields.io/badge/coverage-86%25-22c55e"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-64748b"></a>
 </p>
 
@@ -34,8 +34,8 @@
 
 | | |
 | --- | --- |
-| **Version** | 0.1.9 (alpha: commands and flags may still change). Docs at [build-docs.concatn8.com](https://build-docs.concatn8.com) |
-| **Tests** | 75 unit tests in 14 packages: **56% of statements**, 60% of functions. Go measures statements, not lines or branches. The command wiring and the `bh` entry point aren't unit-tested. [Details](#tests-and-coverage) |
+| **Version** | The newest tag, in the badge above and the [changelog](CHANGELOG.md) (alpha: commands and flags may still change). Docs at [build-docs.concatn8.com](https://build-docs.concatn8.com) |
+| **Tests** | 142 tests in 17 packages: **86% of statements**, 94% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 85%. [Details](#tests-and-coverage) |
 | **Real clouds** | `bh release` passes its five scenarios on Amazon ECS, Amazon EKS, Azure Kubernetes Service and Azure Container Apps, in environments the tests create and destroy. [Details](#real-cloud-tests) |
 | **Install** | `go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest` |
 | **Requires** | Go 1.22 or newer to install. Each group calls its tool's own CLI (`terraform`, `kubectl`, `docker`, `aws`, `az`) when you use it |
@@ -78,7 +78,7 @@ code reference of every Go package. The same pages are readable as Markdown in [
 
    ```sh
    go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest     # newest release
-   go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.9     # pin one in pipelines
+   go install github.com/ccn8-caleb/build-helpers/cmd/bh@v<x.y.z>   # pin a release in pipelines
    bh --version
    ```
 
@@ -173,7 +173,7 @@ reference from the doc comments. How it fits together:
 ### Running it locally
 
 ```sh
-make check          # go vet + go test, as CI runs them (includes the docs link checker)
+make check          # go vet + the tests with the coverage floor, as CI runs them
 make build          # bin/bh; bh --version shows the version and commit
 make install        # go install from this checkout
 make docs           # docs site on http://localhost:6060, rebuilt on code changes
@@ -184,36 +184,43 @@ make testenv-check  # terraform fmt/validate of testenv/ and a compile check of 
 ### Tests and coverage
 
 ```sh
-go test ./...                                                  # what CI runs
-go test -coverprofile=cover.out ./... && go tool cover -func=cover.out | tail -1
+go test ./...        # every test
+tools/coverage.sh    # what CI runs: the tests with coverage; fails below tools/coverage-floor
 ```
 
-Commands are tested through their Go functions, with the external tools replaced by fakes that
-return recorded responses. `go test ./cmd/docs` also checks every link and anchor in the docs, and
-that every exported identifier has a doc comment. Coverage on 2026-12-03, in statements:
+Commands are tested the way a pipeline runs them: through the real command tree, with flags,
+environment variables and exit codes, against fake `aws`, `az`, `kubectl`, `docker`, `git` and
+`terraform` programs that return recorded responses and log every call
+([`internal/clitest`](https://build-docs.concatn8.com/code/internal/clitest/)). The fakes are the
+only programs on `PATH`, so a test can never reach a real cloud. `go test ./cmd/docs` also checks
+every link and anchor in the docs, and that every exported identifier has a doc comment.
+Coverage on 2026-12-03, in statements:
 
 | Package | Statements |
 | --- | ---: |
-| `internal/workload` | 100% |
+| `internal/app`, `internal/execx`, `internal/workload` | 100% |
+| `internal/cli` | 96% |
+| `tasks/terraform` | 95% |
+| `internal/version` | 95% |
+| `tasks/docker` | 94% |
 | `internal/ci` | 94% |
-| `internal/cli` | 88% |
-| `internal/version` | 83% |
+| `tasks/kubernetes` | 92% |
+| `tasks/github` | 92% |
+| `tasks/aca` | 91% |
+| `tasks/release` | 90% |
+| `tasks/static` | 89% |
+| `tasks/ecs` | 89% |
+| `internal/clitest` | 83% |
 | `cmd/docs` | 78% |
-| `tasks/static` | 73% |
-| `tasks/aca` | 61% |
-| `tasks/ecs` | 58% |
 | `testenv/cmd/baoenv` | 56% |
-| `tasks/kubernetes` | 43% |
-| `tasks/github` | 37% |
-| `tasks/terraform` | 37% |
-| `tasks/release` | 37% |
-| `tasks/docker` | 30% |
-| **All** | **56%** |
+| **All** | **86%** |
 
-`cmd/bh` (the entry point), `internal/app` (the root command) and `internal/execx` (the runner)
-have no unit tests. In the `tasks/` packages, the untested parts are mostly the Cobra wiring: flag
-and environment variable handling. For `bh release`, the [real-cloud tests](#real-cloud-tests)
-exercise that path end to end. Add a test with every change to a package above.
+Left without unit tests, on purpose: `cmd/bh` (only `main`), the docs server's watch-and-rebuild
+loop, and `baoenv`'s calls to OpenBao and `az login`. Most of what's left uncovered in the `tasks/`
+packages is error handling for failures the fakes don't produce, such as a temporary directory
+that can't be created. For `bh release`, the [real-cloud tests](#real-cloud-tests) also run the
+whole path against real services. Add tests with every change: CI fails if total coverage drops
+below the floor in `tools/coverage-floor`.
 
 ### Real-cloud tests
 
@@ -275,8 +282,9 @@ Details: [Adding commands](docs/development/adding-commands.md).
   next release. Pushes and pull requests run gofmt, vet, the tests and `make testenv-check`, but never release. A release
   is a pull request from `development` into **`master`**.
 - **Version:** semver in `internal/version/version.go`, a patch bump for every release (0.1.7,
-  0.1.8, …), with a `## [x.y.z]` entry in [CHANGELOG.md](CHANGELOG.md). A test fails the build
-  without one.
+  0.1.8, …), with a `## [x.y.z]` entry in [CHANGELOG.md](CHANGELOG.md). Neither is written by hand:
+  every pull request adds a **change file** to [`changes/`](changes/README.md), and opening the
+  release pull request turns them into the version and its changelog entry (`bh changelog`).
 - **Every push to `master` is a release:** CI checks that the version isn't released yet, tags it
   `v<version>` and deploys the docs, so `go install …@latest` is always `master`. Tags are never
   made by hand.

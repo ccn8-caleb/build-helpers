@@ -97,7 +97,7 @@ func (f *targetFlags) register(cmd *cobra.Command) {
 	ecs.AddTargetFlags(cmd, &f.ecs)
 	cmd.Flags().Lookup("service").Usage = "ECS service, container app or Kubernetes deployment name (env CONTAINER_SERVICE)"
 	cmd.Flags().Lookup("cluster").Usage = "ECS, AKS or EKS cluster; with an Azure registry, setting it means AKS (env CONTAINER_CLUSTER)"
-	cmd.Flags().Lookup("region").Usage = "AWS region, for ECS and EKS (default: the registry's, else the aws CLI's configuration)"
+	cmd.Flags().Lookup("region").Usage = "AWS region, for ECS and EKS (default: the aws CLI's configuration; for EKS, the registry's)"
 	aca.AddGroupFlag(cmd, &f.group)
 	kubernetes.AddScopeFlags(cmd, &f.kube, false)
 	ecs.AddContainerFlag(cmd, &f.container)

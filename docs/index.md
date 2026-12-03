@@ -21,6 +21,7 @@ bh <group> <command> [flags] [args]
 | [`bh aca`](/reference/bh/aca/) | | Deploy an image to an Azure Container App and wait for its revision, with system logs when it fails |
 | [`bh release`](/reference/bh/release/) | | Push, deploy and clean up a container release, configured once through pipeline variables |
 | [`bh static`](/reference/bh/static/) | `web` | Stamping a static PWA for deployment and checking its version has a changelog entry |
+| [`bh changelog`](/reference/bh/changelog/) | | Change files per pull request, turned into the next version and its changelog entry at release |
 
 Each helper wraps a chore that pipelines usually do with fragile shell snippets, and gives it clear
 output, consistent [exit codes](#exit-codes) and `--help` text.
@@ -93,7 +94,7 @@ have written, so you can preview them.
 - **How the helpers work:** what each command does under the hood, with its rules and edge cases:
   [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md),
   [Static sites](helpers/static.md), [Docker](helpers/docker.md), [ECS](helpers/ecs.md),
-  [Container Apps](helpers/aca.md), [Release](helpers/release.md).
+  [Container Apps](helpers/aca.md), [Release](helpers/release.md), [Changelog](helpers/changelog.md).
 - **Guides:** [GitHub Actions workflows](guides/github-actions.md), [GitLab CI/CD pipelines](guides/gitlab-ci.md),
   [reference environments and real-cloud tests](guides/reference-environments.md) and
   [shell completion](guides/shell-completion.md).

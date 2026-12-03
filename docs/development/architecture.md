@@ -109,18 +109,46 @@ GitLab's `CI_COMMIT_REF_SLUG` rules to a branch name.
 
 ## Testing
 
-`go test ./...` (or `make check`, which also runs `go vet`) covers:
+`go test ./...` runs every test. `make check` runs `go vet` and `tools/coverage.sh`, which is the
+same test run with a coverage profile; CI runs it too. Tests come in three layers:
 
-- `internal/cli`: exit codes for every error type, suggestions, environment fallbacks, generating
-  every completion script. `internal/ci`: platform detection and GitLab's slug rules.
-- Each task package: its pure logic (plan classification, image rules, workload name
-  normalisation, `GITHUB_OUTPUT` formatting, registry detection, login plans, generated tags) and, for `comment`, a fake GitHub API via
-  `httptest`.
+- **Logic:** plain functions with plain tests: plan classification, image rules, registry
+  detection, login plans, generated tags, rollout progress. `internal/cli` covers exit codes,
+  suggestions, environment fallbacks and every completion script; `internal/ci`, platform
+  detection and GitLab's slug rules.
+- **Clients:** the ECS, Container Apps and Kubernetes clients take a `Run` function, and their
+  tests replace it with an in-memory fake of `aws`, `az` or `kubectl` that steps through states
+  (a revision provisioning, then failing). `comment` runs against a fake GitHub API via `httptest`.
+- **Commands:** `*/command_test.go` runs each command the way a pipeline does, through Cobra and
+  `cli.Execute`: flags, environment variables, stdin, stdout, stderr and the exit code. The
+  external tools are fakes from [`internal/clitest`](/code/internal/clitest/): shell scripts on a
+  `PATH` that holds nothing else, which answer with canned output and record every call. A
+  command can't reach a real cloud CLI, and a tool a test didn't fake fails as missing.
 - `cmd/docs`: every docs page and every reference page renders, and every internal link and
   `#anchor` on the site resolves. See [docs site](docs-site.md).
 
-Commands that need real infrastructure (`rollout-wait`, the actual `terraform` calls) are thin
-wrappers over `execx`, and their logic is split into testable functions.
+A command test reads like a pipeline step:
+
+```go
+env := clitest.New(t) // clean environment; PATH has only the fakes
+env.Set("CONTAINER_GROUP", "rg")
+env.On("az", clitest.Reply{Stdout: appJSON, Once: true}, "containerapp show")
+r := env.Run(Command(), "aca", "deploy", "-a", "myapp-api", "-i", "reg/api:new")
+env.Expect(r, 0)
+env.MustCall("az", "containerapp update", "--image reg/api:new")
+```
+
+Tests that use `clitest` change the process environment, so they can't use `t.Parallel`, and the
+fakes need a POSIX shell (Linux or macOS).
+
+### Coverage floor
+
+`tools/coverage.sh` fails when total statement coverage drops below the number in
+`tools/coverage-floor`. When a change raises coverage, raise the floor with it; don't lower it to
+let a change through. Not unit-tested, on purpose: `cmd/bh` (`main`), the docs server's watch
+and rebuild loop, and `testenv/cmd/baoenv`'s calls to OpenBao and `az login`. The
+[real-cloud tests](../guides/reference-environments.md) cover `bh release` against real
+services.
 
 ## Dependencies
 
