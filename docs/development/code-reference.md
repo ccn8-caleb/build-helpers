@@ -12,11 +12,22 @@ Each package under `internal/`, `tasks/`, `cmd/` and `testenv/` gets a page at `
 
 1. The import path and the package comment.
 2. Links to the package's source files.
-3. **The exported API:** constants, variables, functions, then types with their constructors and
-   methods. Each one shows its Go declaration (struct fields with their comments), its doc comment,
-   and a link to the exact line of source on GitHub.
+3. **The exported API:** constants, variables, functions, then types with their methods. Each one
+   shows its Go declaration (struct fields with their comments), its doc comment, and a link to the
+   exact line of source on GitHub.
 4. **Internals:** the unexported declarations, in the same layout. They're not the package's API,
-   but they're what you read and change when extending it.
+   but they're what you read and change when extending it. Unexported methods of an exported type
+   are under **Methods of** *Type*.
+
+**Each group is in source order:** by file, in the order of the source file list, then by line.
+So a page reads in the order the code is written, and moving a declaration in the code moves it on
+the page. This differs from `go doc` and pkg.go.dev in two ways: they sort by name, and they list a
+function that returns a type (a constructor) under that type. Here every function stays under
+**Functions**, and only methods sit under their type. To change where something appears, move it
+in the code.
+
+`TestCodePagesFollowSourceOrder` in `cmd/docs` checks every package's page: each declaration
+appears once, each group is in source order, and each type's methods are in source order.
 
 Programs under `cmd/` (`package main`) export nothing, so their pages list every declaration in one
 section.
