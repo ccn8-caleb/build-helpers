@@ -88,8 +88,11 @@ build-helpers runs `release` from `.github/workflows/release.yml` on the pull re
 `development` into `master`. It checks out `development` with its tags, passes the pull request's
 title and the first paragraph of its description, adds `--minor` for a `minor` label and
 `--allow-empty` for a `maintenance` label, commits the
-result to `development` and runs the checks on it.
+result to `development`, comments on the pull request with the entry and the change files it took
+(a new comment each time, so a release that grows after review notifies the reviewer), and runs
+the checks on it.
 
 A push made with the workflow's own `GITHUB_TOKEN` starts no other workflows (GitHub's rule against
 loops), so the workflow checks its own release commit rather than relying on the usual checks, and
-the release is checked again when it reaches `master`. The job needs `contents: write`.
+the release is checked again when it reaches `master`. The job needs `contents: write`, and
+`pull-requests: write` for the comment, which it posts with `bh github comment`.

@@ -106,12 +106,14 @@ feature/<topic>  →  development  →  master
    [`bh changelog release`](/reference/bh/changelog/release/): it bumps the patch number in
    `internal/version/version.go`, writes the change files into a new `CHANGELOG.md` entry, deletes
    them, and pushes that as a `Release x.y.z` commit to `development`, which updates the pull
-   request. Then it runs the checks and the [version gate](#the-version-gate) on that commit.
+   request, and comments on the pull request with the entry and the change files it took. Then it
+   runs the checks and the [version gate](#the-version-gate) on that commit.
 3. Review the entry in the pull request, and edit its wording in `CHANGELOG.md` on `development`
    if it needs it. Retitling the pull request after this doesn't change the entry (the change files
    are gone by then), so fix the heading by hand. If more change files reach `development` while
-   the pull request is open, the next run adds them to the same entry; the version doesn't move
-   again.
+   the pull request is open, the next run adds them to the same entry (the version doesn't move
+   again) and posts a new comment, "Release x.y.z grew", listing them. Read it before merging: the
+   release now ships more than when you last reviewed it.
 4. Merge the pull request.
 5. Watch the **Check, deploy docs and tag release** workflow in the Actions tab. When it's green:
    - the `tag` job has pushed `v<version>`;

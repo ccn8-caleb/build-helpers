@@ -8,9 +8,11 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
-## [0.1.10] — 2026-12-03 — Every command tested end to end
+## [0.1.10] — 2026-12-03 — Every command tested; releases from change files
 
-Tests and one help-text fix: what `bh` does is unchanged.
+Every command is now tested end to end, and releases are prepared from change files: a new
+`bh changelog` group and a Prepare release workflow replace version-bump pull requests. The other
+commands behave as before, apart from one corrected help text.
 
 ### Added
 
