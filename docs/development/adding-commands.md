@@ -136,6 +136,7 @@ manual steps:
 - [ ] `docs/helpers/<group>.md` explains how the new or changed command works: its rules, edge
       cases and output.
 - [ ] Guides in `docs/guides/` are updated if a workflow changes.
-- [ ] A line in the next release's `CHANGELOG.md` entry. See [Releasing](releasing.md).
+- [ ] A change file under `changes/` for the changelog (don't edit `CHANGELOG.md` or the version).
+      See [Releasing](releasing.md#change-files).
 - [ ] `make check` passes. It checks that every page renders and every internal link resolves,
       and that coverage stays above the floor.

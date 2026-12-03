@@ -43,7 +43,8 @@ case "$existing" in
     ;;
   *)
     echo "::error::$tag was already released on ${existing:0:7}. Every change to master is a release:" \
-      "bump Version in $version_file and add a CHANGELOG.md entry (docs/development/releasing.md)."
+      "prepare it with bh changelog release, which the Prepare release workflow runs on the" \
+      "development -> master pull request (docs/development/releasing.md)."
     exit 1
     ;;
 esac

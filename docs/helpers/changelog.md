@@ -1,0 +1,91 @@
+# Changelog helpers
+
+`bh changelog` keeps release notes conflict-free with several contributors. Every pull request
+describes its change in its own file under `changes/`. At release time, the files become the next
+version and its `CHANGELOG.md` entry, so nobody edits either by hand, and nobody opens a pull
+request just to bump a version. Source: `tasks/changelog/`.
+
+This is how build-helpers itself is released: see [Releasing](../development/releasing.md).
+
+## Change files
+
+A change file is Markdown with the sections of a changelog entry, each with list items:
+
+```markdown
+### Added
+
+- **`bh changelog`.** Change files per pull request, merged at release.
+
+### Fixed
+
+- **`bh release --region` help.** It said ECS deploys default to the registry's region.
+```
+
+- **Sections:** `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed` and
+  `### Security` ([Keep a Changelog](https://keepachangelog.com/)'s), in any order and any number.
+- **Items** start with `- ` (or `* `). Lines that follow, up to the next item, heading or blank
+  line, continue the item.
+- **Nothing before the first heading**, and no other headings: the entry's title and summary
+  belong to the release, not to one change.
+- **Files** are the `.md` files directly in the directory (`--dir`, default `changes`), except
+  `README.md`, which can explain the format to contributors. Name them after the change.
+
+## Check a pull request
+
+[`bh changelog check`](/reference/bh/changelog/check/) parses every change file and fails (exit 1)
+on one that breaks the rules above, naming the file and line. With `--base`, it also fails unless
+the commits since that ref add or change a change file:
+
+```sh
+bh changelog check --base origin/development
+```
+
+That's the check for pull requests into `development`. It compares with `git diff --name-only
+<base>...HEAD`, so the checkout needs the base branch's history (`fetch-depth: 0` in
+`actions/checkout`). Changes users won't notice can skip it: build-helpers' workflow skips `--base`
+for pull requests with the `no changelog` label.
+
+## Prepare a release
+
+[`bh changelog release`](/reference/bh/changelog/release/) prints the version it prepared:
+
+```sh
+bh changelog release --version-file internal/version/version.go --title "Release: faster deploys"
+bh changelog release --version-file site/js/core/version.js --released-ref origin/master --title "Bookshelf" --minor
+```
+
+**How it works**
+
+1. **The current version** comes from `--version-file`: a Go `const Version = "x.y.z"` or a
+   JavaScript `export const APP_VERSION = 'x.y.z';`. Exactly one must be there.
+2. **Released or not.** Without `--released-ref`, the version is released if the git tag
+   `v<version>` exists (installable tools tag every release). With `--released-ref`, it's released
+   if that ref's copy of the version file has the same version: for deployed sites, which don't
+   tag, `origin/master`.
+3. **A released version** is bumped: one patch, or with `--minor` one minor (`0.6.15` → `0.7.0`).
+   A new entry goes above the newest one in `--changelog` (default `CHANGELOG.md`):
+   `## [x.y.z] — date — title`, then `--summary` if given, then the change files' items merged
+   section by section, in Keep a Changelog's order and file-name order. `--title` is required; a
+   leading `Release:` or `Release x.y.z:` is dropped, so a pull request title works as it is.
+   `--date` defaults to today (UTC).
+4. **An unreleased version** was already prepared: the change files' items are added to its
+   existing entry, whose heading and summary stay, and the version doesn't move. This is what
+   happens when changes reach `development` while the release pull request is open.
+5. **The change files are deleted.** `README.md` stays.
+
+With no change files, an unreleased version has nothing more to do (exit 0, the version printed),
+and a released one fails: there's nothing to release.
+
+Exit codes: 0 prepared (or nothing more to do), 1 a bad change file, version file or changelog, or
+nothing to release, 2 bad usage, such as a new release without `--title`.
+
+## In a workflow
+
+build-helpers runs `release` from `.github/workflows/release.yml` on the pull request from
+`development` into `master`. It checks out `development` with its tags, passes the pull request's
+title and the first paragraph of its description, adds `--minor` for a `minor` label, commits the
+result to `development` and runs the checks on it.
+
+A push made with the workflow's own `GITHUB_TOKEN` starts no other workflows (GitHub's rule against
+loops), so the workflow checks its own release commit rather than relying on the usual checks, and
+the release is checked again when it reaches `master`. The job needs `contents: write`.

@@ -1,0 +1,76 @@
+# Prepares a release on the pull request from development into master. The
+# version is never edited by hand: every pull request into development adds
+# a change file to changes/, and this workflow turns them into the next
+# version and its CHANGELOG.md entry, commits that to development (which
+# updates this pull request), and checks the result. Merging the pull
+# request releases it (docs.yml tags it and deploys the docs).
+#
+# The entry's title is the pull request's title (without a leading
+# "Release:"), and its summary the first paragraph of the description. A
+# "minor" label bumps the minor version, for a milestone. Change files that
+# reach development while the pull request is open are added to the same
+# entry on the next run. How it works: docs/development/releasing.md
+name: Prepare release
+
+on:
+  pull_request:
+    branches: ["master"]
+    types: [opened, reopened, synchronize, labeled, ready_for_review]
+
+permissions:
+  contents: read
+
+# One preparation at a time, so two runs never push competing commits.
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.head_ref == 'development' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      # Pushes the release commit to development.
+      contents: write
+    steps:
+      - name: Checkout development
+        uses: actions/checkout@v7
+        with:
+          ref: development
+          fetch-depth: 0 # tags, to tell released versions from unreleased ones
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Write the version and changelog entry
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          MINOR: ${{ contains(github.event.pull_request.labels.*.name, 'minor') }}
+        run: |
+          summary=$(printf '%s\n' "$BODY" | tr -d '\r' | awk 'NF { p = 1 } p && !NF { exit } p')
+          args=(--version-file internal/version/version.go --title "$TITLE")
+          if [ -n "$summary" ]; then args+=(--summary "$summary"); fi
+          if [ "$MINOR" = true ]; then args+=(--minor); fi
+          version=$(go run ./cmd/bh changelog release "${args[@]}")
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "Release $version is already prepared."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Release $version" -m "Version and changelog entry from the change files, by the Prepare release workflow."
+          git push origin HEAD:development
+          echo "Prepared release $version." >> "$GITHUB_STEP_SUMMARY"
+      # A push made with this workflow's token starts no other workflows, so
+      # the release commit is checked here: the full checks and the version
+      # gate that docs.yml runs again when it reaches master.
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: tools/coverage.sh
+      - name: Check the version is a new release
+        run: tools/release-tag.sh check "$(git rev-parse HEAD)"

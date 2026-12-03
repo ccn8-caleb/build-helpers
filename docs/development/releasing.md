@@ -37,6 +37,27 @@ One or two sentences on what this release is about.
 that it's the newest one. A version bump without a changelog entry therefore fails the tests, and
 CI fails with it.
 
+Nobody edits the version or `CHANGELOG.md` by hand, though. Both are written at release time from
+change files.
+
+## Change files
+
+Every pull request into `development` describes its change in a file under `changes/`, named after
+the change, with the sections of a changelog entry:
+
+```markdown
+### Fixed
+
+- **`bh release --region` help.** It said ECS deploys default to the registry's region. Only EKS
+  does; ECS uses the aws CLI's configuration.
+```
+
+Separate files never conflict, so any number of pull requests can be open at once, and none of
+them touches the version. CI runs [`bh changelog check`](/reference/bh/changelog/check/) on every
+pull request into `development`: it fails if the pull request adds no change file, or if one isn't
+in that format. A change users won't notice (a typo, CI) skips the file with the `no changelog`
+label. `changes/README.md` has the format for contributors.
+
 ## Where the version shows
 
 | Where | Example |
@@ -70,15 +91,24 @@ feature/<topic>  →  development  →  master
 - Merging `development` into `master` is a release. The checks run again, including the
   [version gate](#the-version-gate). Then the docs site is published to
   [build-docs.concatn8.com](https://build-docs.concatn8.com) and the commit is tagged.
-- Pull requests into either branch run the checks only. A pull request into `master` also runs the
-  version gate, so a missing bump shows up before merging.
+- Pull requests into either branch run the checks. A pull request into `development` also needs a
+  [change file](#change-files); the one from `development` into `master` is
+  [prepared as the release](#cutting-a-release).
 
 ## Cutting a release
 
-1. On `development`, bump `Version` in `internal/version/version.go`, usually by one patch.
-2. Add the `## [x.y.z] — date — title` entry at the top of `CHANGELOG.md`.
-3. Run `make check`, and `tools/release-tag.sh check` to confirm the version is unreleased.
-4. Merge `development` into `master` and push.
+1. Open a pull request from `development` into `master`. Its **title** becomes the changelog
+   entry's title (a leading `Release:` is dropped) and the first paragraph of its **description**
+   the entry's summary. Add the `minor` label for a milestone.
+2. The **Prepare release** workflow (`.github/workflows/release.yml`) runs
+   [`bh changelog release`](/reference/bh/changelog/release/): it bumps the patch number in
+   `internal/version/version.go`, writes the change files into a new `CHANGELOG.md` entry, deletes
+   them, and pushes that as a `Release x.y.z` commit to `development`, which updates the pull
+   request. Then it runs the checks and the [version gate](#the-version-gate) on that commit.
+3. Review the entry in the pull request. Edit `CHANGELOG.md` on `development` if it needs it. If
+   more change files reach `development` while the pull request is open, the next run adds them to
+   the same entry; the version doesn't move again.
+4. Merge the pull request.
 5. Watch the **Check, deploy docs and tag release** workflow in the Actions tab. When it's green:
    - the `tag` job has pushed `v<version>`;
    - the sidebar of the live site shows the new version.
@@ -106,7 +136,7 @@ twice:
 
 | When | Command | What it does |
 | --- | --- | --- |
-| `check` job, on pushes and pull requests to `master` | `tools/release-tag.sh check <commit>` | Fails if `v<Version>` already tags a different commit. This is the version gate |
+| `check` job, on pushes to `master`; Prepare release, on its release commit | `tools/release-tag.sh check <commit>` | Fails if `v<Version>` already tags a different commit. This is the version gate |
 | `tag` job, after `check` passes on a push to `master` | `tools/release-tag.sh create <commit>` | Creates the annotated tag and pushes it |
 
 The `tag` job runs alongside the docs deploy rather than after it, so a Pages problem can't hold up a
@@ -117,16 +147,20 @@ Both commands are safe to re-run: if the tag already points at the commit, they 
 
 ### The version gate
 
-If something reaches `master` without a version bump, the `check` job fails before anything is
-deployed or tagged:
+If something reaches `master` with a version that's already released, the `check` job fails
+before anything is deployed or tagged:
 
 ```text
-v0.1.1 was already released on 6b1d2dd. Every change to master is a release: bump Version in
-internal/version/version.go and add a CHANGELOG.md entry (docs/development/releasing.md).
+v0.1.1 was already released on 6b1d2dd. Every change to master is a release: prepare it with bh
+changelog release, which the Prepare release workflow runs on the development -> master pull
+request (docs/development/releasing.md).
 ```
 
-`master` and `@latest` therefore can't drift apart. To fix it, bump the version and add the
-changelog entry on `development`, then merge again.
+`master` and `@latest` therefore can't drift apart. It only fails when a release wasn't prepared,
+for example a change merged into `master` from a branch other than `development`.
+
+A push made with a workflow's own token starts no other workflows, so the Prepare release workflow
+checks its release commit itself, and `docs.yml` checks it again when it reaches `master`.
 
 New tags reach the Go module proxy (`proxy.golang.org`) within minutes. If the proxy briefly
 reports a new version as `not found`, it cached a failed fetch; that clears on its own, usually
