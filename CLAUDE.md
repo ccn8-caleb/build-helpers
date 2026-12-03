@@ -53,6 +53,9 @@ Every change that adds or alters behaviour updates the docs **in the same change
   enforces it). They're published as the
   code reference (`/code/...`). Start with the name, backticks for code, `[Name]`/`[pkg.Name]` for
   links. Details: `docs/development/code-reference.md`.
+- Code pages list each group (constants, variables, functions, types; then the same under
+  Internals) in source order, so put declarations in the order they should be read: an exported
+  function before the helpers it uses. `TestCodePagesFollowSourceOrder` checks the pages.
 - Link pages with relative `.md` links and the reference with `/reference/bh/<group>/<command>/`.
   `go test ./cmd/docs` fails on broken links or anchors.
 

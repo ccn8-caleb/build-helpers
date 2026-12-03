@@ -1,104 +1,135 @@
-# build-helpers
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/lockup-dark.svg">
+    <img src="docs/readme/lockup-light.svg" alt="build-helpers (bh)" width="440">
+  </picture>
+</p>
 
-One Go binary, `bh`, with CI/CD helper tasks grouped by tool. **Alpha (0.x):** commands and
-flags may still change; see [CHANGELOG.md](CHANGELOG.md). Releases follow
-[docs/development/releasing.md](docs/development/releasing.md).
+<p align="center">
+  <code>bh</code>, one Go binary of CI/CD helpers: Terraform plan gates, registry logins and image pushes,<br>
+  and container releases to Amazon ECS, Azure Container Apps and Kubernetes, from GitLab CI or GitHub Actions.
+</p>
 
-**Full documentation: [build-docs.concatn8.com](https://build-docs.concatn8.com)**, published from
-`master` on every push. It covers how each helper works, workflow guides, a command reference
-generated from the code, and a code reference of every Go package generated from its doc comments. Locally, `make docs` serves a live preview on http://localhost:6060, and
-the pages are readable as Markdown in [`docs/`](docs/index.md).
+<p align="center">
+  <a href="CHANGELOG.md"><img alt="Version 0.1.9" src="https://img.shields.io/badge/version-0.1.9-84cc16"></a>
+  <a href="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml"><img alt="CI" src="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml/badge.svg?branch=master"></a>
+  <a href="#tests-and-coverage"><img alt="Coverage 56%" src="https://img.shields.io/badge/coverage-56%25-f59e0b"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-64748b"></a>
+</p>
 
-## Install
+<p align="center">
+  <b><a href="https://build-docs.concatn8.com">Read the docs</a></b> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="https://github.com/ccn8-caleb/build-helpers/issues">Report a problem</a>
+</p>
 
-Needs Go 1.22 or newer. `go install` puts `bh` in `$(go env GOPATH)/bin` (usually `~/go/bin`),
-so make sure that's on your `PATH`.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/overview-dark.webp">
+    <img src="docs/readme/overview-light.webp" alt="The docs site's overview page: the bh command groups, each with what it's for, and the navigation down the left" width="860">
+  </picture>
+</p>
 
-```sh
-go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest    # newest release (master)
-go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.1    # a specific release
-go install github.com/ccn8-caleb/build-helpers/cmd/bh@development  # unreleased work
-bh --version
-```
+## At a glance
 
-From a checkout, `make install` does the same, and `make build` writes `bin/bh`. In GitHub
-Actions, see [Using bh in GitHub Actions](docs/guides/github-actions.md).
-
-## Usage
-
-```
-bh <group> <command> [flags] [args]
-bh --help                    # list groups
-bh terraform --help          # list a group's commands
-bh tf plan-summary --help    # a command's flags and examples
-bh --version
-```
-
-Built on [Cobra](https://github.com/spf13/cobra): GNU-style flags (`-n prod`, `--timeout=5m`) work
-anywhere on the line, and typos get "did you mean" suggestions.
-
-## Shell completion
-
-```
-source <(bh completion bash)              # bash, current shell
-bh completion zsh > "${fpath[1]}/_bh"     # zsh, persistent (then restart the shell)
-bh completion fish | source               # fish
-```
-
-`bh completion <shell> --help` shows persistent setup for each shell. Completion covers groups,
-commands and flags, plus: `--format` values, directories for Terraform paths, `.yaml`/`.yml` for
-`image-lint`, and live namespaces, contexts and workloads from `kubectl` for `rollout-wait`
-(respecting `-n`/`--context` already typed; gives up after 1.5s if the cluster is unreachable).
-
-## Layout
-
-```
-cmd/bh/            entry point for the bh binary
-cmd/docs/          documentation server (make docs)
-internal/app/      root command: lists the enabled groups
-internal/cli/      Cobra helpers: groups, exit codes, completion helpers
-internal/execx/    running external tools (terraform, kubectl, ...)
-internal/ci/       GitLab CI/CD / GitHub Actions detection (branch, commit, pipeline number)
-tasks/github/      bh github     (alias: gh)
-tasks/terraform/   bh terraform  (alias: tf)
-tasks/kubernetes/  bh kubernetes (alias: k8s)
-tasks/docker/      bh docker
-tasks/ecs/         bh ecs
-tasks/aca/         bh aca
-tasks/release/     bh release    (push, deploy, cleanup from pipeline variables)
-tasks/static/      bh static     (alias: web)
-```
-
-Exit codes: `0` success, `1` the task ran and found a problem (or errored), `2` bad usage.
-
-## Commands
-
-| Command | What it does |
+| | |
 | --- | --- |
-| `bh github output k=v ...` | Append step outputs to `$GITHUB_OUTPUT` (multi-line safe, `k=-` reads stdin) |
-| `bh github env K=v ...` | Append env vars to `$GITHUB_ENV` |
-| `bh github summary [file ...]` | Append markdown to the job summary |
-| `bh github comment --marker NAME` | Post a PR comment, or update the previous one with the same marker |
-| `bh terraform fmt-check [dir]` | `terraform fmt -check -recursive -diff` with a clear failure message |
-| `bh terraform validate-all [root]` | `init -backend=false` + `validate` in every directory with `.tf` files |
-| `bh terraform plan-summary` | Count/list plan changes as text or markdown; `--deny-destroy` gate |
-| `bh kubernetes deploy` / `scale` | Set a deployment's image and wait, failing fast on stuck pods with their crash logs; scale |
-| `bh kubernetes kubeconfig` | Fetch AKS or EKS credentials into a new kubeconfig file |
-| `bh kubernetes rollout-wait KIND/NAME ...` | `kubectl rollout status` for several resources in parallel |
-| `bh kubernetes image-lint [paths]` | Flag `:latest`/untagged images; `--require-digest` for strict pinning |
-| `bh docker login` | Log in to ECR, ACR, Google registries or any other, detected from the registry host |
-| `bh docker tag-name` | Print a tag (`branch__sha8-build`) that every job in a GitLab or GitHub pipeline agrees on |
-| `bh docker push` | Tag a built image and push it under one or more tags; settings can come from CI variables |
-| `bh ecs deploy` | New task definition revision with the image, update the service, wait; shows why tasks stopped on failure |
-| `bh ecs scale` / `bh ecs wait` | Set a service's desired count and wait for it / wait for a rollout started elsewhere |
-| `bh aca deploy` / `scale` / `wait` | Deploy an image to an Azure Container App and wait for its revision; set min replicas |
-| `bh release push\|deploy\|cleanup` | A whole container release (canary pre-environments included) from pipeline variables |
-| `bh static stamp SITE_DIR BUILD` | Versioned asset URLs, build stamp and service worker precache for a static PWA |
-| `bh static version-check` | Fail if the app version has no CHANGELOG.md entry |
+| **Version** | 0.1.9 (alpha: commands and flags may still change). Docs at [build-docs.concatn8.com](https://build-docs.concatn8.com) |
+| **Tests** | 75 unit tests in 14 packages: **56% of statements**, 60% of functions. Go measures statements, not lines or branches. The command wiring and the `bh` entry point aren't unit-tested. [Details](#tests-and-coverage) |
+| **Real clouds** | `bh release` passes its five scenarios on Amazon ECS, Amazon EKS, Azure Kubernetes Service and Azure Container Apps, in environments the tests create and destroy. [Details](#real-cloud-tests) |
+| **Install** | `go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest` |
+| **Requires** | Go 1.22 or newer to install. Each group calls its tool's own CLI (`terraform`, `kubectl`, `docker`, `aws`, `az`) when you use it |
 
-Outside GitHub Actions, the `github output/env/summary` commands print to stdout instead.
+## Contents
 
-## Example: Terraform plan on a PR
+- [Using build-helpers](#using-build-helpers)
+  - [Screenshots](#screenshots) · [Getting started](#getting-started) · [What's in it](#whats-in-it) · [One release, any pipeline](#one-release-any-pipeline) · [Failures that explain themselves](#failures-that-explain-themselves) · [Example: a Terraform plan on a pull request](#example-a-terraform-plan-on-a-pull-request) · [Shell completion](#shell-completion)
+- [Developing](#developing)
+  - [Running it locally](#running-it-locally) · [Tests and coverage](#tests-and-coverage) · [Real-cloud tests](#real-cloud-tests) · [Code layout](#code-layout) · [Adding a command](#adding-a-command) · [Versions and releases](#versions-and-releases)
+- [Credits and licence](#credits-and-licence)
+
+---
+
+## Using build-helpers
+
+Pipelines collect shell snippets that every project copies and nobody tests. `bh` replaces them
+with tested commands that give clear output and the same exit codes everywhere: `0` passed, `1`
+the task ran and found a problem, `2` bad usage. It runs the same in GitLab CI/CD, GitHub Actions
+and on your machine.
+
+The full documentation is at **[build-docs.concatn8.com](https://build-docs.concatn8.com)**: how
+each helper works, guides for GitLab and GitHub, a command reference generated from the code, and a
+code reference of every Go package. The same pages are readable as Markdown in [`docs/`](docs/index.md).
+
+### Screenshots
+
+| How a helper works | Command reference, dark theme |
+| :---: | :---: |
+| <img src="docs/readme/release-helpers.webp" alt="The Release helpers page: the three release steps and the table of deploy targets" width="420"> | <img src="docs/readme/reference-dark.webp" alt="The generated reference page for bh kubernetes deploy in the dark theme, with usage and examples" width="420"> |
+
+| The GitLab guide on a phone | Command reference on a phone, dark theme |
+| :---: | :---: |
+| <img src="docs/readme/phone-gitlab-guide.webp" alt="The Using bh in GitLab CI/CD guide on a phone" width="220"> | <img src="docs/readme/phone-reference-dark.webp" alt="The bh kubernetes deploy reference page on a phone in the dark theme" width="220"> |
+
+### Getting started
+
+1. **Install it** (Go 1.22 or newer). `go install` puts `bh` in `$(go env GOPATH)/bin`, usually
+   `~/go/bin`, so make sure that's on your `PATH`:
+
+   ```sh
+   go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest     # newest release
+   go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.9     # pin one in pipelines
+   bh --version
+   ```
+
+2. **Find your way around:** `bh --help` lists the groups, `bh terraform --help` a group's
+   commands, and `bh tf plan-summary --help` a command's flags and examples. Typos get "did you mean"
+   suggestions.
+3. **Turn on completion** for your shell (see [Shell completion](#shell-completion)).
+4. **Put it in a pipeline** with the [GitLab CI/CD guide](docs/guides/gitlab-ci.md) or the
+   [GitHub Actions guide](docs/guides/github-actions.md). Pin a release while `bh` is in alpha, so a
+   new one can't change a pipeline under you.
+
+### What's in it
+
+`bh <group> <command> [flags] [args]`, with the groups named after the tool they work with:
+
+| Group | What it's for |
+| --- | --- |
+| [`bh terraform`](docs/helpers/terraform.md) (`tf`) | Formatting and validation checks, plan summaries for pull requests, a "no destroys" gate |
+| [`bh github`](docs/helpers/github.md) (`gh`) | Step outputs, env vars, job summaries, and pull request comments that update in place |
+| [`bh kubernetes`](docs/helpers/kubernetes.md) (`k8s`) | Deploys that fail fast on stuck pods, scaling, parallel rollout waits, AKS and EKS credentials, flagging `:latest` and unpinned images |
+| [`bh docker`](docs/helpers/docker.md) | Registry login on AWS, Azure, Google Cloud or anywhere else; tags every job in a pipeline agrees on; pushes |
+| [`bh ecs`](docs/helpers/ecs.md) / [`bh aca`](docs/helpers/aca.md) | Deploy an image to an ECS service or a Container App, wait for it, and show why it failed |
+| [`bh release`](docs/helpers/release.md) | A whole container release (push, deploy, clean up), configured once through pipeline variables |
+| [`bh static`](docs/helpers/static.md) (`web`) | Versioned asset URLs and a service worker precache for static PWAs; a changelog check |
+
+Every command is listed with its flags in the
+[command reference](https://build-docs.concatn8.com/reference/bh/).
+
+### One release, any pipeline
+
+`bh release push`, `deploy` and `cleanup` ship a container image in three steps. Pipeline
+variables are the interface: set the registry, the image and the service, and `bh` works out the
+cloud and the target from them. It reads the branch, commit and pipeline number from GitLab CI or
+GitHub Actions alike, so the deploy job computes the same image tag the build job pushed, with
+nothing passed between jobs.
+
+A **canary** mode deploys to a pre-environment, scales it back down if the release fails, and
+`cleanup` scales it to zero when you're done. Targets are Amazon ECS, Azure Container Apps, and
+Kubernetes on AKS, EKS or any kubeconfig context. Details: [Release helpers](docs/helpers/release.md).
+
+### Failures that explain themselves
+
+A failed deploy says why, instead of timing out:
+
+- **ECS:** `bh ecs deploy` prints why the new tasks stopped (an exit code, a missing image).
+- **Container Apps:** `bh aca` fails when Azure gives up on a revision and prints the revision's
+  system logs (`ImagePullFail`, `ContainerTerminated … exit code '3'`).
+- **Kubernetes:** `bh kubernetes deploy` fails at once when a pod can't pull its image or keeps
+  crashing, with the container's last log lines.
+
+### Example: a Terraform plan on a pull request
 
 ```yaml
 - run: terraform plan -out tfplan
@@ -111,33 +142,159 @@ Outside GitHub Actions, the `github output/env/summary` commands print to stdout
 - run: bh tf plan-summary --plan tfplan --dir infra --deny-destroy
 ```
 
-## Adding a group
+The summary goes into the job summary and one pull request comment that's updated on every push,
+and the last step fails the job if the plan destroys anything. Outside GitHub Actions, the
+`github output`, `env` and `summary` commands print to stdout instead.
+
+### Shell completion
+
+```sh
+source <(bh completion bash)              # bash, current shell
+bh completion zsh > "${fpath[1]}/_bh"     # zsh, persistent (then restart the shell)
+bh completion fish | source               # fish
+```
+
+Completion covers groups, commands and flags, plus flag values, Terraform directories, and live
+namespaces, contexts and workloads from `kubectl` (it gives up after 1.5 s if the cluster is
+unreachable). `bh completion <shell> --help` shows persistent setup.
+More: [Shell completion](docs/guides/shell-completion.md).
+
+---
+
+## Developing
+
+Go 1.22 with [Cobra](https://github.com/spf13/cobra) for the command line. Each group lives in
+`tasks/<group>/` and calls external tools (`terraform`, `kubectl`, `aws`, `az`, `docker`) through
+one runner, so tests replace them with canned responses. The docs site is a small Go server in
+`cmd/docs` that renders `docs/`, the command reference from each command's help text, and the code
+reference from the doc comments. How it fits together:
+[Architecture](docs/development/architecture.md).
+
+### Running it locally
+
+```sh
+make check          # go vet + go test, as CI runs them (includes the docs link checker)
+make build          # bin/bh; bh --version shows the version and commit
+make install        # go install from this checkout
+make docs           # docs site on http://localhost:6060, rebuilt on code changes
+make docs-export    # the static site in _site/, as deployed
+make testenv-check  # terraform fmt/validate of testenv/ and a compile check of the e2e tests
+```
+
+### Tests and coverage
+
+```sh
+go test ./...                                                  # what CI runs
+go test -coverprofile=cover.out ./... && go tool cover -func=cover.out | tail -1
+```
+
+Commands are tested through their Go functions, with the external tools replaced by fakes that
+return recorded responses. `go test ./cmd/docs` also checks every link and anchor in the docs, and
+that every exported identifier has a doc comment. Coverage on 2026-12-03, in statements:
+
+| Package | Statements |
+| --- | ---: |
+| `internal/workload` | 100% |
+| `internal/ci` | 94% |
+| `internal/cli` | 88% |
+| `internal/version` | 83% |
+| `cmd/docs` | 78% |
+| `tasks/static` | 73% |
+| `tasks/aca` | 61% |
+| `tasks/ecs` | 58% |
+| `testenv/cmd/baoenv` | 56% |
+| `tasks/kubernetes` | 43% |
+| `tasks/github` | 37% |
+| `tasks/terraform` | 37% |
+| `tasks/release` | 37% |
+| `tasks/docker` | 30% |
+| **All** | **56%** |
+
+`cmd/bh` (the entry point), `internal/app` (the root command) and `internal/execx` (the runner)
+have no unit tests. In the `tasks/` packages, the untested parts are mostly the Cobra wiring: flag
+and environment variable handling. For `bh release`, the [real-cloud tests](#real-cloud-tests)
+exercise that path end to end. Add a test with every change to a package above.
+
+### Real-cloud tests
+
+`testenv/` holds Terraform for small, short-lived AWS and Azure environments with every
+`bh release` target, and end-to-end tests that run five release scenarios against them: a good
+canary, a good stable deploy, a missing image, a crashing container, and the cleanup. They fail if
+`bh` only timed out or couldn't say why.
+
+```sh
+TF_VAR_enable_eks=false make e2e-aws      # create, test, always destroy (billed!)
+TF_VAR_enable_aks=false make e2e-azure
+```
+
+| Target | Last run | Time |
+| --- | --- | --- |
+| Amazon ECS | 0.1.7, 2026-12-02, passed | 23 minutes |
+| Amazon EKS | 0.1.7, 2026-12-02, passed | 21 minutes |
+| Azure Kubernetes Service | 0.1.7, 2026-12-02, passed | 15 minutes |
+| Azure Container Apps | 0.1.8, 2026-12-03, passed | 49 minutes |
+
+These create billed resources, so they run by hand, not in CI. Setup, costs and cleanup:
+[Reference environments and real-cloud tests](docs/guides/reference-environments.md).
+
+### Code layout
+
+```
+cmd/bh/            entry point for the bh binary
+cmd/docs/          documentation server and generators (make docs)
+internal/app/      root command: lists the enabled groups
+internal/cli/      Cobra helpers: groups, exit codes, completion helpers
+internal/execx/    running external tools (terraform, kubectl, ...)
+internal/ci/       GitLab CI/CD and GitHub Actions detection (branch, commit, pipeline number)
+internal/version/  the version, and the build read from Go's build info
+internal/workload/ rules shared by the deploy targets (which container to update)
+tasks/<group>/     one package per group: terraform, github, kubernetes, docker, ecs, aca,
+                   release, static
+testenv/           reference environments (aws, azure, bootstrap, k8s) and the e2e tests
+docs/              the docs site's pages; docs/decisions/ holds the decision records
+tools/             CI scripts (release tagging)
+```
+
+### Adding a command
 
 1. Create `tasks/<name>/` with a `Command() *cobra.Command` built by
-   `cli.Group("name", "summary", aliases, subcommands...)`.
-2. Add `<name>.Command()` to `NewRoot` in `internal/app/app.go`.
-3. Document it in `docs/helpers/<name>.md` (see [adding commands](docs/development/adding-commands.md)).
+   `cli.Group("name", "summary", aliases, subcommands...)`, and add it to `NewRoot` in
+   `internal/app/app.go`.
+2. Validate arguments with `cli.Args(...)` so bad usage exits 2. Return `cli.Usagef(...)` for bad
+   input and `cli.Failf(...)` when a check finds problems.
+3. Write through `cmd.OutOrStdout()` and `cmd.ErrOrStderr()`, and call external tools through
+   `execx`, so the command can be tested.
+4. Add completion for new arguments and flags.
+5. Document it in `docs/helpers/<name>.md` in the same change.
 
-Conventions for commands:
+Details: [Adding commands](docs/development/adding-commands.md).
 
-- Validate positional args with `cli.Args(cobra.NoArgs)` etc. so bad usage exits 2.
-- Return `cli.Usagef(...)` for bad input and `cli.Failf(...)` when a check finds problems.
-- Write through `cmd.OutOrStdout()` / `cmd.ErrOrStderr()` / `cmd.InOrStdin()` so commands are testable.
-- Call external tools via `execx`.
-- Add completion: `ValidArgsFunction` for args, `RegisterFlagCompletionFunc`,
-  `MarkFlagFilename`/`MarkFlagDirname` for flags (`cli.FixedCompletions` for fixed choices).
+### Versions and releases
 
-## Development
+- **Branches:** work happens on feature branches merged into **`development`**, which collects the
+  next release. Pushes and pull requests run gofmt, vet, the tests and `make testenv-check`, but never release. A release
+  is a pull request from `development` into **`master`**.
+- **Version:** semver in `internal/version/version.go`, a patch bump for every release (0.1.7,
+  0.1.8, …), with a `## [x.y.z]` entry in [CHANGELOG.md](CHANGELOG.md). A test fails the build
+  without one.
+- **Every push to `master` is a release:** CI checks that the version isn't released yet, tags it
+  `v<version>` and deploys the docs, so `go install …@latest` is always `master`. Tags are never
+  made by hand.
+- **Decisions** that are hard to reverse get a record in [`docs/decisions/`](docs/decisions/).
 
-```
-make check   # go vet + go test
-make build   # bin/bh (bh --version shows the version and commit)
-make docs    # documentation site on http://localhost:6060
-make docs-export  # static site in _site/, as deployed
-make testenv-check  # terraform fmt/validate of the reference environments
-make e2e-aws        # real-cloud test: create testenv/aws, run bh release, destroy (billed!)
-```
+Details: [Releasing](docs/development/releasing.md).
 
-`testenv/` holds Terraform for short-lived AWS and Azure environments with every `bh release`
-target, and the end-to-end tests that run against them. See
-[reference environments](docs/guides/reference-environments.md).
+---
+
+## Credits and licence
+
+build-helpers is [MIT licensed](LICENSE). It's one of the [concatn8](https://concatn8.com)
+projects: Kanji Nexus and the other concatn8 apps deploy with `bh static`.
+
+- **Libraries:** [Cobra](https://github.com/spf13/cobra) (Apache 2.0) and
+  [pflag](https://github.com/spf13/pflag) (BSD 3-Clause) for the command line;
+  [goldmark](https://github.com/yuin/goldmark) (MIT) renders the docs site;
+  [mousetrap](https://github.com/inconshreveable/mousetrap) (Apache 2.0), through Cobra, on Windows.
+- **Font:** the docs site uses a Latin subset of [Inter](https://rsms.me/inter/) (SIL Open Font
+  License, `cmd/docs/assets/inter-LICENSE.txt`). The lockup's text is [DejaVu Sans Mono](https://dejavu-fonts.github.io/)
+  Bold (DejaVu fonts licence, based on the Bitstream Vera licence), converted to outlines.

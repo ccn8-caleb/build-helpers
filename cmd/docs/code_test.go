@@ -4,6 +4,9 @@ import (
 	"go/ast"
 	"go/doc"
 	"go/token"
+	"path"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -134,5 +137,68 @@ func TestCodePages(t *testing.T) {
 	}
 	if !strings.Contains(pages["cmd/docs"], "### func headingID") {
 		t.Error("cmd/docs: a program's page should list its declarations")
+	}
+}
+
+// TestCodePagesFollowSourceOrder enforces how code pages are organised, on
+// every package's page as generated: each declaration appears once; within
+// each group (constants, variables, functions, types, and the same under
+// Internals) declarations follow the source, by file in the page's source
+// file list and then by line; and each type's methods follow it in source
+// order. See section in code.go.
+func TestCodePagesFollowSourceOrder(t *testing.T) {
+	pkgs, err := loadCode("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := regexp.MustCompile(`^#{2,3} (Constants|Variables|Functions|Types|Internal constants|Internal variables|Internals)$`)
+	typeHead := regexp.MustCompile(`^#{3,4} (type \S+|Methods of \S+)$`)
+	src := regexp.MustCompile(`^\*Source: \[([^:\]]+):(\d+)\]`)
+	for _, p := range pkgs {
+		if p.Err != nil {
+			continue
+		}
+		fileIndex := map[string]int{}
+		for i, f := range p.Files {
+			fileIndex[path.Base(f)] = i
+		}
+		type pos struct{ file, line int }
+		less := func(a, b pos) bool { return a.file < b.file || a.file == b.file && a.line < b.line }
+		seen := map[pos]bool{}
+		var last, lastType, lastMethod pos
+		inTypes, typeDeclNext := false, false
+		for _, line := range strings.Split(codeMarkdown(p, pkgs), "\n") {
+			if m := group.FindStringSubmatch(line); m != nil {
+				last, lastType, lastMethod = pos{}, pos{}, pos{}
+				inTypes = m[1] == "Types"
+				continue
+			}
+			if inTypes && typeHead.MatchString(line) {
+				typeDeclNext = strings.Contains(line, " type ")
+				lastMethod = pos{}
+				continue
+			}
+			m := src.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			n, _ := strconv.Atoi(m[2])
+			at := pos{fileIndex[m[1]], n}
+			if seen[at] {
+				t.Errorf("%s: %s:%d is documented twice", p.Rel, m[1], n)
+			}
+			seen[at] = true
+			prev := &last
+			switch {
+			case inTypes && typeDeclNext:
+				prev, typeDeclNext = &lastType, false
+			case inTypes:
+				prev = &lastMethod
+			}
+			if !less(*prev, at) {
+				t.Errorf("%s: %s:%d comes after a later declaration in its group", p.Rel, m[1], n)
+			}
+			*prev = at
+		}
 	}
 }
