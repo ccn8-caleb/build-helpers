@@ -69,7 +69,7 @@ func TestReleaseBumps(t *testing.T) {
 	if v := read(t, "internal/version/version.go"); !strings.Contains(v, `const Version = "0.1.11"`) {
 		t.Errorf("version file =\n%s", v)
 	}
-	want := "# Changelog\n\n## [0.1.11] — 2026-12-04 — change files\n\nNo more bump PRs.\n\n### Changed\n\n- **Change files.**\n\n### Fixed\n\n- **Region help.**\n\n## [0.1.10]"
+	want := "# Changelog\n\n## [0.1.11] — 2026-12-04 — Change files\n\nNo more bump PRs.\n\n### Changed\n\n- **Change files.**\n\n### Fixed\n\n- **Region help.**\n\n## [0.1.10]"
 	if got := read(t, "CHANGELOG.md"); !strings.HasPrefix(got, want) {
 		t.Errorf("CHANGELOG.md =\n%s", got)
 	}

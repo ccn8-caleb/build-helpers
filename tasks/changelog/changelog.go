@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -258,7 +260,13 @@ func grow(changelog string, start int, changes Fragment) (string, error) {
 var releasePrefix = regexp.MustCompile(`(?i)^release(\s+v?\d+\.\d+\.\d+)?\s*[:—–-]\s*`)
 
 // Title turns a release pull request's title into a changelog title by
-// dropping a leading "Release:" or "Release x.y.z:".
+// dropping a leading "Release:" or "Release x.y.z:" and capitalising what's
+// left.
 func Title(prTitle string) string {
-	return strings.TrimSpace(releasePrefix.ReplaceAllString(strings.TrimSpace(prTitle), ""))
+	t := strings.TrimSpace(releasePrefix.ReplaceAllString(strings.TrimSpace(prTitle), ""))
+	r, size := utf8.DecodeRuneInString(t)
+	if size == 0 {
+		return ""
+	}
+	return string(unicode.ToUpper(r)) + t[size:]
 }

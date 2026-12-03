@@ -123,10 +123,11 @@ func TestInsertGrowsUnreleasedEntry(t *testing.T) {
 
 func TestTitle(t *testing.T) {
 	for in, want := range map[string]string{
-		"Release: every command tested":         "every command tested",
+		"Release: every command tested":         "Every command tested",
 		"Release 0.1.10: Every command tested":  "Every command tested",
 		"release v0.2.0 — Bookshelf":            "Bookshelf",
 		"Change files instead of version bumps": "Change files instead of version bumps",
+		"Release:":                              "",
 	} {
 		if got := Title(in); got != want {
 			t.Errorf("Title(%q) = %q, want %q", in, got, want)

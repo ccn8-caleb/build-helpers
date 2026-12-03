@@ -66,7 +66,8 @@ bh changelog release --version-file site/js/core/version.js --released-ref origi
    A new entry goes above the newest one in `--changelog` (default `CHANGELOG.md`):
    `## [x.y.z] — date — title`, then `--summary` if given, then the change files' items merged
    section by section, in Keep a Changelog's order and file-name order. `--title` is required; a
-   leading `Release:` or `Release x.y.z:` is dropped, so a pull request title works as it is.
+   leading `Release:` or `Release x.y.z:` is dropped and the first letter capitalised, so a pull
+   request title works as it is.
    `--date` defaults to today (UTC).
 4. **An unreleased version** was already prepared: the change files' items are added to its
    existing entry, whose heading and summary stay, and the version doesn't move. This is what
