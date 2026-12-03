@@ -269,3 +269,46 @@ func TestAssets(t *testing.T) {
 		}
 	}
 }
+
+// Help text is written for the terminal, so the reference must show it as
+// typed: <placeholders> were once dropped as raw HTML, and a__b pairs could
+// turn into bold (the tag-name page checks both underscores survive).
+func TestReferenceShowsHelpTextAsTyped(t *testing.T) {
+	s := newTestSite(t)
+	for _, c := range commands(s.root) {
+		body := get(s, refURL(c)).Body.String()
+		if strings.Contains(body, "raw HTML omitted") {
+			t.Errorf("%s: part of the help text was dropped as HTML", refURL(c))
+		}
+	}
+	for path, want := range map[string][]string{
+		"/reference/bh/release/deploy/":          {"deploy &lt;registry&gt;/&lt;name&gt;:&lt;tag&gt; to the service"},
+		"/reference/bh/docker/tag-name/":         {"&lt;branch-slug&gt;__&lt;sha8&gt;[-dirty][-&lt;build&gt;]", "feature-login__1a2b3c4d-42"},
+		"/reference/bh/":                         {"Run 'bh completion &lt;shell&gt; --help'"},
+		"/reference/bh/kubernetes/rollout-wait/": {"<code>kubectl rollout status</code>"},
+		// Cobra's completion help: tab-indented commands and #### headings.
+		"/reference/bh/completion/zsh/": {`bh completion zsh &gt; &quot;${fpath[1]}/_bh&quot;`, "<h4"},
+	} {
+		body := get(s, path).Body.String()
+		for _, w := range want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: missing %q", path, w)
+			}
+		}
+	}
+}
+
+func TestEscapeProse(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"deploy <registry>/<name>", `deploy \<registry\>/\<name\>`},
+		{"CI_REGISTRY_*", `CI\_REGISTRY\_\*`},
+		{"run `terraform fmt -check` on <dir>", "run `terraform fmt -check` on \\<dir\\>"},
+		{"a ` unmatched <x>", "a ` unmatched \\<x\\>"},
+		{`"## [x.y.z]" & more`, `"## \[x.y.z\]" \& more`},
+		{"plain text, nothing to do", "plain text, nothing to do"},
+	} {
+		if got := escapeProse(tc.in); got != tc.want {
+			t.Errorf("escapeProse(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

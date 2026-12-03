@@ -117,8 +117,10 @@ reference automatically.
   or `MarkFlagFilename` / `MarkFlagDirname` for flags. Completion functions that call other tools
   must be fast and fail quietly. See `tasks/kubernetes/complete.go`.
 - **Help text:** fill in `Short`, `Long` and `Example`. They're shown by `--help` and on this
-  site's command reference page. In `Long`, lines indented by two spaces become code blocks on the
-  site.
+  site's command reference page. In `Long`, lines indented by two spaces (or a tab) become code
+  blocks on the site. Everything else appears exactly as typed, so write placeholders as you would
+  for the terminal (`<registry>/<name>:<tag>`, `CI_REGISTRY_*`): `bh` escapes them for the page.
+  Text between backticks still becomes code.
 
 ## Documentation checklist
 
