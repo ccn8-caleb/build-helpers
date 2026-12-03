@@ -40,7 +40,7 @@ whole cloud whose environment isn't up.
 ## Cost
 
 These create billed resources. Each environment is meant to exist only for a test run, from about
-15 minutes (AKS only) to over an hour (Container Apps; see [the timings](#how-long-a-run-takes)).
+15 minutes (AKS only) to about 50 minutes (Container Apps; see [the timings](#how-long-a-run-takes)).
 Rough figures, at list prices when this was written (check current pricing):
 
 | Resource | Roughly |
@@ -146,19 +146,17 @@ From the first runs (AWS in us-east-1, Azure in eastus, December 2026), one targ
 | ECS only (`TF_VAR_enable_eks=false`) | 1 minute | 21 minutes | 1 minute | 23 minutes |
 | EKS only (`TF_VAR_enable_ecs=false`) | 10 minutes | 1.5 minutes | 9.5 minutes | 21 minutes |
 | AKS only (`TF_VAR_enable_aca=false`) | 6.5 minutes | 1.5 minutes | 6.5 minutes | 15 minutes |
-| Container Apps only (`TF_VAR_enable_aks=false`) | 4 minutes | 57 minutes | 23 minutes | 83 minutes |
+| Container Apps only (`TF_VAR_enable_aks=false`) | 4 minutes | 23 minutes | 23 minutes | 49 minutes |
 
 On Kubernetes the cluster takes the time; the tests themselves take seconds, because
 `bh kubernetes deploy` fails as soon as a pod can't pull its image or keeps crashing.
 
 On ECS and Container Apps the tests take the time, because a failed canary only fails once the
 platform gives up on it. ECS's deployment circuit breaker took about 10 minutes for an image that
-doesn't exist. Container Apps took about 10 minutes to mark a revision `ActivationFailed`. The
-Container Apps run above was slower still because of a
-[bug since fixed](https://github.com/ccn8-caleb/build-helpers/issues/15) (0.1.8): `bh` didn't
-recognise `ActivationFailed` and waited out its timeouts, 20 minutes for each failed canary and 15
-for the cleanup after them. With the fix, its tests should take about as long as ECS's; that hasn't
-been timed yet. Destroying the Container Apps environment alone took 22 minutes.
+doesn't exist. Container Apps took about 10.5 minutes to mark a revision `ActivationFailed`.
+Before 0.1.8 a Container Apps run took 83 minutes, because `bh` didn't recognise `ActivationFailed`
+and waited out its timeouts ([#15](https://github.com/ccn8-caleb/build-helpers/issues/15)).
+Destroying the Container Apps environment alone takes about 22 minutes.
 
 A run with both targets of a cloud takes about the two added together, minus a few minutes of
 shared set-up.
