@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="Version 0.1.9" src="https://img.shields.io/badge/version-0.1.9-84cc16"></a>
+  <a href="CHANGELOG.md"><img alt="Latest release" src="https://img.shields.io/github/v/tag/ccn8-caleb/build-helpers?sort=semver&label=version&color=84cc16"></a>
   <a href="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml"><img alt="CI" src="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml/badge.svg?branch=master"></a>
   <a href="#tests-and-coverage"><img alt="Coverage 86%" src="https://img.shields.io/badge/coverage-86%25-22c55e"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-64748b"></a>
@@ -34,7 +34,7 @@
 
 | | |
 | --- | --- |
-| **Version** | 0.1.9 (alpha: commands and flags may still change). Docs at [build-docs.concatn8.com](https://build-docs.concatn8.com) |
+| **Version** | The newest tag, in the badge above and the [changelog](CHANGELOG.md) (alpha: commands and flags may still change). Docs at [build-docs.concatn8.com](https://build-docs.concatn8.com) |
 | **Tests** | 142 tests in 17 packages: **86% of statements**, 94% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 85%. [Details](#tests-and-coverage) |
 | **Real clouds** | `bh release` passes its five scenarios on Amazon ECS, Amazon EKS, Azure Kubernetes Service and Azure Container Apps, in environments the tests create and destroy. [Details](#real-cloud-tests) |
 | **Install** | `go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest` |
@@ -78,7 +78,7 @@ code reference of every Go package. The same pages are readable as Markdown in [
 
    ```sh
    go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest     # newest release
-   go install github.com/ccn8-caleb/build-helpers/cmd/bh@v0.1.9     # pin one in pipelines
+   go install github.com/ccn8-caleb/build-helpers/cmd/bh@v<x.y.z>   # pin a release in pipelines
    bh --version
    ```
 
@@ -282,8 +282,9 @@ Details: [Adding commands](docs/development/adding-commands.md).
   next release. Pushes and pull requests run gofmt, vet, the tests and `make testenv-check`, but never release. A release
   is a pull request from `development` into **`master`**.
 - **Version:** semver in `internal/version/version.go`, a patch bump for every release (0.1.7,
-  0.1.8, …), with a `## [x.y.z]` entry in [CHANGELOG.md](CHANGELOG.md). A test fails the build
-  without one.
+  0.1.8, …), with a `## [x.y.z]` entry in [CHANGELOG.md](CHANGELOG.md). Neither is written by hand:
+  every pull request adds a **change file** to [`changes/`](changes/README.md), and opening the
+  release pull request turns them into the version and its changelog entry (`bh changelog`).
 - **Every push to `master` is a release:** CI checks that the version isn't released yet, tags it
   `v<version>` and deploys the docs, so `go install …@latest` is always `master`. Tags are never
   made by hand.

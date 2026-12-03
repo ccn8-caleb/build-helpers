@@ -29,6 +29,13 @@ session can't read that repository, say so before starting.
 - Versioning: patch bump per release (0.1.1, 0.1.2, …) in `internal/version/version.go` plus a
   `## [x.y.z] — YYYY-MM-DD — Title` entry at the top of CHANGELOG.md (a test enforces it, so CI
   does too). Minor bumps only when the user calls a milestone. 0.x is alpha (`Stage`).
+- **Don't bump the version or write CHANGELOG entries by hand.** Every PR into `development` adds a
+  change file under `changes/` (format: `changes/README.md`; CI runs `bh changelog check`; the
+  `no changelog` label skips it). Opening the `development` → `master` PR runs
+  `.github/workflows/release.yml`, which bumps the version and writes the entry with
+  `bh changelog release`. The PR title is the entry's title; a `minor` label is a milestone, a
+  `maintenance` label releases with no change files. Editing the prepared entry's wording during
+  review is fine.
 - Branches: feature → `development` (checks only) → `master` (deploys).
 - Every push to `master` is a release: CI fails it if `v<Version>` is already released (bump first),
   then tags it `v<Version>` automatically (`tools/release-tag.sh`), so `go install …@latest` = master.

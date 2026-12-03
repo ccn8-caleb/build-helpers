@@ -14,7 +14,7 @@ func TestNewRoot(t *testing.T) {
 		groups = append(groups, c.Name())
 	}
 	got := strings.Join(groups, " ")
-	for _, want := range []string{"aca", "docker", "ecs", "github", "kubernetes", "release", "static", "terraform"} {
+	for _, want := range []string{"aca", "changelog", "docker", "ecs", "github", "kubernetes", "release", "static", "terraform"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("group %s missing from bh (have %s)", want, got)
 		}
