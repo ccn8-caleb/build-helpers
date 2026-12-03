@@ -84,7 +84,7 @@ did and deploys it, then waits for the rollout. It prints the deployed image ref
 - **ECS:** [`bh ecs deploy`](ecs.md#deploy-an-image), including the
   [wait](ecs.md#how-waiting-works) and the stopped-task reasons on failure.
 - **Container Apps:** [`bh aca deploy`](aca.md#deploy-an-image), including the
-  [wait](aca.md#how-waiting-works) and the app's system logs on failure.
+  [wait](aca.md#how-waiting-works) and the revision's system logs on failure.
 - **Kubernetes:** [`bh kubernetes deploy`](kubernetes.md#deploy-an-image), including the
   [wait](kubernetes.md#how-waiting-works), failing fast on pods that can't pull their image or keep
   crashing, with the crashed container's last logs.

@@ -1,7 +1,7 @@
 # Azure Container Apps helpers
 
 `bh aca` deploys a new image to an Azure Container App and waits until its new revision is
-running and healthy. When a deploy fails, it shows the app's system logs, which usually name
+running and healthy. When a deploy fails, it shows the revision's system logs, which usually name
 the actual problem. It also sets an app's minimum replica count, which is how pre-environments are
 scaled to zero. Source: `tasks/aca/`.
 
@@ -57,10 +57,13 @@ app and the revision every 10 seconds. Container Apps has no single "rollout fin
 | Anything else, including states the API reference doesn't list | Still waiting |
 | `--timeout` (default `15m`) passes | Gave up, exit `1` |
 
-**When it fails,** it prints the app's last 30 system log lines
-(`az containerapp logs show --type system`). That's where Container Apps reports image pull
-failures, failing probes and containers that exit on start. They're the app's rather than one
-revision's: `az` doesn't accept `--revision` for system logs.
+**When it fails,** it prints the revision's last 30 system log entries. That's where Container Apps
+reports image pull failures, failing probes and containers that exit on start. `az` only gives
+system logs for a whole app and only as JSON (it rejects `--revision` and `--format text` with
+`--type system`), so `bh` reads the app's last 100 entries
+(`az containerapp logs show --type system --format json`), keeps those for the failed revision,
+and prints each as time, type, reason, replica and message. A line it can't read as an entry is
+printed as it is.
 
 **A bad image takes about 10 minutes to fail.** A revision whose image can't be pulled, or whose
 containers keep exiting, stays `Activating` (or `Degraded`, `Unhealthy`) while Container Apps
