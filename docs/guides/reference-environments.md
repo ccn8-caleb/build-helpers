@@ -359,7 +359,7 @@ doesn't know about. `make testenv-aws-down` deletes them all after destroying, b
 run they're still there (they cost nothing). Delete them with:
 
 ```sh
-testenv/aws/delete-task-definitions.sh us-east-1 bh-e2e-app
+testenv/aws/delete-task-definitions.sh us-east-1 bh-e2e-app   # your E2E_AWS_REGION, if you changed it
 ```
 
 **Deleted resources stay in the tag search for a while.** Right after a destroy, the tag search above

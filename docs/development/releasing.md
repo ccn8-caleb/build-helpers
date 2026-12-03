@@ -53,9 +53,9 @@ there's nothing to stamp:
 | `go install …/cmd/bh@v0.1.1` or `@latest` (newest tag) | The release tag, e.g. `release v0.1.1` |
 | `go install …/cmd/bh@master` (untagged commit) | The commit |
 | `go run ./cmd/bh` | `dev build` (Go doesn't record the commit for `go run`) |
+| The deployed docs site | The deployed commit, passed in by the workflow (`-asset-version`, `-build-date`) |
 
 v0.1.0 itself predates the release-tag label, so a `go install …@v0.1.0` binary says `dev build`.
-| The deployed docs site | The deployed commit, passed in by the workflow (`-asset-version`, `-build-date`) |
 
 ## Branches
 

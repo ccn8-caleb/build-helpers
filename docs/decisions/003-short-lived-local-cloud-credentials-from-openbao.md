@@ -15,7 +15,7 @@ The development machine already runs Kintsugi's OpenBao (`kintsugi/infra/openbao
 secret store with a setup tool (`baosetup`) and a portal that lists what's stored. The question was
 how bh's local runs should get cloud credentials from it.
 
-Two facts shaped the options:
+Three facts shaped the options:
 
 - In OpenBao 2.x, the AWS and Azure secrets engines are **external plugins**, not part of the
   server. They have to be downloaded, verified, registered and mounted, which needs a plugin
