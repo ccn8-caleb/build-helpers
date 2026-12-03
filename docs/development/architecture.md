@@ -17,6 +17,7 @@ tasks/kubernetes/  bh kubernetes (alias k8s)
 tasks/docker/      bh docker
 tasks/ecs/         bh ecs
 tasks/aca/         bh aca
+tasks/static/      bh static     (alias web)
 tasks/release/     bh release: push, deploy and cleanup, built from the groups above
 testenv/           reference environments (Terraform for AWS and Azure) and the real-cloud e2e tests
 docs/              hand-written pages for this site
@@ -110,9 +111,8 @@ GitLab's `CI_COMMIT_REF_SLUG` rules to a branch name.
 
 `go test ./...` (or `make check`, which also runs `go vet`) covers:
 
-- `internal/cli`: exit codes for every error type, suggestions, generating every completion script.
-- `internal/cli` also covers environment fallbacks; `internal/ci` covers platform detection and
-  GitLab's slug rules.
+- `internal/cli`: exit codes for every error type, suggestions, environment fallbacks, generating
+  every completion script. `internal/ci`: platform detection and GitLab's slug rules.
 - Each task package: its pure logic (plan classification, image rules, workload name
   normalisation, `GITHUB_OUTPUT` formatting, registry detection, login plans, generated tags) and, for `comment`, a fake GitHub API via
   `httptest`.

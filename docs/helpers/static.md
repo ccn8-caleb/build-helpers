@@ -50,7 +50,8 @@ site never ships), and `2` if `SITE_DIR` isn't a directory or `BUILD` is malform
 ## Check the version has a changelog entry
 
 [`bh static version-check`](/reference/bh/static/version-check/) reads `APP_VERSION` from
-`--version-file` (default `site/js/core/version.js`) and fails unless `--changelog` (default
+`--version-file` (default `site/js/core/version.js`; it takes no `SITE_DIR`, so the path is from
+the working directory, not from the site like `stamp`'s) and fails unless `--changelog` (default
 `CHANGELOG.md`) has a `## [x.y.z]` heading for it. `0.2.1` doesn't count as an entry for
 `0.2.10`. It prints the version, so a workflow can reuse it:
 

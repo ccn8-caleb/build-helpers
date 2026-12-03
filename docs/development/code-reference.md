@@ -36,7 +36,9 @@ shows on the next reload. The generator is in `cmd/docs/code.go`.
 ## The rule: document exported code
 
 **Every package under `internal/` and `tasks/` needs a package comment, and every exported
-constant, variable, function, type and method needs a doc comment.**
+constant, variable, function, type and method needs a doc comment.** The same goes for library
+packages under `testenv/` (`testenv/e2e`); programs (`package main`, such as `cmd/bh` or
+`testenv/cmd/baoenv`) are exempt.
 
 `go test ./cmd/docs` enforces this (`TestExportedIdentifiersDocumented`), so `make check` and CI
 fail on a gap and name it:

@@ -52,22 +52,36 @@ app and the revision every 10 seconds. Container Apps has no single "rollout fin
 | Revision `provisioningState` is `Provisioned`, the app's `latestReadyRevisionName` is this revision, and it's neither `Degraded` nor `Unhealthy` | Done, exit `0` |
 | Revision `provisioningState` is `Failed` | Failed, exit `1`, with Azure's `provisioningError` |
 | Revision `runningState` is `Failed`, or the app's `provisioningState` is `Failed` or `Canceled` | Failed, exit `1` |
-| `Degraded` (at least one replica failed) or `Unhealthy` | Still waiting: replicas may still be starting. A crash loop ends at `--timeout` |
+| Revision `runningState` is `ActivationFailed` | Failed, exit `1`: Container Apps gave up starting the revision |
+| `Activating`, `Degraded` (at least one replica failed) or `Unhealthy` | Still waiting: replicas may still be starting |
 | Anything else, including states the API reference doesn't list | Still waiting |
 | `--timeout` (default `15m`) passes | Gave up, exit `1` |
 
-**When it fails,** it prints the revision's last 30 system log lines
-(`az containerapp logs show --type system --revision <revision>`). That's where Container Apps
-reports image pull failures, failing probes and containers that exit on start.
+**When it fails,** it prints the revision's last 30 system log entries. That's where Container Apps
+reports image pull failures, failing probes and containers that exit on start. `az` only gives
+system logs for a whole app and only as JSON (it rejects `--revision` and `--format text` with
+`--type system`), so `bh` reads the app's last 100 entries
+(`az containerapp logs show --type system --format json`), keeps those for the failed revision,
+and prints each as time, type, reason, replica and message. A line it can't read as an entry is
+printed as it is.
 
-A revision that is degraded or unhealthy waits until `--timeout` rather than failing at once,
-because those states also appear while replicas are still starting. Choose a `--timeout` that is
-longer than your app's start-up and probe time.
+**A bad image takes about 10 minutes to fail.** A revision whose image can't be pulled, or whose
+containers keep exiting, stays `Activating` (or `Degraded`, `Unhealthy`) while Container Apps
+retries, because those states also appear while replicas are still starting. In the
+[real-cloud tests](../guides/reference-environments.md) it became `ActivationFailed` about 10
+minutes after the deploy, and `deploy` fails then. `ActivationFailed` isn't in the API
+reference's list of running states, but it's what Azure reports. Keep `--timeout` (default
+`15m`) above that, or a bad image ends as "gave up waiting" instead, without Azure's verdict.
+Catching it sooner from the replicas' state, as the Kubernetes wait does from pods, is
+[planned](https://github.com/ccn8-caleb/build-helpers/issues/17).
 
 ## Scale an app
 
 [`bh aca scale --min-replicas N`](/reference/bh/aca/scale/) sets the app's minimum replica count
-(`az containerapp update --min-replicas N`) and waits until the resulting revision is ready.
+(`az containerapp update --min-replicas N`) and waits until the resulting revision is ready. At
+**0** it only waits until the revision is provisioned: after a failed canary, the revision still
+has the image that never started, and an app at zero doesn't need it to. If the minimum is already
+`N`, `scale` changes nothing.
 
 ```sh
 bh aca scale -g myapp-rg -a myapp-api-prestaging --min-replicas 0

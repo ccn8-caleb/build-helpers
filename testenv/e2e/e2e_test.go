@@ -169,6 +169,7 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 		if r.code != 1 {
 			t.Fatalf("exit %d, want 1", r.code)
 		}
+		notTimedOut(t, r)
 		if !strings.Contains(r.stderr, "canary failed") || strings.Contains(r.stderr, "failed too") {
 			t.Error("the pre-environment wasn't scaled back cleanly")
 		}
@@ -178,6 +179,7 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 		if r.code != 1 {
 			t.Fatalf("exit %d, want 1", r.code)
 		}
+		notTimedOut(t, r)
 		if tg.crashSays != "" && !strings.Contains(r.stderr, tg.crashSays) {
 			t.Errorf("the log doesn't show the crash (%q)", tg.crashSays)
 		}
@@ -187,6 +189,19 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 			t.Fatalf("exit %d, want 0", r.code)
 		}
 	})
+}
+
+// notTimedOut fails the test if a deploy that was meant to fail only ran
+// into its --timeout, or couldn't read the logs that explain the failure:
+// bh should recognise the failure and say why.
+func notTimedOut(t *testing.T, r result) {
+	t.Helper()
+	if strings.Contains(r.stderr, "gave up waiting") {
+		t.Error("bh only gave up waiting: it didn't recognise the failure")
+	}
+	if strings.Contains(r.stderr, "couldn't read system logs") {
+		t.Error("bh couldn't read the system logs that explain the failure")
+	}
 }
 
 // applyManifest fetches the cluster's credentials with bh and applies the

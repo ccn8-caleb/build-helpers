@@ -115,8 +115,10 @@ deploy fails.
 
 When you're done with it (typically after the real deploy), [`bh release cleanup`](/reference/bh/release/cleanup/)
 scales it to 0. On ECS and Kubernetes it waits until the tasks or pods have stopped. On Container Apps it sets the minimum
-replicas to 0: the app scales to zero when idle and isn't billed for usage, but a request can still
-start it, because [Container Apps can't fully stop an app](aca.md#scale-an-app). `cleanup` doesn't
+replicas to 0 (if it isn't already) and waits until the new revision is provisioned, even if its image
+never started, so cleanup works right after a failed canary. The app scales to zero when idle and
+isn't billed for usage, but a request can still start it, because
+[Container Apps can't fully stop an app](aca.md#scale-an-app). `cleanup` doesn't
 need the registry. It
 works out the target from `DOCKER_REGISTRY_URI` if set, else from `HOST_PROVIDER` or
 `DEPLOY_TARGET`.
