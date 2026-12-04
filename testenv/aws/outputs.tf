@@ -13,22 +13,22 @@ output "DEST_IMAGE" {
 
 output "ecs_cluster" {
   description = "ECS cluster (CONTAINER_CLUSTER for the ECS target), or null when disabled."
-  value       = var.enable_ecs ? aws_ecs_cluster.this[0].name : null
+  value       = var.enable_ecs ? module.ecs[0].cluster_name : null
 }
 
 output "ecs_service" {
   description = "The ECS service that runs 1 task (CONTAINER_SERVICE for stable deploys)."
-  value       = var.enable_ecs ? aws_ecs_service.app["main"].name : null
+  value       = var.enable_ecs ? module.ecs[0].service_names[var.image_name] : null
 }
 
 output "ecs_pre_service" {
   description = "The ECS pre-environment service, idle at 0 tasks (CONTAINER_SERVICE for canary deploys)."
-  value       = var.enable_ecs ? aws_ecs_service.app["pre"].name : null
+  value       = var.enable_ecs ? module.ecs[0].service_names["${var.image_name}-pre"] : null
 }
 
 output "eks_cluster" {
   description = "EKS cluster (CONTAINER_CLUSTER for the k8s target), or null when disabled."
-  value       = var.enable_eks ? aws_eks_cluster.this[0].name : null
+  value       = var.enable_eks ? module.eks[0].cluster_name : null
 }
 
 output "region" {
@@ -38,5 +38,5 @@ output "region" {
 
 output "ecs_task_family" {
   description = "Task definition family bh registers revisions of; make testenv-aws-down deletes them all after destroying."
-  value       = var.enable_ecs ? var.image_name : null
+  value       = var.enable_ecs ? module.ecs[0].family : null
 }

@@ -69,71 +69,46 @@ variable "create_oidc_provider" {
 
 data "aws_caller_identity" "current" {}
 
-resource "aws_iam_openid_connect_provider" "github" {
-  count          = var.create_oidc_provider ? 1 : 0
-  url            = "https://token.actions.githubusercontent.com"
-  client_id_list = ["sts.amazonaws.com"]
-}
-
-data "aws_iam_openid_connect_provider" "github" {
-  count = var.create_oidc_provider ? 0 : 1
-  url   = "https://token.actions.githubusercontent.com"
-}
-
 locals {
-  oidc_provider_arn = var.create_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
-  account           = data.aws_caller_identity.current.account_id
+  account = data.aws_caller_identity.current.account_id
 }
 
+# The role and the account's GitHub OIDC provider come from terraform-nexus.
 # Only jobs in the repository's e2e environment can assume the role, and,
 # when openbao_engine is on, the OpenBao engine's IAM user (for local runs).
-data "aws_iam_policy_document" "trust" {
-  statement {
-    actions = ["sts:AssumeRoleWithWebIdentity"]
-    principals {
-      type        = "Federated"
-      identifiers = [local.oidc_provider_arn]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "token.actions.githubusercontent.com:aud"
-      values   = ["sts.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.repository}:environment:${var.environment}"]
-    }
-  }
-  dynamic "statement" {
-    for_each = var.openbao_engine ? [1] : []
-    content {
-      actions = ["sts:AssumeRole"]
-      principals {
-        type        = "AWS"
-        identifiers = [aws_iam_user.openbao[0].arn]
-      }
-    }
-  }
-}
-
-resource "aws_iam_role" "e2e" {
-  name                 = "${var.name}-github-e2e"
-  assume_role_policy   = data.aws_iam_policy_document.trust.json
+# It can manage what testenv/aws creates and destroys: a VPC, ECR, ECS, EKS
+# and logs, through AWS managed policies for those services, plus the
+# inline policy below.
+module "e2e_role" {
+  source               = "git::https://github.com/ccn8-caleb/terraform-nexus.git//modules/aws/github-oidc-role?ref=v0.1.0"
+  role_name            = "${var.name}-github-e2e"
+  subjects             = ["repo:${var.repository}:environment:${var.environment}"]
+  extra_trusted_arns   = var.openbao_engine ? [aws_iam_user.openbao[0].arn] : []
   max_session_duration = 3 * 3600 # long enough to create EKS, test and destroy
-}
-
-# What testenv/aws creates and destroys: a VPC, ECR, ECS, EKS and logs,
-# through AWS managed policies for those services.
-resource "aws_iam_role_policy_attachment" "services" {
-  for_each = toset([
+  create_oidc_provider = var.create_oidc_provider
+  managed_policy_arns = [
     "arn:aws:iam::aws:policy/AmazonVPCFullAccess",
     "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryFullAccess",
     "arn:aws:iam::aws:policy/AmazonECS_FullAccess",
     "arn:aws:iam::aws:policy/CloudWatchLogsFullAccess",
-  ])
-  role       = aws_iam_role.e2e.name
-  policy_arn = each.value
+  ]
+}
+
+# Before the module, these were resources here. Without these blocks the
+# next apply would replace the role and the OIDC provider.
+moved {
+  from = aws_iam_openid_connect_provider.github
+  to   = module.e2e_role.aws_iam_openid_connect_provider.github
+}
+
+moved {
+  from = aws_iam_role.e2e
+  to   = module.e2e_role.aws_iam_role.this
+}
+
+moved {
+  from = aws_iam_role_policy_attachment.services
+  to   = module.e2e_role.aws_iam_role_policy_attachment.managed
 }
 
 # EKS has no broad managed policy for creating clusters, and IAM is kept to
@@ -178,13 +153,13 @@ data "aws_iam_policy_document" "e2e" {
 
 resource "aws_iam_role_policy" "e2e" {
   name   = "${var.name}-e2e"
-  role   = aws_iam_role.e2e.id
+  role   = module.e2e_role.role_name
   policy = data.aws_iam_policy_document.e2e.json
 }
 
 output "E2E_AWS_ROLE_ARN" {
   description = "Set this as the repository variable E2E_AWS_ROLE_ARN."
-  value       = aws_iam_role.e2e.arn
+  value       = module.e2e_role.role_arn
 }
 
 # The OpenBao AWS engine's identity. It can do two things: assume the e2e
@@ -201,7 +176,7 @@ data "aws_iam_policy_document" "openbao" {
   statement {
     sid       = "AssumeTheE2ERole"
     actions   = ["sts:AssumeRole"]
-    resources = [aws_iam_role.e2e.arn]
+    resources = [module.e2e_role.role_arn]
   }
   statement {
     sid       = "RotateOwnKey"

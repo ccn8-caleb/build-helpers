@@ -311,6 +311,28 @@ Optional repository variables: `E2E_AWS_REGION` (default `us-east-1`) and `E2E_A
 The bootstrap state stays wherever you applied it. Keep it, since it's how you'd change or remove
 the identities later (see [Terraform state](#terraform-state)).
 
+## Where the Terraform comes from
+
+The AWS templates are built from [terraform-nexus](https://github.com/ccn8-caleb/terraform-nexus)'s
+modules, pinned to a release tag (`?ref=v0.1.0`):
+
+| Template | Modules | Kept here |
+| --- | --- | --- |
+| `testenv/aws` | `aws/network-public`, `aws/ecs-fargate`, `aws/eks` | The ECR repository, the service and its pre-environment, the names |
+| `testenv/bootstrap/aws` | `aws/github-oidc-role` | The role's inline permissions and the OpenBao user |
+
+A fix to one of those pieces goes into terraform-nexus first, so every project that uses it gets it.
+Once it's released, a pull request here moves the `?ref=` pins, and an e2e run checks it against
+real AWS. Each pin is written out in every `source`, because Terraform doesn't allow a variable
+there, so move them all together. Because the modules come from GitHub, `terraform init`
+(and `make testenv-check`) needs to reach github.com. The Azure templates don't use the modules
+yet.
+
+`testenv/bootstrap/aws` has `moved` blocks for the resources that moved into the module. The first
+`terraform plan` after you update it should show them moved, with nothing to add, change or
+destroy. If it would replace the role, stop: its ARN is stored in the repository variable
+`E2E_AWS_ROLE_ARN`.
+
 ## Terraform state
 
 None of the templates configure a backend, so Terraform keeps its state in a local
@@ -367,7 +389,8 @@ gone.
 
 ## Using the templates for your own environments
 
-The templates are deliberately small: one of everything, public subnets, no load balancers or
+For AWS, start from the [terraform-nexus modules](#where-the-terraform-comes-from) rather than
+copying the templates. The templates are deliberately small: one of everything, public subnets, no load balancers or
 autoscaling. They show what `bh release` expects of a target:
 
 - **ECS:** a service with the deployment circuit breaker on, so `bh` sees failed rollouts at once

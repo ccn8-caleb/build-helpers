@@ -17,57 +17,23 @@ provider "aws" {
   }
 }
 
-data "aws_availability_zones" "available" {
-  state = "available"
-}
-
 data "aws_caller_identity" "current" {}
 
-locals {
-  # Two zones: EKS requires subnets in at least two.
-  azs = slice(data.aws_availability_zones.available.names, 0, 2)
-}
+# The network, ECS and EKS come from terraform-nexus's modules, pinned to a
+# release (docs/guides/reference-environments.md#where-the-terraform-comes-from).
+# What's only for bh's tests stays here: the registry, the app and its
+# pre-environment, and the names the e2e role's permissions expect.
 
-# A small VPC with public subnets only. Tasks and nodes get public IPs to
-# reach ECR, so there's no NAT gateway to pay for. Nothing listens publicly:
-# the security groups allow no inbound traffic from the internet.
-resource "aws_vpc" "this" {
-  cidr_block           = "10.42.0.0/16"
-  enable_dns_support   = true
-  enable_dns_hostnames = true
-  tags                 = { Name = var.name }
-}
-
-resource "aws_internet_gateway" "this" {
-  vpc_id = aws_vpc.this.id
-  tags   = { Name = var.name }
-}
-
-resource "aws_subnet" "public" {
-  count                   = length(local.azs)
-  vpc_id                  = aws_vpc.this.id
-  availability_zone       = local.azs[count.index]
-  cidr_block              = cidrsubnet(aws_vpc.this.cidr_block, 8, count.index)
-  map_public_ip_on_launch = true
-  tags = {
-    Name                     = "${var.name}-public-${local.azs[count.index]}"
-    "kubernetes.io/role/elb" = "1"
-  }
-}
-
-resource "aws_route_table" "public" {
-  vpc_id = aws_vpc.this.id
-  route {
-    cidr_block = "0.0.0.0/0"
-    gateway_id = aws_internet_gateway.this.id
-  }
-  tags = { Name = "${var.name}-public" }
-}
-
-resource "aws_route_table_association" "public" {
-  count          = length(aws_subnet.public)
-  subnet_id      = aws_subnet.public[count.index].id
-  route_table_id = aws_route_table.public.id
+# A small VPC with public subnets in two zones (EKS needs two). Tasks and
+# nodes get public IPs to reach ECR, so there's no NAT gateway to pay for.
+# Nothing listens publicly: the security groups allow no inbound traffic
+# from the internet.
+module "network" {
+  source      = "git::https://github.com/ccn8-caleb/terraform-nexus.git//modules/aws/network-public?ref=v0.1.0"
+  name        = var.name
+  cidr_block  = "10.42.0.0/16"
+  az_count    = 2
+  subnet_tags = { "kubernetes.io/role/elb" = "1" }
 }
 
 # The registry bh release push pushes to. force_delete lets destroy remove
