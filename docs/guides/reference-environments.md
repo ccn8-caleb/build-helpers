@@ -1,14 +1,19 @@
 # Reference environments and real-cloud tests
 
-`testenv/` holds Terraform templates for small, short-lived environments on AWS and Azure, with
-every deploy target `bh release` supports. An end-to-end test runs real releases against them. Use
-it to check a change to `bh` against the real clouds before releasing it, or as a starting point
-for your own environments.
+Small, short-lived environments on AWS and Azure, with every deploy target `bh release` supports,
+and an end-to-end test that runs real releases against them. Use it to check a change to `bh`
+against the real clouds before releasing it.
 
-| Cloud | Template | Creates |
+The environments' Terraform lives in
+[terraform-nexus](https://github.com/ccn8-caleb/terraform-nexus), under `environments/bh-e2e`,
+which holds the concatn8 projects' reference Terraform. This repository holds the mechanism: the
+Makefile fetches terraform-nexus at one pinned commit and runs `terraform apply`, the tests,
+`terraform destroy` and the clean-up (see [Where the Terraform comes from](#where-the-terraform-comes-from)).
+
+| Cloud | Environment (in terraform-nexus) | Creates |
 | --- | --- | --- |
-| AWS | `testenv/aws` | A VPC with public subnets, an ECR repository, an **ECS** Fargate cluster with a service (1 task) and its pre-environment (0 tasks), and an **EKS** cluster with one node |
-| Azure | `testenv/azure` | A resource group, an Azure Container Registry, a **Container Apps** environment with an app (1 replica) and its pre-environment (scaled to zero), and an **AKS** cluster with one node and Microsoft Entra ID sign-in |
+| AWS | `environments/bh-e2e/aws` | A VPC with public subnets, an ECR repository, an **ECS** Fargate cluster with a service (1 task) and its pre-environment (0 tasks), and an **EKS** cluster with one node |
+| Azure | `environments/bh-e2e/azure` | A resource group, an Azure Container Registry, a **Container Apps** environment with an app (1 replica) and its pre-environment (scaled to zero), and an **AKS** cluster with one node and Microsoft Entra ID sign-in |
 
 The Kubernetes side (a `bh-e2e` namespace with a deployment and its pre-environment) is the same
 manifest on both clusters, `testenv/k8s/app.yaml`. The test applies it after fetching the cluster's
@@ -102,8 +107,8 @@ identity) can assume them. To run locally with those narrower rights, use
 [credentials from OpenBao](#local-credentials-from-openbao).
 
 ```sh
-make e2e-aws       # create testenv/aws, run the tests, destroy it
-make e2e-azure     # the same for testenv/azure
+make e2e-aws       # create the AWS environment, run the tests, destroy it
+make e2e-azure     # the same on Azure
 ```
 
 `make e2e-<cloud>` always destroys the environment at the end, even when the tests fail, and says
@@ -111,7 +116,7 @@ so loudly if destroying fails.
 
 **Stopping a run with Ctrl-C skips the destroy step,** because it stops `make` as well. The
 environment keeps running (and costing money) until you destroy it. The Terraform state is still
-in `testenv/<cloud>/`, so this is enough:
+in the fetched checkout (`testenv/.nexus/environments/bh-e2e/<cloud>/`), so this is enough:
 
 ```sh
 make testenv-aws-down     # or testenv-azure-down
@@ -133,9 +138,9 @@ make e2e-aws-test         # run the tests; repeat as often as you like
 make testenv-aws-down     # destroy it
 ```
 
-Settings are Terraform variables (`variables.tf` in each template). Set them with `TF_VAR_…`, for
-example `TF_VAR_region=eu-west-1` or `TF_VAR_location=westeurope`. The Terraform state is a local
-file in the template's directory, ignored by git.
+Settings are Terraform variables (`variables.tf` in each environment). Set them with `TF_VAR_…`,
+for example `TF_VAR_region=eu-west-1` or `TF_VAR_location=westeurope`. The Terraform state is a
+local file in the fetched checkout, ignored by git.
 
 ### How long a run takes
 
@@ -243,7 +248,7 @@ in a file. OpenBao then **rotates** each one at once, so the key you piped in st
 only OpenBao knows the one in use:
 
 ```sh
-BH=~/projects/concatn8/build-helpers/testenv/bootstrap
+BH=~/projects/concatn8/terraform-nexus/environments/bh-e2e/bootstrap   # the clone from the GitHub Actions setup
 aws iam create-access-key --user-name "$(terraform -chdir=$BH/aws output -raw OPENBAO_AWS_USER)" \
   | go run ./cmd/baosetup -aws-root
 az ad app credential reset --id "$(terraform -chdir=$BH/azure output -raw OPENBAO_AZURE_APP_ID)" \
@@ -280,28 +285,38 @@ can use the cloud identities. You can add required reviewers so a run needs appr
 gh api -X PUT repos/ccn8-caleb/build-helpers/environments/e2e
 ```
 
-**2. AWS:** apply `testenv/bootstrap/aws` once, as an administrator. It creates the GitHub OIDC
+The bootstraps are in terraform-nexus too. Apply them from a clone of it, checked out at the
+Makefile's `NEXUS_REF`, not from `testenv/.nexus`: that checkout holds short-lived state, and its
+bootstrap state would be easy to lose.
+
+```sh
+git clone https://github.com/ccn8-caleb/terraform-nexus.git ~/projects/concatn8/terraform-nexus
+git -C ~/projects/concatn8/terraform-nexus checkout "$(sed -nE 's/^NEXUS_REF *\?= *//p' Makefile)"
+NX=~/projects/concatn8/terraform-nexus/environments/bh-e2e
+```
+
+**2. AWS:** apply `bootstrap/aws` once, as an administrator. It creates the GitHub OIDC
 provider (set `create_oidc_provider = false` if the account already has one) and a role that only
 jobs in the `e2e` environment can assume. The role can manage VPC, ECR, ECS, EKS and logs, and IAM
 only for roles named `bh-e2e-*`.
 
 ```sh
-terraform -chdir=testenv/bootstrap/aws init
-terraform -chdir=testenv/bootstrap/aws apply
-gh variable set E2E_AWS_ROLE_ARN --body "$(terraform -chdir=testenv/bootstrap/aws output -raw E2E_AWS_ROLE_ARN)"
+terraform -chdir=$NX/bootstrap/aws init
+terraform -chdir=$NX/bootstrap/aws apply
+gh variable set E2E_AWS_ROLE_ARN --body "$(terraform -chdir=$NX/bootstrap/aws output -raw E2E_AWS_ROLE_ARN)"
 ```
 
-**3. Azure:** apply `testenv/bootstrap/azure` once, signed in as someone who can create app
+**3. Azure:** apply `bootstrap/azure` once, signed in as someone who can create app
 registrations and assign roles on the subscription. It creates an app registration with a
 federated credential for the `e2e` environment. The app gets Contributor on the subscription, plus
 the right to assign **only** `AcrPull` and `Azure Kubernetes Service RBAC Cluster Admin`, enforced
 by a condition on the role assignment, so it can't grant anyone anything else.
 
 ```sh
-terraform -chdir=testenv/bootstrap/azure init
-terraform -chdir=testenv/bootstrap/azure apply
+terraform -chdir=$NX/bootstrap/azure init
+terraform -chdir=$NX/bootstrap/azure apply
 for v in E2E_AZURE_CLIENT_ID E2E_AZURE_TENANT_ID E2E_AZURE_SUBSCRIPTION_ID; do
-  gh variable set $v --body "$(terraform -chdir=testenv/bootstrap/azure output -raw $v)"
+  gh variable set $v --body "$(terraform -chdir=$NX/bootstrap/azure output -raw $v)"
 done
 ```
 
@@ -311,16 +326,33 @@ Optional repository variables: `E2E_AWS_REGION` (default `us-east-1`) and `E2E_A
 The bootstrap state stays wherever you applied it. Keep it, since it's how you'd change or remove
 the identities later (see [Terraform state](#terraform-state)).
 
+## Where the Terraform comes from
+
+The environments are in [terraform-nexus](https://github.com/ccn8-caleb/terraform-nexus)
+(`environments/bh-e2e`). The AWS ones are built from its `modules/aws`; the Azure ones are
+self-contained for now. terraform-nexus checks them on every change (format, validate, and
+plan-only tests with mock providers), but only these e2e runs apply them to real clouds.
+
+`make testenv-fetch`, which every `testenv-*` target runs first, checks out the commit in the
+Makefile's `NEXUS_REF` into `testenv/.nexus` (its own git repository, ignored here). It only reaches
+the network when that commit isn't checked out yet. `make testenv-check`, in CI, validates the
+fetched environments, so a pin that doesn't fetch or validate fails before any run.
+
+**Taking a change from terraform-nexus:** once it's merged there, move `NEXUS_REF` to the new commit
+in a pull request of its own, and run `make e2e-aws` and `make e2e-azure` on that branch. Read
+terraform-nexus's commits since the old pin: they say what changed, including anything that
+replaces a resource. Don't move the pin while an environment is up: destroy it first.
+
 ## Terraform state
 
-None of the templates configure a backend, so Terraform keeps its state in a local
-`terraform.tfstate` in the template's directory. `testenv/.gitignore` keeps it out of git.
+None of the environments configure a backend, so Terraform keeps its state in a local
+`terraform.tfstate` in the directory it runs in.
 
-| Templates | Where the state lives | Why that's enough |
+| Environments | Where the state lives | Why that's enough |
 | --- | --- | --- |
-| `testenv/aws`, `testenv/azure`, run from your machine | The template's directory, for one run | The environment only exists for the run. If the state is lost, the resources can still be found by their `bh-e2e` tag (see [If an environment is left behind](#if-an-environment-is-left-behind)). |
+| `aws`, `azure`, run from your machine | The fetched checkout (`testenv/.nexus/environments/bh-e2e/<cloud>`), for one run | The environment only exists for the run. If the state is lost, the resources can still be found by their `bh-e2e` tag (see [If an environment is left behind](#if-an-environment-is-left-behind)). |
 | The same, run from GitHub Actions | The runner's disk, gone when the job ends | The destroy step runs on the same runner, even after a failure. Only a runner lost mid-run leaves anything behind. |
-| `testenv/bootstrap/aws`, `testenv/bootstrap/azure` | Wherever you applied them | **Not short-lived.** These identities stay, and the state is how you'd change or remove them. |
+| `bootstrap/aws`, `bootstrap/azure` | Your terraform-nexus clone, where you applied them | **Not short-lived.** These identities stay, and the state is how you'd change or remove them. |
 
 A remote backend isn't worth it for the test environments: it would add a bucket or storage
 account to create and lock for state that lives about half an hour.
@@ -329,7 +361,7 @@ The bootstrap state is different. Keep it backed up, for example in a password m
 OpenBao's KV store under the project's own path (`secret/kintsugi/build-helpers/…`). Losing it
 doesn't remove the identities: you'd have to `terraform import` them or delete them by hand. If
 the bootstrap ends up applied for good (for the GitHub workflow), the next step would be a remote
-backend for the two bootstrap templates: an S3 bucket for AWS and a storage container for Azure.
+backend for the two bootstraps: an S3 bucket for AWS and a storage container for Azure.
 
 State files hold account and subscription IDs, resource IDs and outputs. They shouldn't hold
 credentials: AKS has local accounts turned off, the registry's admin user is off, and OpenBao's
@@ -357,7 +389,7 @@ doesn't know about. `make testenv-aws-down` deletes them all after destroying, b
 run they're still there (they cost nothing). Delete them with:
 
 ```sh
-testenv/aws/delete-task-definitions.sh us-east-1 bh-e2e-app   # your E2E_AWS_REGION, if you changed it
+testenv/delete-task-definitions.sh us-east-1 bh-e2e-app   # your E2E_AWS_REGION, if you changed it
 ```
 
 **Deleted resources stay in the tag search for a while.** Right after a destroy, the tag search above
@@ -365,18 +397,19 @@ can still list the ECS cluster and services. Check their status
 (`aws ecs describe-clusters --clusters bh-e2e`) before deleting anything: `INACTIVE` means they're
 gone.
 
-## Using the templates for your own environments
+## Using the environments for your own
 
-The templates are deliberately small: one of everything, public subnets, no load balancers or
+Start from terraform-nexus: its `modules/aws` are the reusable pieces, and `environments/bh-e2e`
+shows them put together. The environments are deliberately small: one of everything, public subnets, no load balancers or
 autoscaling. They show what `bh release` expects of a target:
 
 - **ECS:** a service with the deployment circuit breaker on, so `bh` sees failed rollouts at once
   (`deployment_circuit_breaker`). Terraform ignores the service's task definition and desired
   count, which `bh` changes.
 - **Container Apps:** single-revision mode, ingress (which gives revisions a health signal), and a
-  registry identity instead of passwords. Terraform ignores the template, which `bh` changes.
+  registry identity instead of passwords. Terraform ignores the app's template, which `bh` changes.
 - **AKS and EKS:** whoever runs the pipeline needs to be able to change deployments in the
   namespace. On AKS with Entra ID, jobs need `kubelogin`.
 
-Each template also outputs the [pipeline variables](../helpers/release.md#pipeline-variables) for
+Each environment also outputs the [pipeline variables](../helpers/release.md#pipeline-variables) for
 its environment, so `terraform output` shows what to set in your pipeline.

@@ -5,7 +5,7 @@ TF      ?= terraform
 # rollouts, so they get a long timeout.
 E2E_TIMEOUT ?= 150m
 
-.PHONY: build test vet fmt check cover install clean docs docs-export testenv-check
+.PHONY: build test vet fmt check cover install clean docs docs-export testenv-check testenv-fetch
 
 build:
 	$(GO) build -trimpath -ldflags "-s -w" -o $(BIN) ./cmd/bh
@@ -38,37 +38,59 @@ docs-export:
 clean:
 	rm -rf bin _site cover.out
 
-# Reference environments (testenv/, docs/guides/reference-environments.md).
-# testenv-check needs terraform but no cloud access; the rest need a cloud
-# sign-in and create real, billed resources.
+# Reference environments (docs/guides/reference-environments.md). Their
+# Terraform lives in terraform-nexus (environments/bh-e2e); testenv-fetch
+# checks out NEXUS_REF into testenv/.nexus (ignored by git) and the targets
+# run terraform there. A run's state stays in that checkout, so don't delete
+# it while an environment is up.
+# testenv-check needs terraform and github.com but no cloud access; the rest
+# need a cloud sign-in and create real, billed resources.
 
-testenv-check:
-	$(GO) run ./cmd/bh tf fmt-check testenv
-	$(GO) run ./cmd/bh tf validate-all testenv
+NEXUS_REPO ?= https://github.com/ccn8-caleb/terraform-nexus.git
+# The terraform-nexus commit the e2e environments come from. Move it in a
+# pull request of its own, and run the e2e tests on it.
+NEXUS_REF  ?= e20fba554656803fbd3d4d4d066e6282b71121b4
+NEXUS_DIR  := testenv/.nexus
+ENVS       := $(NEXUS_DIR)/environments/bh-e2e
+
+# A repository of its own (git init), never the build-helpers one around it.
+# Skips the network when NEXUS_REF is already checked out.
+testenv-fetch:
+	@test -d $(NEXUS_DIR)/.git || git init -q $(NEXUS_DIR)
+	@if [ "$$(git -C $(NEXUS_DIR) rev-parse -q --verify HEAD 2>/dev/null)" != "$(NEXUS_REF)" ]; then \
+	  echo "Fetching terraform-nexus $(NEXUS_REF)"; \
+	  git -C $(NEXUS_DIR) fetch -q --depth 1 $(NEXUS_REPO) $(NEXUS_REF) && \
+	  git -C $(NEXUS_DIR) checkout -q --detach FETCH_HEAD; \
+	fi
+
+# terraform-nexus's own CI checks formatting and runs the tests; this checks
+# the pinned commit fetches and validates, and that the e2e tests compile.
+testenv-check: testenv-fetch
+	$(GO) run ./cmd/bh tf validate-all $(ENVS)
 	$(GO) vet -tags e2e ./testenv/e2e
 
 # make testenv-aws-up / testenv-azure-up: create an environment.
-testenv-%-up:
-	$(TF) -chdir=testenv/$* init -input=false
-	$(TF) -chdir=testenv/$* apply -input=false -auto-approve
+testenv-%-up: testenv-fetch
+	$(TF) -chdir=$(ENVS)/$* init -input=false
+	$(TF) -chdir=$(ENVS)/$* apply -input=false -auto-approve
 
 # make testenv-aws-down / testenv-azure-down: destroy it.
 # On AWS, also delete the task definition revisions bh registered, which
 # terraform doesn't know about. The family and region are read before the
 # destroy removes the outputs.
-testenv-aws-down:
-	$(TF) -chdir=testenv/aws init -input=false
-	@family=$$($(TF) -chdir=testenv/aws output -raw ecs_task_family 2>/dev/null || true); \
-	region=$$($(TF) -chdir=testenv/aws output -raw region 2>/dev/null || true); \
-	$(TF) -chdir=testenv/aws destroy -input=false -auto-approve || exit 1; \
+testenv-aws-down: testenv-fetch
+	$(TF) -chdir=$(ENVS)/aws init -input=false
+	@family=$$($(TF) -chdir=$(ENVS)/aws output -raw ecs_task_family 2>/dev/null || true); \
+	region=$$($(TF) -chdir=$(ENVS)/aws output -raw region 2>/dev/null || true); \
+	$(TF) -chdir=$(ENVS)/aws destroy -input=false -auto-approve || exit 1; \
 	if [ -n "$$family" ] && [ -n "$$region" ]; then \
-	  testenv/aws/delete-task-definitions.sh "$$region" "$$family" || \
-	  { echo "Task definitions left behind. Run: testenv/aws/delete-task-definitions.sh $$region $$family"; exit 1; }; \
+	  testenv/delete-task-definitions.sh "$$region" "$$family" || \
+	  { echo "Task definitions left behind. Run: testenv/delete-task-definitions.sh $$region $$family"; exit 1; }; \
 	fi
 
-testenv-%-down:
-	$(TF) -chdir=testenv/$* init -input=false
-	$(TF) -chdir=testenv/$* destroy -input=false -auto-approve
+testenv-%-down: testenv-fetch
+	$(TF) -chdir=$(ENVS)/$* init -input=false
+	$(TF) -chdir=$(ENVS)/$* destroy -input=false -auto-approve
 
 # make e2e-aws-test / e2e-azure-test: run the tests against an environment
 # that's already up.

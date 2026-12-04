@@ -1,11 +1,12 @@
 # End-to-end tests against real clouds: create a reference environment
-# (testenv/aws or testenv/azure), run bh release against every deploy
+# (terraform-nexus's environments/bh-e2e/aws or azure, at the commit the
+# Makefile pins), run bh release against every deploy
 # target in it, and always destroy it. Started by hand only, because it
 # creates billed resources and takes 30-60 minutes.
 #
 # Cloud access is through OIDC, with no stored secrets: the jobs run in the
-# "e2e" environment, which the one-time bootstrap (testenv/bootstrap/)
-# trusts. Setup: docs/guides/reference-environments.md#running-from-github-actions
+# "e2e" environment, which the one-time bootstrap
+# (terraform-nexus's environments/bh-e2e/bootstrap/) trusts. Setup: docs/guides/reference-environments.md#running-from-github-actions
 name: End-to-end tests (real clouds)
 
 on:
