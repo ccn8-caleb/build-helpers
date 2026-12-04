@@ -59,9 +59,9 @@ jobs:
       # The full suite with coverage; fails below tools/coverage-floor.
       - name: Test
         run: tools/coverage.sh
-      # The reference environments (testenv/): terraform fmt and validate on
-      # every template, checked with bh's own tf helpers, and a compile check
-      # of the e2e tests. No cloud access: the e2e runs are in e2e.yml.
+      # The reference environments: fetch infra-nexus at the pinned
+      # commit and validate them with bh's own tf helpers, and a compile
+      # check of the e2e tests. No cloud access: the e2e runs are in e2e.yml.
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:

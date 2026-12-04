@@ -5,3 +5,7 @@
 *.tfstate.*
 *.tfplan
 crash.log
+
+# infra-nexus checkout the Makefile fetches (testenv-fetch), with the
+# state of the environments run from it.
+.nexus/

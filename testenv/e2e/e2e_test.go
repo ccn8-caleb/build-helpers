@@ -53,14 +53,18 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// envDir is where the Makefile checks out infra-nexus's e2e
+// environments (testenv-fetch), relative to this package.
+const envDir = "../.nexus/environments/bh-e2e/"
+
 // outputs reads an environment's `terraform output -json` as strings;
 // disabled parts are null and come back as "". It skips the test if the
 // environment hasn't been applied.
 func outputs(t *testing.T, env string) map[string]string {
 	t.Helper()
-	out, err := exec.Command("terraform", "-chdir=../"+env, "output", "-json").Output()
+	out, err := exec.Command("terraform", "-chdir="+envDir+env, "output", "-json").Output()
 	if err != nil {
-		t.Skipf("no terraform outputs for testenv/%s (apply it first: make testenv-%s-up): %v", env, env, err)
+		t.Skipf("no terraform outputs for the %s environment (apply it first: make testenv-%s-up): %v", env, env, err)
 	}
 	var raw map[string]struct {
 		Value any `json:"value"`
@@ -69,7 +73,7 @@ func outputs(t *testing.T, env string) map[string]string {
 		t.Fatal(err)
 	}
 	if len(raw) == 0 {
-		t.Skipf("testenv/%s has no outputs; apply it first: make testenv-%s-up", env, env)
+		t.Skipf("the %s environment has no outputs; apply it first: make testenv-%s-up", env, env)
 	}
 	vals := map[string]string{}
 	for k, v := range raw {
