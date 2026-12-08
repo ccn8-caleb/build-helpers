@@ -8,6 +8,18 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.13] — 2026-12-08 — Validate manifests and Kustomize output against the Kubernetes schemas
+
+A new `bh k8s validate` checks manifests against the Kubernetes API schemas with kubeconform: it renders Kustomize directories first, pins the schemas to a Kubernetes version, and lists every invalid directory.
+
+### Added
+
+- **`bh k8s validate [FILE|DIR...]`:** validates manifests against the Kubernetes API schemas with
+  `kubeconform -strict`. Kustomize directories are rendered with `kubectl kustomize` first, and
+  other `.yaml` files are checked as they are. `--kubernetes-version` pins the schemas,
+  `--schema-location` and `--ignore-missing-schemas` handle custom resources. Every failure is
+  listed, and finding no manifests fails.
+
 ## [0.1.12] — 2026-12-08 — Run every directory's Terraform tests
 
 A new `bh tf test-all` runs `terraform test` in every directory under a root that has Terraform tests, lists every directory that fails, and fails when it finds no tests at all.
