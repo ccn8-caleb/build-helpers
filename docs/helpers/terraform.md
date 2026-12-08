@@ -103,7 +103,62 @@ bh terraform test-all: tests failed in 1 of 6 directories:
 passing line: `==> modules/aws/eks: ok (3 passed)`. `-v` prints everything as it happens.
 
 It exits `0` when every directory's tests pass, `1` when any fail or none are found, and `2` on
-bad usage.
+bad usage. A directory without tests is skipped here: [coverage](#measure-test-coverage) is the
+check that fails on it.
+
+## Measure test coverage
+
+Terraform has no coverage tool, so
+[`bh terraform coverage [ROOT...]`](/reference/bh/terraform/coverage/) measures the two things
+that can be counted from the configuration and test files:
+
+- **Directory coverage:** every directory with `.tf` files has tests.
+- **Validation coverage:** every `validation` rule on a variable has a test run that triggers it.
+  Rejecting bad input at plan time, before it fails late in the cloud, is much of what plan-only
+  tests are for, so each rule should be shown to work.
+
+```sh
+bh tf coverage modules environments
+```
+
+From infra-nexus, before its Azure environments had tests:
+
+```text
+==> modules/aws/ecs-fargate: ok (3 runs, 2 of 2 validation rules)
+==> modules/aws/eks: ok (3 runs, 2 of 2 validation rules)
+==> modules/aws/github-oidc-role: FAILED (4 runs, 1 of 2 validation rules)
+    var.max_session_duration: 1 validation rule, 0 runs expecting it to fail
+==> modules/aws/network-public: ok (4 runs, 2 of 2 validation rules)
+==> environments/bh-e2e/aws: ok (2 runs)
+==> environments/bh-e2e/azure: FAILED (0 runs)
+    no tests: add tests/*.tftest.hcl
+==> environments/bh-e2e/bootstrap/aws: ok (1 run)
+==> environments/bh-e2e/bootstrap/azure: FAILED (0 runs, 0 of 1 validation rules)
+    no tests: add tests/*.tftest.hcl
+    var.openbao_graph_permission: 1 validation rule, 0 runs expecting it to fail
+coverage: 6 of 8 directories tested, 7 of 9 validation rules tested
+bh terraform coverage: 4 gaps in coverage
+```
+
+**How it works**
+
+1. **Discovery:** the same walk as [validate-all](#validate-every-module), under each `ROOT`
+   (default `.`).
+2. **Directory coverage:** a directory is tested when it has a `*.tftest.hcl` file next to its
+   `.tf` files or in its `tests` folder, where `terraform test` looks by default.
+3. **Validation coverage:** it reads each `variable` block's `validation` blocks, and each test
+   `run` block's `expect_failures`. A variable with *n* rules needs *n* runs that name it
+   (`expect_failures = [var.name]`), since `expect_failures` names the variable, not the rule. A run
+   that names a variable twice counts once.
+4. **Every gap is listed,** under its directory, then the totals, and any gap fails the command.
+
+It reads files only: no terraform, providers or network. It doesn't run the tests (that's
+[test-all](#run-every-directorys-tests)), and it doesn't measure what they assert about each
+resource. It skips `.tf.json` and `.tftest.json` files, and `check` blocks and resource
+`precondition`s, which `expect_failures` can also name.
+
+It exits `0` with no gaps, `1` with any gap, no Terraform directories, or a file it can't parse,
+and `2` on bad usage.
 
 ## Plan summaries
 

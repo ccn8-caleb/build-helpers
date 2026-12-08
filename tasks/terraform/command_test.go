@@ -240,3 +240,38 @@ func TestPlanSummaryErrors(t *testing.T) {
 		t.Errorf("non-plan JSON: exit %d, want 1", r.Code)
 	}
 }
+
+func TestCoverage(t *testing.T) {
+	root := files(t,
+		"modules/net/main.tf="+variablesTF,
+		"modules/net/tests/net.tftest.hcl=run \"bad\" {\n  expect_failures = [var.name, var.size]\n}\nrun \"long\" {\n  expect_failures = [var.name]\n}\n",
+		"envs/dev/main.tf=module \"net\" {\n  source = \"../../modules/net\"\n}\n",
+	)
+	env := clitest.New(t)
+
+	// Every gap is reported, then the command fails.
+	r := env.Run(Command(), "tf", "coverage", filepath.Join(root, "modules"), filepath.Join(root, "envs"))
+	env.Expect(r, 1)
+	for _, want := range []string{
+		"==> " + filepath.Join(root, "modules/net") + ": ok (2 runs, 3 of 3 validation rules)\n",
+		"==> " + filepath.Join(root, "envs/dev") + ": FAILED (0 runs)\n    no tests: add tests/*.tftest.hcl\n",
+		"coverage: 1 of 2 directories tested, 3 of 3 validation rules tested\n",
+		"1 gap in coverage",
+	} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+		}
+	}
+
+	env.Expect(env.Run(Command(), "tf", "coverage", filepath.Join(root, "modules")), 0)
+
+	r = env.Run(Command(), "tf", "coverage", filepath.Join(root, "modules/net/tests"))
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "no Terraform directories") {
+		t.Errorf("no directories: %s", r.Stderr)
+	}
+	env.Expect(env.Run(Command(), "tf", "coverage", filepath.Join(root, "missing")), 1)
+
+	bad := files(t, "main.tf=variable {")
+	env.Expect(env.Run(Command(), "tf", "coverage", bad), 1)
+}
