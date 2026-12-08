@@ -39,18 +39,24 @@ func TestFmtCheck(t *testing.T) {
 	root := tree(t, "main.tf")
 	env := clitest.New(t)
 	env.On("terraform", clitest.Reply{Script: recordDir})
-	env.Expect(env.Run(Command(), "terraform", "fmt-check", root), 0)
+	r := env.Run(Command(), "terraform", "fmt-check", root)
+	env.Expect(r, 0)
 	env.MustCall("terraform", "fmt -check -recursive -diff")
 	if got := dirs(t, env); got != "fmt "+root+"\n" {
 		t.Errorf("ran in %q", got)
 	}
+	if r.Stderr != "==> "+root+": ok\n" {
+		t.Errorf("passing stderr: %q", r.Stderr)
+	}
 
 	env = clitest.New(t)
 	env.On("terraform", clitest.Reply{Exit: 3, Stdout: "main.tf\n"})
-	r := env.Run(Command(), "tf", "fmt-check", root)
+	r = env.Run(Command(), "tf", "fmt-check", root)
 	env.Expect(r, 1)
-	if !strings.Contains(r.Stderr, "run: terraform fmt -recursive "+root) {
-		t.Errorf("stderr:\n%s", r.Stderr)
+	for _, want := range []string{"==> " + root + ": FAILED\n", "    main.tf\n", "run: terraform fmt -recursive " + root} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+		}
 	}
 }
 
