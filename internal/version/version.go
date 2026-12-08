@@ -15,7 +15,7 @@ import (
 )
 
 // Version is the current release.
-const Version = "0.1.10"
+const Version = "0.1.11"
 
 // Stage marks the release's maturity. The 0.x series is alpha: commands,
 // flags and output may still change between releases. Clear it at 1.0.

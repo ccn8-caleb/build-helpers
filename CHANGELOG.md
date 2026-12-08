@@ -8,6 +8,31 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.11] — 2026-12-08 — Run Jobs to completion; test environments from infra-nexus
+
+A new `bh k8s job-run` runs a Kubernetes Job from a manifest and waits until it completes or fails, with the failed pods' exit codes and logs. The real-cloud test environments now come from infra-nexus, and release pull requests show what was prepared.
+
+### Added
+
+- **`bh k8s job-run FILE`:** creates the Job in a manifest and waits until it completes or fails,
+  for smoke tests and migrations. Unlike `kubectl wait`, it fails as soon as the Job fails, prints
+  each failed pod's exit codes and the failed pods' last log lines, and with `--fail-fast` stops at
+  a pod that can't pull its image. A fixed-name Job replaces the previous run; the succeeded pod's
+  logs go to stdout.
+
+### Changed
+
+- **Release pull requests show what was prepared.** Each time the Prepare release workflow writes
+  or grows the changelog entry, it comments on the release pull request with the entry and the
+  change files it took. Change files merged after the release was prepared still join it, but now
+  as a "Release x.y.z grew" comment, so a release can't silently ship more than was reviewed.
+- **The reference environments' Terraform moved to infra-nexus.** `testenv/` no longer holds
+  Terraform: `make testenv-*` and `make e2e-*` fetch infra-nexus's `environments/bh-e2e` at the
+  commit pinned in the Makefile (`NEXUS_REF`) into `testenv/.nexus`, and run it there. The
+  environments create the same resources with the same names. The bootstraps are applied from an
+  infra-nexus clone; existing bootstrap state has to be copied there first (see the
+  reference environments guide). `delete-task-definitions.sh` moved to `testenv/`.
+
 ## [0.1.10] — 2026-12-03 — Every command tested; releases from change files
 
 Every command is now tested end to end, and releases are prepared from change files: a new
