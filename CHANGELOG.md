@@ -8,6 +8,18 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.14] — 2026-12-08 — Print a line per directory in multi-directory commands
+
+bh tf validate-all, bh tf test-all and bh k8s validate print one line per directory when it passes, with the tool's own count, and a failing directory's full output. -v streams everything as before, and in GitHub Actions each passing directory's output is kept in a collapsed log group.
+
+### Changed
+
+- **`bh tf validate-all`, `bh tf test-all` and `bh k8s validate` print a line per directory.** A
+  passing directory is `==> modules/aws/eks: ok (3 passed)` instead of all of terraform's or
+  kubeconform's output; a failing one still shows its full output, indented under
+  `==> ...: FAILED`. `-v` (`--verbose`) prints everything as it happens, as before. In GitHub
+  Actions, each passing directory's output is kept in a collapsed log group.
+
 ## [0.1.13] — 2026-12-08 — Validate manifests and Kustomize output against the Kubernetes schemas
 
 A new `bh k8s validate` checks manifests against the Kubernetes API schemas with kubeconform: it renders Kustomize directories first, pins the schemas to a Kubernetes version, and lists every invalid directory.
