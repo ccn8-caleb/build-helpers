@@ -2,7 +2,8 @@
 
 `bh kubernetes` (alias `k8s`) deploys new images and waits until they're running, with the reasons
 when they aren't, scales deployments, fetches AKS and EKS credentials, gates on rollouts started
-elsewhere, runs Jobs to completion, and catches unpinned container images before they ship. Source: `tasks/kubernetes/`.
+elsewhere, runs Jobs to completion, and catches unpinned container images and invalid manifests
+before they ship. Source: `tasks/kubernetes/`.
 
 ## Deploy an image
 
@@ -232,3 +233,46 @@ k8s/deploy.yaml:7: busybox: no tag (defaults to :latest)
 k8s/deploy.yaml:12: envoyproxy/envoy:latest: uses :latest
 bh kubernetes image-lint: 2 image problem(s) in 4 file(s) scanned
 ```
+
+## Validate manifests
+
+[`bh kubernetes validate [FILE|DIR...]`](/reference/bh/kubernetes/validate/) checks manifests
+against the Kubernetes API schemas with [kubeconform](https://github.com/yannh/kubeconform), so a
+misspelt or misplaced field fails in the pipeline instead of at `kubectl apply`, or worse, gets
+silently dropped. It needs `kubectl` and `kubeconform` on the `PATH`; no cluster is needed.
+
+```sh
+bh k8s validate --kubernetes-version 1.35.0 k8s/
+bh k8s validate overlays/prod tests/smoke.yaml
+```
+
+**How it works**
+
+- **Discovery** walks the paths (default `.`), skipping hidden directories:
+  - A directory with a `kustomization.yaml` (or `kustomization.yml`, `Kustomization`) is rendered
+    with `kubectl kustomize`, and the rendered output is validated. Its own files aren't
+    validated one by one: patches aren't whole objects, so they'd fail. Its subdirectories are
+    still walked, so a base and its overlays are each rendered.
+  - Every other `.yaml` or `.yml` file is validated as it is. Point the command at manifests
+    only: other YAML (a kind cluster config, CI files) fails for lack of a schema.
+- **Strict:** `kubeconform -strict`, so unknown fields are errors, not ignored.
+- **Version:** `--kubernetes-version` picks the schemas. Pin it to your clusters' version: without
+  it, kubeconform uses the newest schemas, which may accept fields your clusters don't have.
+- **Custom resources** have no schema in the default location. Add theirs with
+  `--schema-location` (repeatable, in kubeconform's syntax; the default location is kept), or
+  skip them with `--ignore-missing-schemas`.
+- **Keeps going after failures,** then lists them. A Kustomize directory that doesn't render
+  counts as a failure. Finding no manifests at all is a failure too:
+
+```text
+==> apps/podinfo (kustomize)
+stdin - Deployment podinfo is invalid: problem validating schema. Check JSON formatting: jsonschema validation failed with '…/v1.35.8-standalone-strict/deployment-apps-v1.json#' - at '/spec/template/spec/containers/0': additional properties 'imagePullPolice' not allowed
+Summary: 4 resources found parsing stdin - Valid: 3, Invalid: 1, Errors: 0, Skipped: 0
+bh kubernetes validate: 1 of 1 checks failed:
+  apps/podinfo
+```
+
+Rendered output is read from stdin, so kubeconform names it `stdin`; the `==>` line above it says
+which directory it came from.
+
+It exits `0` when everything is valid and `1` otherwise.

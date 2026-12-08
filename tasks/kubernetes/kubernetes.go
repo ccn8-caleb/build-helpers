@@ -34,6 +34,7 @@ func Command() *cobra.Command {
 		rolloutWaitCmd(),
 		jobRunCmd(),
 		imageLintCmd(),
+		validateCmd(),
 	)
 }
 
