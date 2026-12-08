@@ -38,7 +38,7 @@
 | **Tests** | 182 tests in 19 packages: **88% of statements**, 95% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 87%. [Details](#tests-and-coverage) |
 | **Real clouds** | `bh release` passes its five scenarios on Amazon ECS, Amazon EKS, Azure Kubernetes Service and Azure Container Apps, in environments the tests create and destroy. [Details](#real-cloud-tests) |
 | **Install** | `go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest` |
-| **Requires** | Go 1.22 or newer to install. Each group calls its tool's own CLI (`terraform`, `kubectl`, `docker`, `aws`, `az`) when you use it |
+| **Requires** | Go 1.26 or newer to install. Each group calls its tool's own CLI (`terraform`, `kubectl`, `docker`, `aws`, `az`) when you use it |
 
 ## Contents
 
@@ -73,7 +73,7 @@ code reference of every Go package. The same pages are readable as Markdown in [
 
 ### Getting started
 
-1. **Install it** (Go 1.22 or newer). `go install` puts `bh` in `$(go env GOPATH)/bin`, usually
+1. **Install it** (Go 1.26 or newer). `go install` puts `bh` in `$(go env GOPATH)/bin`, usually
    `~/go/bin`, so make sure that's on your `PATH`:
 
    ```sh
@@ -163,7 +163,7 @@ More: [Shell completion](docs/guides/shell-completion.md).
 
 ## Developing
 
-Go 1.22 with [Cobra](https://github.com/spf13/cobra) for the command line. Each group lives in
+Go 1.26 with [Cobra](https://github.com/spf13/cobra) for the command line. Each group lives in
 `tasks/<group>/` and calls external tools (`terraform`, `kubectl`, `aws`, `az`, `docker`) through
 one runner, so tests replace them with canned responses. The docs site is a small Go server in
 `cmd/docs` that renders `docs/`, the command reference from each command's help text, and the code

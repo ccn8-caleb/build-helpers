@@ -176,6 +176,9 @@ services.
 | --- | --- | --- |
 | `github.com/spf13/cobra` (+ `pflag`) | `bh` | Commands, GNU-style flags, help, completion |
 | `github.com/yuin/goldmark` | `cmd/docs` only | Markdown rendering for this site |
+| `github.com/hashicorp/hcl/v2` | `bh terraform coverage` | Reading `.tf` and `.tftest.hcl` files: Terraform's own parser |
 
-Everything else is the standard library. `go.mod` targets Go 1.22, so it builds with both the
-system Go 1.22 and Go 1.27.
+Everything else is the standard library. `go.mod` targets Go 1.26, the oldest Go release that
+still gets security fixes. CI installs Go from `go.mod`, so it builds with a patched toolchain;
+raise it when a release drops out of support or a dependency's fix needs it. Check dependencies
+with `govulncheck ./...` when adding or upgrading one.

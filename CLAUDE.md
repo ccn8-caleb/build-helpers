@@ -44,7 +44,9 @@ session can't read that repository, say so before starting.
   Don't tag by hand.
 - Details: `docs/development/releasing.md`.
 
-Go 1.27 lives at `/usr/local/go/bin`. `go.mod` targets 1.22, so don't use newer language or library features.
+Go 1.27 lives at `/usr/local/go/bin`. `go.mod` targets 1.26, the oldest Go release that still gets
+security fixes (CI builds with the `go.mod` version), so don't use newer language or library
+features. Move it up when a Go release drops out of support, or when a dependency's fix needs it.
 
 ## Keep the docs current
 
