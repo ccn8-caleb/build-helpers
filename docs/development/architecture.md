@@ -22,7 +22,7 @@ tasks/static/      bh static     (alias web)
 tasks/release/     bh release: push, deploy and cleanup, built from the groups above
 testenv/           reference environments (Terraform for AWS and Azure) and the real-cloud e2e tests
 docs/              hand-written pages for this site
-tools/             repository scripts (release-tag.sh: the release tag and version gate)
+tools/             repository scripts (coverage.sh: the tests with the coverage floor)
 ```
 
 Each directory under `tasks/` is one group of commands for one tool. New tools get a new
