@@ -111,6 +111,129 @@ func TestKubeconfigCommandEKS(t *testing.T) {
 	env.Expect(env.Run(Command(), "k8s", "kubeconfig", "-p", "aws", "--cluster", "eks1"), 1)
 }
 
+// jobFile writes a manifest for job-run to read. Its content doesn't
+// matter: the fake kubectl answers for it.
+func jobFile(t *testing.T, env *clitest.Env) string {
+	t.Helper()
+	f := filepath.Join(env.Dir(), "smoke.yaml")
+	if err := os.WriteFile(f, []byte("kind: Job\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+const (
+	smokeManifest = `{"kind":"Job","metadata":{"name":"smoke","namespace":"app"}}`
+	smokeCreated  = `{"kind":"Job","metadata":{"name":"smoke","namespace":"app","uid":"u-1"}}`
+)
+
+func TestJobRunCommand(t *testing.T) {
+	env := clitest.New(t)
+	f := jobFile(t, env)
+	env.On("kubectl", clitest.Reply{Stdout: smokeManifest}, "create --dry-run=client -f "+f)
+	env.On("kubectl", clitest.Reply{}, "delete job smoke --ignore-not-found --wait")
+	env.On("kubectl", clitest.Reply{Stdout: smokeCreated}, "create -f "+f)
+	env.On("kubectl", clitest.Reply{Stdout: `{"status":{"succeeded":1,"conditions":[{"type":"Complete","status":"True"}]}}`}, "get job smoke")
+	env.On("kubectl", clitest.Reply{Stdout: `{"items":[{"metadata":{"name":"smoke-a"},"status":{"phase":"Succeeded"}}]}`}, "get pods -l batch.kubernetes.io/controller-uid=u-1")
+	env.On("kubectl", clitest.Reply{Stdout: "OK /readyz\n"}, "logs smoke-a --all-containers")
+
+	r := env.Run(Command(), "k8s", "job-run", f, "--context", "kind")
+	env.Expect(r, 0)
+	if r.Stdout != "OK /readyz\n" {
+		t.Errorf("stdout = %q, want the pod's logs", r.Stdout)
+	}
+	if !strings.Contains(r.Stderr, "job/smoke: 0 active, 1/1 succeeded, 0 failed") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+	// The namespace comes from the manifest, since -n wasn't given.
+	env.MustCall("kubectl", "delete job smoke --ignore-not-found --wait -n app --context kind")
+	env.MustCall("kubectl", "get job smoke -n app --context kind -o json")
+}
+
+func TestJobRunCommandFails(t *testing.T) {
+	env := clitest.New(t)
+	f := jobFile(t, env)
+	env.On("kubectl", clitest.Reply{Stdout: smokeManifest}, "create --dry-run=client")
+	env.On("kubectl", clitest.Reply{}, "delete job smoke")
+	env.On("kubectl", clitest.Reply{Stdout: smokeCreated}, "create -f")
+	env.On("kubectl", clitest.Reply{Stdout: `{"status":{"failed":2,"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded","message":"Job has reached the specified backoff limit"}]}}`}, "get job smoke")
+	env.On("kubectl", clitest.Reply{Stdout: `{"items":[{"metadata":{"name":"smoke-a"},"status":{"phase":"Failed","containerStatuses":[{"name":"check","state":{"terminated":{"exitCode":1,"reason":"Error"}}}]}}]}`}, "get pods")
+	env.On("kubectl", clitest.Reply{Stdout: "connection refused\n"}, "logs smoke-a --all-containers --tail 30")
+
+	r := env.Run(Command(), "k8s", "job-run", f)
+	env.Expect(r, 1)
+	for _, want := range []string{"job/smoke: BackoffLimitExceeded", "Last logs of smoke-a", "connection refused"} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+		}
+	}
+	if r.Stdout != "" {
+		t.Errorf("stdout = %q on failure", r.Stdout)
+	}
+}
+
+func TestJobRunCommandFailsFast(t *testing.T) {
+	env := clitest.New(t)
+	f := jobFile(t, env)
+	env.On("kubectl", clitest.Reply{Stdout: `{"kind":"Job","metadata":{"generateName":"smoke-"}}`}, "create --dry-run=client")
+	env.On("kubectl", clitest.Reply{Stdout: `{"kind":"Job","metadata":{"name":"smoke-x7","uid":"u-2"}}`}, "create -f")
+	env.On("kubectl", clitest.Reply{Stdout: `{"status":{"active":1}}`}, "get job smoke-x7")
+	env.On("kubectl", clitest.Reply{Stdout: `{"items":[{"metadata":{"name":"smoke-x7-a"},"status":{"phase":"Pending","containerStatuses":[{"name":"check","state":{"waiting":{"reason":"ImagePullBackOff","message":"not found"}}},{"name":"side","state":{"terminated":{"exitCode":2,"reason":"Error"}}}]}}]}`}, "get pods -l batch.kubernetes.io/controller-uid=u-2")
+	env.On("kubectl", clitest.Reply{Exit: 1, Stderr: "container is waiting to start\n"}, "logs")
+
+	r := env.Run(Command(), "k8s", "job-run", "-n", "ci", f)
+	env.Expect(r, 1)
+	for _, want := range []string{"pod smoke-x7-a, container check: ImagePullBackOff: not found", "a pod is in ImagePullBackOff"} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+		}
+	}
+	// generateName: every run is a new Job, so nothing is deleted.
+	if c, ok := env.Called("kubectl", "delete"); ok {
+		t.Errorf("deleted with generateName: %s", c)
+	}
+}
+
+func TestJobRunCommandReportsFailedPods(t *testing.T) {
+	env := clitest.New(t)
+	f := jobFile(t, env)
+	env.On("kubectl", clitest.Reply{Stdout: smokeManifest}, "create --dry-run=client")
+	env.On("kubectl", clitest.Reply{}, "delete job smoke")
+	env.On("kubectl", clitest.Reply{Stdout: smokeCreated}, "create -f")
+	// A retry is running after a failed pod; --timeout ends the wait.
+	env.On("kubectl", clitest.Reply{Stdout: `{"status":{"active":1,"failed":1}}`}, "get job smoke")
+	env.On("kubectl", clitest.Reply{Stdout: `{"items":[{"metadata":{"name":"smoke-a"},"status":{"phase":"Failed","containerStatuses":[{"name":"check","state":{"terminated":{"exitCode":1,"reason":"Error"}}}]}}]}`}, "get pods")
+	env.On("kubectl", clitest.Reply{Stdout: "boom\n"}, "logs smoke-a")
+
+	r := env.Run(Command(), "k8s", "job-run", "--timeout", "1s", f)
+	env.Expect(r, 1)
+	for _, want := range []string{"pod smoke-a failed (container check: exit code 1, Error)", "gave up waiting", "boom"} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+		}
+	}
+}
+
+func TestJobRunCommandBadManifest(t *testing.T) {
+	env := clitest.New(t)
+	f := jobFile(t, env)
+	env.On("kubectl", clitest.Reply{Stdout: `{"kind":"Deployment","metadata":{"name":"api"}}`}, "create --dry-run=client")
+	r := env.Run(Command(), "k8s", "job-run", f)
+	env.Expect(r, 2)
+	if !strings.Contains(r.Stderr, "holds a Deployment, want a Job") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+	if c, ok := env.Called("kubectl", "create -f"); ok {
+		t.Errorf("created from a bad manifest: %s", c)
+	}
+
+	// kubectl can't read it (or reach the cluster): a failure, not usage.
+	env = clitest.New(t)
+	f = jobFile(t, env)
+	env.On("kubectl", clitest.Reply{Exit: 1, Stderr: "error: unable to recognize\n"})
+	env.Expect(env.Run(Command(), "k8s", "job-run", f), 1)
+}
+
 func TestRolloutWaitCommand(t *testing.T) {
 	env := clitest.New(t)
 	env.On("kubectl", clitest.Reply{Stdout: "deployment \"api\" successfully rolled out\n"}, "deploy/api")
@@ -172,6 +295,9 @@ func TestCommandUsage(t *testing.T) {
 		{"k8s", "kubeconfig", "-p", "gcp", "--cluster", "c"},
 		{"k8s", "rollout-wait"},
 		{"k8s", "rollout-wait", "api"},
+		{"k8s", "job-run"},
+		{"k8s", "job-run", "no-such-file.yaml"},
+		{"k8s", "job-run", "."},
 	} {
 		env := clitest.New(t)
 		if r := env.Run(Command(), args...); r.Code != 2 {
