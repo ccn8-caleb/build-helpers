@@ -193,6 +193,7 @@ type Pod struct {
 		} `json:"containers"`
 	} `json:"spec"`
 	Status struct {
+		Phase             string            `json:"phase"`
 		ContainerStatuses []ContainerStatus `json:"containerStatuses"`
 	} `json:"status"`
 }
@@ -206,6 +207,10 @@ type ContainerStatus struct {
 			Reason  string `json:"reason"`
 			Message string `json:"message"`
 		} `json:"waiting"`
+		Terminated *struct {
+			ExitCode int    `json:"exitCode"`
+			Reason   string `json:"reason"`
+		} `json:"terminated"`
 	} `json:"state"`
 	LastState struct {
 		Terminated *struct {
@@ -256,22 +261,29 @@ func PodProblems(pods []Pod, container, image string) []Problem {
 				ours = true
 			}
 		}
-		if !ours {
+		if ours {
+			out = append(out, podProblems(p)...)
+		}
+	}
+	return out
+}
+
+// podProblems finds a pod's waiting containers, other than those still
+// being created.
+func podProblems(p Pod) []Problem {
+	var out []Problem
+	for _, cs := range p.Status.ContainerStatuses {
+		if cs.State.Waiting == nil || cs.State.Waiting.Reason == "" || cs.State.Waiting.Reason == "ContainerCreating" {
 			continue
 		}
-		for _, cs := range p.Status.ContainerStatuses {
-			if cs.State.Waiting == nil || cs.State.Waiting.Reason == "" || cs.State.Waiting.Reason == "ContainerCreating" {
-				continue
-			}
-			pr := Problem{Pod: p.Metadata.Name, Container: cs.Name, Reason: cs.State.Waiting.Reason,
-				Message: cs.State.Waiting.Message, Restarts: cs.RestartCount,
-				Fatal: slices.Contains(FatalReasons, cs.State.Waiting.Reason)}
-			if t := cs.LastState.Terminated; t != nil {
-				code := t.ExitCode
-				pr.ExitCode = &code
-			}
-			out = append(out, pr)
+		pr := Problem{Pod: p.Metadata.Name, Container: cs.Name, Reason: cs.State.Waiting.Reason,
+			Message: cs.State.Waiting.Message, Restarts: cs.RestartCount,
+			Fatal: slices.Contains(FatalReasons, cs.State.Waiting.Reason)}
+		if t := cs.LastState.Terminated; t != nil {
+			code := t.ExitCode
+			pr.ExitCode = &code
 		}
+		out = append(out, pr)
 	}
 	return out
 }

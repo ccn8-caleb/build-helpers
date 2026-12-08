@@ -10,7 +10,10 @@
 # "minor" label bumps the minor version, for a milestone; a "maintenance"
 # label releases with no change files (CI or upkeep only). Change files that
 # reach development while the pull request is open are added to the same
-# entry on the next run. How it works: docs/development/releasing.md
+# entry on the next run. Each time it writes or grows the entry, it comments
+# on the pull request with the entry and the change files it took, so a late
+# addition is visible before merging. How it works:
+# docs/development/releasing.md
 name: Prepare release
 
 on:
@@ -33,6 +36,8 @@ jobs:
     permissions:
       # Pushes the release commit to development.
       contents: write
+      # Comments on the release pull request with what was prepared.
+      pull-requests: write
     steps:
       - name: Checkout development
         uses: actions/checkout@v7
@@ -44,6 +49,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Write the version and changelog entry
+        id: release
         env:
           TITLE: ${{ github.event.pull_request.title }}
           BODY: ${{ github.event.pull_request.body }}
@@ -55,17 +61,45 @@ jobs:
           if [ -n "$summary" ]; then args+=(--summary "$summary"); fi
           if [ "$MINOR" = true ]; then args+=(--minor); fi
           if [ "$MAINTENANCE" = true ]; then args+=(--allow-empty); fi
+          before=$(grep -E '^const Version' internal/version/version.go)
+          files=$(find changes -maxdepth 1 -name '*.md' ! -iname README.md | sort)
           version=$(go run ./cmd/bh changelog release "${args[@]}")
           if [ -z "$(git status --porcelain)" ]; then
             echo "Release $version is already prepared."
             exit 0
           fi
+          # The comment for the pull request: what this run did, and the entry.
+          {
+            if [ "$before" != "$(grep -E '^const Version' internal/version/version.go)" ]; then
+              echo "**Prepared release $version.** The entry below is now on \`development\`; checks are running on it."
+            else
+              echo "**Release $version grew.** Change files merged into \`development\` after it was prepared joined its entry, so this release now ships more than when it was last reviewed."
+            fi
+            echo
+            if [ -n "$files" ]; then
+              echo "Change files taken: $(printf '%s\n' "$files" | sed 's/.*/`&`/' | paste -sd ' ' | sed 's/ /, /g')."
+            else
+              echo "No change files: a maintenance release."
+            fi
+            echo
+            awk -v v="$version" '$0 ~ "^## \\[" v "\\]" { p = 1; print; next } p && /^## \[/ { exit } p' CHANGELOG.md
+          } > "$RUNNER_TEMP/release-comment.md"
+          echo "comment=$RUNNER_TEMP/release-comment.md" >> "$GITHUB_OUTPUT"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -m "Release $version" -m "Version and changelog entry from the change files, by the Prepare release workflow."
           git push origin HEAD:development
-          echo "Prepared release $version." >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/release-comment.md" >> "$GITHUB_STEP_SUMMARY"
+      # Posted before the checks, so the reviewer sees what changed even if
+      # they fail. A new comment each time, so each change notifies.
+      - name: Comment on the pull request
+        if: steps.release.outputs.comment != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          go run ./cmd/bh github comment --pr ${{ github.event.pull_request.number }}
+          --repo ${{ github.repository }} --body-file "${{ steps.release.outputs.comment }}"
       # A push made with this workflow's token starts no other workflows, so
       # the release commit is checked here: the full checks and the version
       # gate that docs.yml runs again when it reaches master.
