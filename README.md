@@ -96,7 +96,7 @@ code reference of every Go package. The same pages are readable as Markdown in [
 
 | Group | What it's for |
 | --- | --- |
-| [`bh terraform`](docs/helpers/terraform.md) (`tf`) | Formatting and validation checks, plan summaries for pull requests, a "no destroys" gate |
+| [`bh terraform`](docs/helpers/terraform.md) (`tf`) | Formatting and validation checks and every directory's tests across a repository, plan summaries for pull requests, a "no destroys" gate |
 | [`bh github`](docs/helpers/github.md) (`gh`) | Step outputs, env vars, job summaries, and pull request comments that update in place |
 | [`bh kubernetes`](docs/helpers/kubernetes.md) (`k8s`) | Deploys that fail fast on stuck pods, scaling, parallel rollout waits, Jobs run to completion with their logs, AKS and EKS credentials, flagging `:latest` and unpinned images |
 | [`bh docker`](docs/helpers/docker.md) | Registry login on AWS, Azure, Google Cloud or anywhere else; tags every job in a pipeline agrees on; pushes |

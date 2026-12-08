@@ -8,6 +8,17 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.12] — 2026-12-08 — Run every directory's Terraform tests
+
+A new `bh tf test-all` runs `terraform test` in every directory under a root that has Terraform tests, lists every directory that fails, and fails when it finds no tests at all.
+
+### Added
+
+- **`bh tf test-all [ROOT]`:** runs `terraform init -backend=false` and `terraform test` in every
+  directory under ROOT that has Terraform test files (`*.tftest.hcl` next to the `.tf` files or in
+  `tests/`), keeps going after failures and lists every failing directory. Finding no tests at all
+  fails, so a pipeline step can't pass by testing nothing.
+
 ## [0.1.11] — 2026-12-08 — Run Jobs to completion; test environments from infra-nexus
 
 A new `bh k8s job-run` runs a Kubernetes Job from a manifest and waits until it completes or fails, with the failed pods' exit codes and logs. The real-cloud test environments now come from infra-nexus, and release pull requests show what was prepared.

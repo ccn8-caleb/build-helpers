@@ -87,3 +87,37 @@ func TestModuleDirs(t *testing.T) {
 		t.Errorf("ModuleDirs() = %v, want %v", got, want)
 	}
 }
+
+func TestTestDirs(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{
+		"modules/net/main.tf",
+		"modules/net/tests/net.tftest.hcl", // tests folder
+		"modules/dns/main.tf",
+		"modules/dns/dns.tftest.json", // next to the .tf files
+		"modules/untested/main.tf",
+		"envs/prod/main.tf",
+		"envs/prod/.terraform/modules/x/main.tf",
+		"envs/prod/.terraform/modules/x/tests/x.tftest.hcl", // cache: skipped
+		"docs/tests/stray.tftest.hcl",                       // no .tf files: not a module
+	} {
+		p := filepath.Join(root, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := TestDirs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(root, "modules/dns"), filepath.Join(root, "modules/net")}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("TestDirs() = %v, want %v", got, want)
+	}
+	if _, err := TestDirs(filepath.Join(root, "missing")); err == nil {
+		t.Error("TestDirs of a missing root: no error")
+	}
+}

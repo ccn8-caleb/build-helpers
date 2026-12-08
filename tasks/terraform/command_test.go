@@ -85,6 +85,49 @@ func TestValidateAllFailures(t *testing.T) {
 	env.Expect(env.Run(Command(), "terraform", "validate-all", filepath.Join(root, "missing")), 1)
 }
 
+func TestTestAll(t *testing.T) {
+	root := tree(t, "main.tf", "tests/root.tftest.hcl", "modules/net/main.tf", "modules/net/net.tftest.hcl", "modules/untested/main.tf")
+	env := clitest.New(t)
+	env.On("terraform", clitest.Reply{Script: recordDir})
+
+	r := env.Run(Command(), "tf", "test-all", root)
+	env.Expect(r, 0)
+	want := "init " + root + "\ntest " + root + "\ninit " + root + "/modules/net\ntest " + root + "/modules/net\n"
+	if got := dirs(t, env); got != want {
+		t.Errorf("ran:\n%s\nwant:\n%s", got, want)
+	}
+	env.MustCall("terraform", "init -backend=false -input=false -no-color")
+	env.MustCall("terraform", "test -no-color")
+	if !strings.Contains(r.Stderr, "tests passed in all 2 directories") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+}
+
+func TestTestAllFailures(t *testing.T) {
+	root := tree(t, "a/main.tf", "a/tests/a.tftest.hcl", "b/main.tf", "b/tests/b.tftest.hcl", "c/main.tf", "c/c.tftest.hcl")
+	env := clitest.New(t)
+	// b's tests fail and c can't init; every directory still runs, and both
+	// are reported.
+	env.On("terraform", clitest.Reply{Script: `case "$1 $(pwd)" in "test "*/b|"init "*/c) exit 1 ;; esac`})
+	r := env.Run(Command(), "terraform", "test-all", root)
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "tests failed in 2 of 3 directories:\n  "+filepath.Join(root, "b")+"\n  "+filepath.Join(root, "c")) {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+	if _, ok := env.Called("terraform", "test -no-color"); !ok {
+		t.Error("terraform test never ran")
+	}
+
+	// No tests at all fails instead of passing.
+	r = env.Run(Command(), "terraform", "test-all", tree(t, "main.tf"))
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "no Terraform tests") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+	env.Expect(env.Run(Command(), "terraform", "test-all", filepath.Join(root, "missing")), 1)
+	env.Expect(env.Run(Command(), "terraform", "test-all", "a", "b"), 2)
+}
+
 const destroyPlan = `{"format_version":"1.2","resource_changes":[
 	{"address":"aws_s3_bucket.logs","change":{"actions":["delete"]}},
 	{"address":"aws_instance.web","change":{"actions":["create"]}}]}`
