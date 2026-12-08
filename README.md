@@ -13,7 +13,7 @@
 <p align="center">
   <a href="CHANGELOG.md"><img alt="Latest release" src="https://img.shields.io/github/v/tag/ccn8-caleb/build-helpers?sort=semver&label=version&color=84cc16"></a>
   <a href="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml"><img alt="CI" src="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml/badge.svg?branch=master"></a>
-  <a href="#tests-and-coverage"><img alt="Coverage 86%" src="https://img.shields.io/badge/coverage-86%25-22c55e"></a>
+  <a href="#tests-and-coverage"><img alt="Coverage 88%" src="https://img.shields.io/badge/coverage-88%25-22c55e"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-64748b"></a>
 </p>
 
@@ -35,10 +35,10 @@
 | | |
 | --- | --- |
 | **Version** | The newest tag, in the badge above and the [changelog](CHANGELOG.md) (alpha: commands and flags may still change). Docs at [build-docs.concatn8.com](https://build-docs.concatn8.com) |
-| **Tests** | 142 tests in 17 packages: **86% of statements**, 94% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 85%. [Details](#tests-and-coverage) |
+| **Tests** | 182 tests in 19 packages: **88% of statements**, 95% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 87%. [Details](#tests-and-coverage) |
 | **Real clouds** | `bh release` passes its five scenarios on Amazon ECS, Amazon EKS, Azure Kubernetes Service and Azure Container Apps, in environments the tests create and destroy. [Details](#real-cloud-tests) |
 | **Install** | `go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest` |
-| **Requires** | Go 1.22 or newer to install. Each group calls its tool's own CLI (`terraform`, `kubectl`, `docker`, `aws`, `az`) when you use it |
+| **Requires** | Go 1.26 or newer to install. Each group calls its tool's own CLI (`terraform`, `kubectl`, `docker`, `aws`, `az`) when you use it |
 
 ## Contents
 
@@ -73,7 +73,7 @@ code reference of every Go package. The same pages are readable as Markdown in [
 
 ### Getting started
 
-1. **Install it** (Go 1.22 or newer). `go install` puts `bh` in `$(go env GOPATH)/bin`, usually
+1. **Install it** (Go 1.26 or newer). `go install` puts `bh` in `$(go env GOPATH)/bin`, usually
    `~/go/bin`, so make sure that's on your `PATH`:
 
    ```sh
@@ -96,7 +96,7 @@ code reference of every Go package. The same pages are readable as Markdown in [
 
 | Group | What it's for |
 | --- | --- |
-| [`bh terraform`](docs/helpers/terraform.md) (`tf`) | Formatting and validation checks and every directory's tests across a repository, plan summaries for pull requests, a "no destroys" gate |
+| [`bh terraform`](docs/helpers/terraform.md) (`tf`) | Formatting and validation checks and every directory's tests across a repository, test coverage (tested directories and validation rules), plan summaries for pull requests, a "no destroys" gate |
 | [`bh github`](docs/helpers/github.md) (`gh`) | Step outputs, env vars, job summaries, and pull request comments that update in place |
 | [`bh kubernetes`](docs/helpers/kubernetes.md) (`k8s`) | Deploys that fail fast on stuck pods, scaling, parallel rollout waits, Jobs run to completion with their logs, AKS and EKS credentials, flagging `:latest` and unpinned images, schema validation of manifests and Kustomize output |
 | [`bh docker`](docs/helpers/docker.md) | Registry login on AWS, Azure, Google Cloud or anywhere else; tags every job in a pipeline agrees on; pushes |
@@ -163,7 +163,7 @@ More: [Shell completion](docs/guides/shell-completion.md).
 
 ## Developing
 
-Go 1.22 with [Cobra](https://github.com/spf13/cobra) for the command line. Each group lives in
+Go 1.26 with [Cobra](https://github.com/spf13/cobra) for the command line. Each group lives in
 `tasks/<group>/` and calls external tools (`terraform`, `kubectl`, `aws`, `az`, `docker`) through
 one runner, so tests replace them with canned responses. The docs site is a small Go server in
 `cmd/docs` that renders `docs/`, the command reference from each command's help text, and the code
@@ -194,26 +194,27 @@ environment variables and exit codes, against fake `aws`, `az`, `kubectl`, `dock
 ([`internal/clitest`](https://build-docs.concatn8.com/code/internal/clitest/)). The fakes are the
 only programs on `PATH`, so a test can never reach a real cloud. `go test ./cmd/docs` also checks
 every link and anchor in the docs, and that every exported identifier has a doc comment.
-Coverage on 2026-12-03, in statements:
+Coverage on 2026-12-08, in statements:
 
 | Package | Statements |
 | --- | ---: |
-| `internal/app`, `internal/execx`, `internal/workload` | 100% |
+| `internal/app`, `internal/execx`, `internal/steps`, `internal/workload` | 100% |
+| `tasks/terraform` | 96% |
 | `internal/cli` | 96% |
-| `tasks/terraform` | 95% |
 | `internal/version` | 95% |
-| `tasks/docker` | 94% |
 | `internal/ci` | 94% |
+| `tasks/docker` | 94% |
 | `tasks/kubernetes` | 92% |
 | `tasks/github` | 92% |
 | `tasks/aca` | 91% |
+| `tasks/changelog` | 91% |
 | `tasks/release` | 90% |
 | `tasks/static` | 89% |
 | `tasks/ecs` | 89% |
 | `internal/clitest` | 83% |
 | `cmd/docs` | 78% |
 | `testenv/cmd/baoenv` | 56% |
-| **All** | **86%** |
+| **All** | **88%** |
 
 Left without unit tests, on purpose: `cmd/bh` (only `main`), the docs server's watch-and-rebuild
 loop, and `baoenv`'s calls to OpenBao and `az login`. Most of what's left uncovered in the `tasks/`
@@ -302,6 +303,12 @@ projects: Kanji Nexus and the other concatn8 apps deploy with `bh static`.
 
 - **Libraries:** [Cobra](https://github.com/spf13/cobra) (Apache 2.0) and
   [pflag](https://github.com/spf13/pflag) (BSD 3-Clause) for the command line;
+  [HCL](https://github.com/hashicorp/hcl) (MPL 2.0) reads Terraform files for `bh tf coverage`,
+  with its dependencies [go-cty](https://github.com/zclconf/go-cty) (MIT),
+  [levenshtein](https://github.com/agext/levenshtein) (Apache 2.0),
+  [go-textseg](https://github.com/apparentlymart/go-textseg) (MIT),
+  [go-wordwrap](https://github.com/mitchellh/go-wordwrap) (MIT) and
+  [x/text](https://pkg.go.dev/golang.org/x/text) (BSD 3-Clause);
   [goldmark](https://github.com/yuin/goldmark) (MIT) renders the docs site;
   [mousetrap](https://github.com/inconshreveable/mousetrap) (Apache 2.0), through Cobra, on Windows.
 - **Font:** the docs site uses a Latin subset of [Inter](https://rsms.me/inter/) (SIL Open Font
