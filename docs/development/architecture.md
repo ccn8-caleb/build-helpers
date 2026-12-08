@@ -96,7 +96,7 @@ context.
 ## `internal/steps`
 
 Commands that run tools in many directories one at a time (`bh terraform validate-all` and
-`test-all`, `bh kubernetes validate`) report through a `steps.Reporter`, so a passing run reads as
+`test-all`, `bh kubernetes validate`) report, as does `bh terraform fmt-check` (one step), through a `steps.Reporter`, so a passing run reads as
 a line per directory instead of every tool's full output:
 
 - `Reporter.Run(name, summary, fn)` runs one step. Unless the mode is `Verbose`, it captures what

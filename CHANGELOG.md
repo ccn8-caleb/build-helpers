@@ -8,6 +8,16 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.15] — 2026-12-08 — Print one line when bh tf fmt-check passes
+
+bh tf fmt-check prints one line when nothing needs formatting, like validate-all and test-all; a failure still shows terraform's diff and the fix, and -v streams the output.
+
+### Changed
+
+- **`bh tf fmt-check` prints one line when it passes** (`==> infra: ok`) instead of echoing the
+  `terraform fmt` command, like `validate-all` and `test-all`. A failure still shows terraform's
+  diff, indented under `==> infra: FAILED`, and the fix. `-v` (`--verbose`) streams the output.
+
 ## [0.1.14] — 2026-12-08 — Print a line per directory in multi-directory commands
 
 bh tf validate-all, bh tf test-all and bh k8s validate print one line per directory when it passes, with the tool's own count, and a failing directory's full output. -v streams everything as before, and in GitHub Actions each passing directory's output is kept in a collapsed log group.

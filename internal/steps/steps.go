@@ -1,6 +1,6 @@
 // Package steps reports commands that work through several directories one
 // at a time (bh terraform validate-all and test-all, bh kubernetes
-// validate), so that a passing run is a line per directory instead of
+// validate; bh terraform fmt-check is one such step), so that a passing run is a line per directory instead of
 // every tool's full output.
 //
 // A [Reporter] runs each step with the output of its [execx] calls

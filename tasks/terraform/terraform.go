@@ -42,20 +42,31 @@ func dirArg(args []string) string {
 }
 
 func fmtCheckCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:               "fmt-check [DIR]",
-		Short:             "Fail if any .tf file under a directory needs formatting",
-		Long:              "Run `terraform fmt -check -recursive -diff` on DIR (default: current directory) and fail with a fix hint.",
+	var verbose bool
+	cmd := &cobra.Command{
+		Use:   "fmt-check [DIR]",
+		Short: "Fail if any .tf file under a directory needs formatting",
+		Long: "Run `terraform fmt -check -recursive -diff` on DIR (default: current directory) and fail with a fix hint.\n\n" +
+			"A pass is one line; a failure shows the diff of what would change. -v prints terraform's\n" +
+			"output as it happens. In GitHub Actions, a pass's output is kept in a collapsed log group.",
 		Args:              cli.Args(cobra.MaximumNArgs(1)),
 		ValidArgsFunction: completeDirs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dir := dirArg(args)
-			if err := execx.Run(cmd.Context(), dir, "terraform", "fmt", "-check", "-recursive", "-diff"); err != nil {
+			ctx, dir := cmd.Context(), dirArg(args)
+			err := reporter(cmd, verbose).Run(dir, nil, func() error {
+				return execx.Run(ctx, dir, "terraform", "fmt", "-check", "-recursive", "-diff")
+			})
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				return cli.Failf("files need formatting; run: terraform fmt -recursive %s (%v)", dir, err)
 			}
 			return nil
 		},
 	}
+	addVerbose(cmd, &verbose)
+	return cmd
 }
 
 func validateAllCmd() *cobra.Command {
