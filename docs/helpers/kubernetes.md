@@ -2,7 +2,7 @@
 
 `bh kubernetes` (alias `k8s`) deploys new images and waits until they're running, with the reasons
 when they aren't, scales deployments, fetches AKS and EKS credentials, gates on rollouts started
-elsewhere, and catches unpinned container images before they ship. Source: `tasks/kubernetes/`.
+elsewhere, runs Jobs to completion, and catches unpinned container images before they ship. Source: `tasks/kubernetes/`.
 
 ## Deploy an image
 
@@ -127,14 +127,67 @@ The command exits `1` if any rollout fails or times out, and `2` if an argument 
 respects any `-n` and `--context` you've already typed, and skips workloads already on the line.
 `-n` and `--context` also complete from the cluster and your kubeconfig.
 
+## Run a Job
+
+[`bh kubernetes job-run FILE`](/reference/bh/kubernetes/job-run/) creates the Job in a manifest and
+waits until it completes or fails: smoke tests after a deploy, database migrations, any one-off
+task. `kubectl wait --for=condition=complete` can't do this on its own: it doesn't notice a
+failed Job, so a failure only shows at its timeout, and it never prints why.
+
+```sh
+bh k8s job-run -n app tests/smoke.yaml
+bh k8s job-run --timeout 15m migrate.yaml > migrate.log
+```
+
+**How it works**
+
+- **One Job per file.** kubectl reads the file (`kubectl create --dry-run=client`), so YAML,
+  JSON and several documents all work, but it must hold exactly one Job. Anything else exits `2`
+  before something is created.
+- **Namespace:** `-n` (or `KUBE_NAMESPACE`), else the manifest's own `metadata.namespace`, else
+  the kubeconfig context's.
+- **Reruns.** A Job's spec can't change after it's created, so a Job with a fixed
+  `metadata.name` replaces the previous run: a Job of that name is deleted first (`kubectl
+  delete job <name> --ignore-not-found --wait`). With `metadata.generateName`, each run is a new
+  Job and nothing is deleted; clean those up with the Job's `ttlSecondsAfterFinished`.
+- **Done** when Kubernetes sets the Job's `Complete` condition (or `SuccessCriteriaMet`);
+  **failed** when it sets `Failed` (or `FailureTarget`): its `backoffLimit` retries or its
+  `activeDeadlineSeconds` ran out. The reason and message are printed.
+- **Its pods are found by the Job's UID** (`batch.kubernetes.io/controller-uid`), so pods of an
+  earlier run with the same name are never mixed in.
+- While it waits, every pod that fails is printed once with its exit codes, and so is every stuck
+  container. With `--fail-fast` (the default) a pod that can't pull its image or has a bad
+  container config (the same reasons as [deploy](#how-waiting-works)) fails the run at once,
+  instead of at `--timeout` (default `10m`). The Job is left in the cluster to inspect.
+
+**Output**
+
+- On success, the **logs of the pod that succeeded go to stdout**, so a Job's output can be
+  saved or piped. Progress goes to stderr.
+- On failure, the last 30 log lines of up to three failed or stuck pods go to stderr.
+
+```text
+job/smoke: created
+job/smoke: 1 active, 0/1 succeeded, 0 failed
+  pod smoke-7xk2p failed (container check: exit code 1, Error)
+job/smoke: 1 active, 0/1 succeeded, 1 failed
+job/smoke: BackoffLimitExceeded: Job has reached the specified backoff limit (0 active, 0/1 succeeded, 2 failed)
+Last logs of smoke-7xk2p:
+  dial tcp 10.96.12.4:9898: connect: connection refused
+bh kubernetes job-run: job/smoke: BackoffLimitExceeded: ...
+```
+
+The command exits `0` when the Job completes, `1` when it fails, times out or kubectl fails, and
+`2` on bad usage (no file, a directory, a file without exactly one Job).
+
 ## Pipeline variables
 
 | Variable | Flag | Used by | Meaning |
 | --- | --- | --- | --- |
 | `CONTAINER_SERVICE` | `--deployment`, `-d` | `deploy`, `scale` | Deployment name |
 | `CONTAINER_NAME` | `--container` | `deploy` | Container to update, for pod templates with several |
-| `KUBE_NAMESPACE` | `--namespace`, `-n` | `deploy`, `scale` | Namespace (default: the context's) |
-| `KUBE_CONTEXT` | `--context` | `deploy`, `scale` | kubeconfig context (default: the current one) |
+| `KUBE_NAMESPACE` | `--namespace`, `-n` | `deploy`, `scale`, `job-run` | Namespace (default: the context's) |
+| `KUBE_CONTEXT` | `--context` | `deploy`, `scale`, `job-run` | kubeconfig context (default: the current one) |
 | `CONTAINER_CLUSTER`, `CONTAINER_GROUP`, `HOST_PROVIDER` | `--cluster`, `--group`, `--provider` | `kubeconfig` | The AKS or EKS cluster |
 
 ## Lint image references

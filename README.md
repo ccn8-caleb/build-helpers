@@ -98,7 +98,7 @@ code reference of every Go package. The same pages are readable as Markdown in [
 | --- | --- |
 | [`bh terraform`](docs/helpers/terraform.md) (`tf`) | Formatting and validation checks, plan summaries for pull requests, a "no destroys" gate |
 | [`bh github`](docs/helpers/github.md) (`gh`) | Step outputs, env vars, job summaries, and pull request comments that update in place |
-| [`bh kubernetes`](docs/helpers/kubernetes.md) (`k8s`) | Deploys that fail fast on stuck pods, scaling, parallel rollout waits, AKS and EKS credentials, flagging `:latest` and unpinned images |
+| [`bh kubernetes`](docs/helpers/kubernetes.md) (`k8s`) | Deploys that fail fast on stuck pods, scaling, parallel rollout waits, Jobs run to completion with their logs, AKS and EKS credentials, flagging `:latest` and unpinned images |
 | [`bh docker`](docs/helpers/docker.md) | Registry login on AWS, Azure, Google Cloud or anywhere else; tags every job in a pipeline agrees on; pushes |
 | [`bh ecs`](docs/helpers/ecs.md) / [`bh aca`](docs/helpers/aca.md) | Deploy an image to an ECS service or a Container App, wait for it, and show why it failed |
 | [`bh release`](docs/helpers/release.md) | A whole container release (push, deploy, clean up), configured once through pipeline variables |

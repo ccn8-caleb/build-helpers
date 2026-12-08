@@ -1,12 +1,13 @@
 // Package kubernetes holds Kubernetes helpers: deploying an image to a
 // deployment and waiting for it, scaling, fetching AKS and EKS
-// credentials, rollout gating and manifest checks.
+// credentials, rollout gating, running Jobs and manifest checks.
 //
 // Deploys go through [Client], which runs kubectl; as in tasks/ecs and
 // tasks/aca, its Run field lets tests drive the flows with canned
 // responses. The decisions are plain functions: [Progress] and
 // [ScaleProgress] judge a deployment's status the way `kubectl rollout
-// status` does, [PodProblems] finds new pods that are stuck, and
+// status` does, [JobProgress] judges a Job by its conditions,
+// [PodProblems] finds new pods that are stuck, and
 // [CredentialsCommand] builds the cloud CLI call for a cluster's
 // credentials.
 package kubernetes
@@ -26,11 +27,12 @@ import (
 
 // Command returns the `bh kubernetes` command group.
 func Command() *cobra.Command {
-	return cli.Group("kubernetes", "Kubernetes deploys, scaling, cluster credentials, rollout gating and manifest checks", []string{"k8s"},
+	return cli.Group("kubernetes", "Kubernetes deploys, scaling, cluster credentials, rollout gating, Jobs and manifest checks", []string{"k8s"},
 		deployCmd(),
 		scaleCmd(),
 		kubeconfigCmd(),
 		rolloutWaitCmd(),
+		jobRunCmd(),
 		imageLintCmd(),
 	)
 }
