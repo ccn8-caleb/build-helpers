@@ -1,6 +1,6 @@
 # Terraform helpers
 
-`bh terraform` (alias `tf`) runs the checks most Terraform pipelines need and turns plans into
+`bh terraform` (alias `tf`) runs the checks and tests most Terraform pipelines need and turns plans into
 something a reviewer can read at a glance. All commands call the `terraform` binary on your `PATH`.
 Source: `tasks/terraform/`.
 
@@ -38,6 +38,40 @@ bh terraform validate-all: 2 of 7 directories failed validation:
 
 Directories run one at a time on purpose: parallel `init` runs can trip over each other when
 they share a provider plugin cache.
+
+## Run every directory's tests
+
+[`bh terraform test-all [ROOT]`](/reference/bh/terraform/test-all/) runs `terraform test` in
+every directory under `ROOT` (default `.`) that has Terraform tests: modules, environments, root
+configurations.
+
+```sh
+bh tf test-all              # the whole repository
+bh tf test-all modules      # only the modules
+```
+
+**How it works**
+
+1. **Discovery:** the same walk as [validate-all](#validate-every-module) (directories that
+   directly contain a `.tf` file, hidden ones such as `.terraform` skipped), keeping those with a
+   test file, `*.tftest.hcl` or `*.tftest.json`, either next to the `.tf` files or in their
+   `tests` folder. Those are the two places `terraform test` looks by default.
+2. **For each directory, in sorted order:** `terraform init -backend=false -input=false`, then
+   `terraform test`. Tests that use `mock_provider` or `command = plan` need no cloud credentials,
+   but `init` still downloads providers. Tests that `apply` against real providers create real
+   resources, as `terraform test` always does.
+3. **Keeps going after failures** (a failed `init` counts as a failure), then fails with the list:
+
+```text
+bh terraform test-all: tests failed in 1 of 6 directories:
+  modules/aws/eks
+```
+
+4. **No tests found is a failure,** not a pass: a pipeline step that tests nothing because the
+   tests moved or the root was mistyped should say so.
+
+It exits `0` when every directory's tests pass, `1` when any fail or none are found, and `2` on
+bad usage.
 
 ## Plan summaries
 
