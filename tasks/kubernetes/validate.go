@@ -1,0 +1,178 @@
+package kubernetes
+
+import (
+	"bytes"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/ccn8-caleb/build-helpers/internal/cli"
+	"github.com/ccn8-caleb/build-helpers/internal/execx"
+)
+
+func validateCmd() *cobra.Command {
+	var (
+		version         string
+		schemaLocations []string
+		ignoreMissing   bool
+	)
+	cmd := &cobra.Command{
+		Use:   "validate [FILE|DIR...]",
+		Short: "Check manifests and rendered Kustomize directories against the Kubernetes API schemas",
+		Long: "Validate Kubernetes manifests with kubeconform -strict, so a misspelt or misplaced field\n" +
+			"fails here instead of at kubectl apply (or, worse, gets silently dropped).\n\n" +
+			"Every directory under the paths (default: current directory) with a kustomization.yaml\n" +
+			"is rendered with kubectl kustomize, and the result is validated; its own files aren't\n" +
+			"validated one by one, since patches aren't whole objects. Every other .yaml/.yml file\n" +
+			"is validated as it is. Hidden directories are skipped. All of them are checked before\n" +
+			"failing, and finding no manifests is a failure.\n\n" +
+			"Pin --kubernetes-version to your clusters' version: the default is kubeconform's, the\n" +
+			"newest schemas. Custom resources need their schemas: add --schema-location (kubeconform's\n" +
+			"syntax), or skip them with --ignore-missing-schemas. Needs kubectl and kubeconform.",
+		Example: "  bh k8s validate --kubernetes-version 1.35.0 k8s/\n" +
+			"  bh k8s validate overlays/prod tests/smoke.yaml\n" +
+			"  bh k8s validate --schema-location 'https://example.com/{{.ResourceKind}}.json' crds/",
+		Args: cli.Args(cobra.ArbitraryArgs),
+		ValidArgsFunction: func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+			return []string{"yaml", "yml"}, cobra.ShellCompDirectiveFilterFileExt
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				args = []string{"."}
+			}
+			found, err := FindManifests(args)
+			if err != nil {
+				return cli.Failf("%v", err)
+			}
+			if len(found.Kustomizations) == 0 && len(found.Files) == 0 {
+				return cli.Failf("no Kubernetes manifests (.yaml, .yml) found in %s", strings.Join(args, ", "))
+			}
+			check := kubeconformArgs(version, schemaLocations, ignoreMissing)
+			ctx, stderr := cmd.Context(), cmd.ErrOrStderr()
+			var failed []string
+			for _, dir := range found.Kustomizations {
+				fmt.Fprintf(stderr, "==> %s (kustomize)\n", dir)
+				out, err := execx.Output(ctx, "", "kubectl", "kustomize", dir)
+				if err == nil {
+					err = execx.RunInput(ctx, "", bytes.NewReader(out), "kubeconform", append(check, "-")...)
+				}
+				if err != nil {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					failed = append(failed, dir)
+				}
+			}
+			if len(found.Files) > 0 {
+				fmt.Fprintf(stderr, "==> %d manifest file(s)\n", len(found.Files))
+				if err := execx.RunLog(ctx, "", "kubeconform", append(check, found.Files...)...); err != nil {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					failed = append(failed, "manifest files (see kubeconform's output above)")
+				}
+			}
+			total := len(found.Kustomizations)
+			if len(found.Files) > 0 {
+				total++
+			}
+			if len(failed) > 0 {
+				return cli.Failf("%d of %d checks failed:\n  %s", len(failed), total, strings.Join(failed, "\n  "))
+			}
+			fmt.Fprintf(stderr, "all valid: %d Kustomize director(ies), %d manifest file(s)\n",
+				len(found.Kustomizations), len(found.Files))
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&version, "kubernetes-version", "", "Kubernetes version whose schemas to use, e.g. 1.35.0 (default: kubeconform's, the newest)")
+	_ = cmd.RegisterFlagCompletionFunc("kubernetes-version", cobra.NoFileCompletions)
+	cmd.Flags().StringArrayVar(&schemaLocations, "schema-location", nil, "extra schema location for custom resources, in kubeconform's syntax (repeatable); the default location is kept")
+	_ = cmd.RegisterFlagCompletionFunc("schema-location", cobra.NoFileCompletions)
+	cmd.Flags().BoolVar(&ignoreMissing, "ignore-missing-schemas", false, "skip resources with no schema (custom resources) instead of failing")
+	return cmd
+}
+
+// kubeconformArgs are the kubeconform flags every check uses: strict (no
+// unknown fields), a summary, and the version and schemas asked for. With
+// extra schema locations, kubeconform's default is listed first, since
+// giving any location replaces it.
+func kubeconformArgs(version string, schemaLocations []string, ignoreMissing bool) []string {
+	args := []string{"-strict", "-summary"}
+	if version != "" {
+		args = append(args, "-kubernetes-version", version)
+	}
+	if len(schemaLocations) > 0 {
+		args = append(args, "-schema-location", "default")
+		for _, l := range schemaLocations {
+			args = append(args, "-schema-location", l)
+		}
+	}
+	if ignoreMissing {
+		args = append(args, "-ignore-missing-schemas")
+	}
+	return args
+}
+
+// Manifests is what [FindManifests] found to validate.
+type Manifests struct {
+	Kustomizations []string // directories with a kustomization file, rendered whole
+	Files          []string // other .yaml and .yml files, validated as they are
+}
+
+// kustomizationFiles are the names kustomize looks for in a directory.
+var kustomizationFiles = []string{"kustomization.yaml", "kustomization.yml", "Kustomization"}
+
+// FindManifests walks paths (files or directories), skipping hidden
+// directories. A directory with a kustomization file is listed in
+// Kustomizations and its own files aren't listed (patches aren't whole
+// objects); its subdirectories are still walked. Every other .yaml or
+// .yml file is listed in Files. A path that doesn't exist is an error.
+func FindManifests(paths []string) (Manifests, error) {
+	var m Manifests
+	seen := map[string]bool{}
+	for _, root := range paths {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if path != root && strings.HasPrefix(d.Name(), ".") {
+					return filepath.SkipDir
+				}
+				if isKustomization(path) && !seen[path] {
+					seen[path] = true
+					m.Kustomizations = append(m.Kustomizations, path)
+				}
+				return nil
+			}
+			ext := filepath.Ext(path)
+			if (ext != ".yaml" && ext != ".yml") || isKustomization(filepath.Dir(path)) || seen[path] {
+				return nil
+			}
+			seen[path] = true
+			m.Files = append(m.Files, path)
+			return nil
+		})
+		if err != nil {
+			return Manifests{}, err
+		}
+	}
+	sort.Strings(m.Kustomizations)
+	sort.Strings(m.Files)
+	return m, nil
+}
+
+// isKustomization reports whether dir holds a kustomization file.
+func isKustomization(dir string) bool {
+	for _, name := range kustomizationFiles {
+		if st, err := os.Stat(filepath.Join(dir, name)); err == nil && !st.IsDir() {
+			return true
+		}
+	}
+	return false
+}
