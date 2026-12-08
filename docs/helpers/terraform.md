@@ -39,6 +39,26 @@ bh terraform validate-all: 2 of 7 directories failed validation:
 Directories run one at a time on purpose: parallel `init` runs can trip over each other when
 they share a provider plugin cache.
 
+**Output.** Each directory is one line when it passes. A directory that fails gets its full
+output, `init` included, indented under it:
+
+```text
+==> modules/aws/ecs-fargate: ok
+==> modules/aws/eks: FAILED
+    + terraform init -backend=false -input=false -no-color
+    ...
+    + terraform validate -no-color
+    Error: Unsupported argument
+    ...
+==> modules/aws/network-public: ok
+bh terraform validate-all: 1 of 3 directories failed validation:
+  modules/aws/eks
+```
+
+`-v` (`--verbose`) prints every tool's output as it happens instead. In GitHub Actions, each
+passing directory's output is kept in a collapsed log group, so the job log has all of it without
+showing it; failures are printed in the open as above.
+
 ## Run every directory's tests
 
 [`bh terraform test-all [ROOT]`](/reference/bh/terraform/test-all/) runs `terraform test` in
@@ -69,6 +89,9 @@ bh terraform test-all: tests failed in 1 of 6 directories:
 
 4. **No tests found is a failure,** not a pass: a pipeline step that tests nothing because the
    tests moved or the root was mistyped should say so.
+
+**Output** is as for [validate-all](#validate-every-module), with terraform's count on each
+passing line: `==> modules/aws/eks: ok (3 passed)`. `-v` prints everything as it happens.
 
 It exits `0` when every directory's tests pass, `1` when any fail or none are found, and `2` on
 bad usage.

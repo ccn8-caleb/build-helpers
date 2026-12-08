@@ -11,6 +11,7 @@ internal/cli/      shared conventions: groups, exit codes, arg validation, compl
 internal/execx/    running external tools (terraform, kubectl, ...)
 internal/workload/ rules shared by the deploy targets (which container a deploy updates)
 internal/ci/       which CI system is running: branch, commit and pipeline number on GitLab or GitHub
+internal/steps/    reporting commands that work through many directories: a line per step, output on failure
 tasks/github/      bh github     (alias gh)
 tasks/terraform/   bh terraform  (alias tf)
 tasks/kubernetes/  bh kubernetes (alias k8s)
@@ -91,6 +92,25 @@ Commands never call `os/exec` directly. They use:
 All of them first check that the tool is on `PATH` (`terraform not found on PATH` is clearer than
 an exec error), log the command as `+ terraform fmt -check ...` on stderr, and cancel with the
 context.
+
+## `internal/steps`
+
+Commands that run tools in many directories one at a time (`bh terraform validate-all` and
+`test-all`, `bh kubernetes validate`) report through a `steps.Reporter`, so a passing run reads as
+a line per directory instead of every tool's full output:
+
+- `Reporter.Run(name, summary, fn)` runs one step. Unless the mode is `Verbose`, it captures what
+  `fn`'s `execx` calls write by swapping `execx.Stdout` and `execx.Stderr` for the step, so steps
+  must run one at a time. A passing step prints `==> <name>: ok`, with an optional note that
+  `summary` picks from the output (`steps.LastLine` finds a tool's own summary line, such as
+  terraform test's `Success! 3 passed`). A failing step prints `==> <name>: FAILED` and the
+  step's whole output, indented, plus the error when it isn't the tool's own exit.
+- `steps.ModeFor(verbose, ci.Detect(nil))` picks the mode: `Verbose` for `-v` (stream everything,
+  as before), `GitHub` in GitHub Actions (a passing step's output inside a collapsed
+  `::group::`, failures as in quiet), `Quiet` otherwise.
+
+The status lines match `bh kubernetes rollout-wait`'s, which groups its parallel output itself
+with `execx.Combined`.
 
 ## `internal/ci`
 

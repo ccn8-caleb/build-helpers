@@ -11,8 +11,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ccn8-caleb/build-helpers/internal/ci"
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 	"github.com/ccn8-caleb/build-helpers/internal/execx"
+	"github.com/ccn8-caleb/build-helpers/internal/steps"
 )
 
 func validateCmd() *cobra.Command {
@@ -20,6 +22,7 @@ func validateCmd() *cobra.Command {
 		version         string
 		schemaLocations []string
 		ignoreMissing   bool
+		verbose         bool
 	)
 	cmd := &cobra.Command{
 		Use:   "validate [FILE|DIR...]",
@@ -33,7 +36,10 @@ func validateCmd() *cobra.Command {
 			"failing, and finding no manifests is a failure.\n\n" +
 			"Pin --kubernetes-version to your clusters' version: the default is kubeconform's, the\n" +
 			"newest schemas. Custom resources need their schemas: add --schema-location (kubeconform's\n" +
-			"syntax), or skip them with --ignore-missing-schemas. Needs kubectl and kubeconform.",
+			"syntax), or skip them with --ignore-missing-schemas. Needs kubectl and kubeconform.\n\n" +
+			"Each check is one line when it passes, with kubeconform's count, and its full output\n" +
+			"when it fails; -v prints everything as it happens. In GitHub Actions, passing checks'\n" +
+			"output is kept in collapsed log groups.",
 		Example: "  bh k8s validate --kubernetes-version 1.35.0 k8s/\n" +
 			"  bh k8s validate overlays/prod tests/smoke.yaml\n" +
 			"  bh k8s validate --schema-location 'https://example.com/{{.ResourceKind}}.json' crds/",
@@ -54,13 +60,16 @@ func validateCmd() *cobra.Command {
 			}
 			check := kubeconformArgs(version, schemaLocations, ignoreMissing)
 			ctx, stderr := cmd.Context(), cmd.ErrOrStderr()
+			r := steps.Reporter{W: stderr, Mode: steps.ModeFor(verbose, ci.Detect(nil))}
 			var failed []string
 			for _, dir := range found.Kustomizations {
-				fmt.Fprintf(stderr, "==> %s (kustomize)\n", dir)
-				out, err := execx.Output(ctx, "", "kubectl", "kustomize", dir)
-				if err == nil {
-					err = execx.RunInput(ctx, "", bytes.NewReader(out), "kubeconform", append(check, "-")...)
-				}
+				err := r.Run(dir+" (kustomize)", ValidCount, func() error {
+					out, err := execx.Output(ctx, "", "kubectl", "kustomize", dir)
+					if err != nil {
+						return err
+					}
+					return execx.RunInput(ctx, "", bytes.NewReader(out), "kubeconform", append(check, "-")...)
+				})
 				if err != nil {
 					if ctx.Err() != nil {
 						return ctx.Err()
@@ -69,8 +78,10 @@ func validateCmd() *cobra.Command {
 				}
 			}
 			if len(found.Files) > 0 {
-				fmt.Fprintf(stderr, "==> %d manifest file(s)\n", len(found.Files))
-				if err := execx.RunLog(ctx, "", "kubeconform", append(check, found.Files...)...); err != nil {
+				err := r.Run(fmt.Sprintf("%d manifest file(s)", len(found.Files)), ValidCount, func() error {
+					return execx.RunLog(ctx, "", "kubeconform", append(check, found.Files...)...)
+				})
+				if err != nil {
 					if ctx.Err() != nil {
 						return ctx.Err()
 					}
@@ -94,8 +105,27 @@ func validateCmd() *cobra.Command {
 	cmd.Flags().StringArrayVar(&schemaLocations, "schema-location", nil, "extra schema location for custom resources, in kubeconform's syntax (repeatable); the default location is kept")
 	_ = cmd.RegisterFlagCompletionFunc("schema-location", cobra.NoFileCompletions)
 	cmd.Flags().BoolVar(&ignoreMissing, "ignore-missing-schemas", false, "skip resources with no schema (custom resources) instead of failing")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "print every tool's output as it happens, not only for failures")
 	return cmd
 }
+
+// ValidCount picks the count from kubeconform's last summary line
+// ("Summary: 4 resources found ... - Valid: 4, Invalid: 0, Errors: 0,
+// Skipped: 1") as "4 valid, 1 skipped"; "" when there's none.
+var ValidCount = steps.LastLine("Summary:", func(line string) string {
+	_, counts, ok := strings.Cut(line, " - ")
+	if !ok {
+		return ""
+	}
+	var notes []string
+	for _, part := range strings.Split(counts, ", ") {
+		name, n, _ := strings.Cut(part, ": ")
+		if (name == "Valid" || name == "Skipped") && n != "0" {
+			notes = append(notes, n+" "+strings.ToLower(name))
+		}
+	}
+	return strings.Join(notes, ", ")
+})
 
 // kubeconformArgs are the kubeconform flags every check uses: strict (no
 // unknown fields), a summary, and the version and schemas asked for. With

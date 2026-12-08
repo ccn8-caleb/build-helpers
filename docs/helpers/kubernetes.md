@@ -265,14 +265,21 @@ bh k8s validate overlays/prod tests/smoke.yaml
   counts as a failure. Finding no manifests at all is a failure too:
 
 ```text
-==> apps/podinfo (kustomize)
-stdin - Deployment podinfo is invalid: problem validating schema. Check JSON formatting: jsonschema validation failed with '…/v1.35.8-standalone-strict/deployment-apps-v1.json#' - at '/spec/template/spec/containers/0': additional properties 'imagePullPolice' not allowed
-Summary: 4 resources found parsing stdin - Valid: 3, Invalid: 1, Errors: 0, Skipped: 0
-bh kubernetes validate: 1 of 1 checks failed:
+==> apps/podinfo (kustomize): FAILED
+    + kubectl kustomize apps/podinfo
+    + kubeconform -strict -summary -kubernetes-version 1.35.8 -
+    stdin - Deployment podinfo is invalid: problem validating schema. Check JSON formatting: jsonschema validation failed with '…/v1.35.8-standalone-strict/deployment-apps-v1.json#' - at '/spec/template/spec/containers/0': additional properties 'imagePullPolice' not allowed
+    Summary: 4 resources found parsing stdin - Valid: 3, Invalid: 1, Errors: 0, Skipped: 0
+==> 1 manifest file(s): ok (1 valid)
+bh kubernetes validate: 1 of 2 checks failed:
   apps/podinfo
 ```
 
-Rendered output is read from stdin, so kubeconform names it `stdin`; the `==>` line above it says
-which directory it came from.
+Rendered output is read from stdin, so kubeconform names it `stdin`; the `==>` line says which
+directory it came from.
+- **Output:** each check is one line when it passes, with kubeconform's count
+  (`==> apps/podinfo (kustomize): ok (4 valid)`), and its full output, indented, when it fails.
+  `-v` prints everything as it happens. In GitHub Actions, passing checks' output is kept in
+  collapsed log groups.
 
 It exits `0` when everything is valid and `1` otherwise.

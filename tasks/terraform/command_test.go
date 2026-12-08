@@ -128,6 +128,58 @@ func TestTestAllFailures(t *testing.T) {
 	env.Expect(env.Run(Command(), "terraform", "test-all", "a", "b"), 2)
 }
 
+func TestTestAllOutput(t *testing.T) {
+	root := tree(t, "a/main.tf", "a/tests/a.tftest.hcl", "b/main.tf", "b/tests/b.tftest.hcl")
+	a, b := filepath.Join(root, "a"), filepath.Join(root, "b")
+	fake := func(env *clitest.Env) {
+		env.On("terraform", clitest.Reply{Script: `case "$(pwd)" in */b) echo "Error: Test assertion failed"; exit 1 ;; esac`, Stdout: "Success! 2 passed, 0 failed.\n"}, "test")
+		env.On("terraform", clitest.Reply{Stdout: "Terraform has been successfully initialized!\n"})
+	}
+
+	// Quiet (the default): a line for a, b's whole output.
+	env := clitest.New(t)
+	fake(env)
+	r := env.Run(Command(), "tf", "test-all", root)
+	env.Expect(r, 1)
+	for _, want := range []string{
+		"==> " + a + ": ok (2 passed)\n",
+		"==> " + b + ": FAILED\n    + terraform init -backend=false -input=false -no-color\n    Terraform has been successfully initialized!\n    + terraform test -no-color\n    Error: Test assertion failed\n",
+	} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("quiet stderr lacks %q:\n%s", want, r.Stderr)
+		}
+	}
+	if strings.Count(r.Stderr, "successfully initialized") != 1 {
+		t.Errorf("quiet stderr shows a passing directory's output:\n%s", r.Stderr)
+	}
+
+	// -v: everything, as it happens.
+	env = clitest.New(t)
+	fake(env)
+	r = env.Run(Command(), "tf", "test-all", "-v", root)
+	if strings.Count(r.Stderr, "successfully initialized") != 2 || !strings.Contains(r.Stderr, "==> "+a+"\n") {
+		t.Errorf("verbose stderr:\n%s", r.Stderr)
+	}
+
+	// GitHub Actions: a's output in a collapsed group.
+	env = clitest.New(t)
+	env.Set("GITHUB_ACTIONS", "true")
+	fake(env)
+	r = env.Run(Command(), "tf", "test-all", root)
+	if !strings.Contains(r.Stderr, "::group::"+a+": ok (2 passed)\n+ terraform init") || !strings.Contains(r.Stderr, "::endgroup::\n==> "+b+": FAILED") {
+		t.Errorf("GitHub Actions stderr:\n%s", r.Stderr)
+	}
+}
+
+func TestTestCount(t *testing.T) {
+	if got := TestCount("x\nSuccess! 3 passed, 0 failed.\n"); got != "3 passed" {
+		t.Errorf("TestCount = %q", got)
+	}
+	if got := TestCount("Failure! 1 passed, 1 failed."); got != "" {
+		t.Errorf("TestCount of a failure = %q", got)
+	}
+}
+
 const destroyPlan = `{"format_version":"1.2","resource_changes":[
 	{"address":"aws_s3_bucket.logs","change":{"actions":["delete"]}},
 	{"address":"aws_instance.web","change":{"actions":["create"]}}]}`

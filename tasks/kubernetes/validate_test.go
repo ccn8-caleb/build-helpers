@@ -123,3 +123,29 @@ func TestValidateCommandFailures(t *testing.T) {
 	}
 	env.Expect(env.Run(Command(), "k8s", "validate", filepath.Join(root, "missing")), 1)
 }
+
+func TestValidCount(t *testing.T) {
+	for in, want := range map[string]string{
+		"Summary: 4 resources found parsing stdin - Valid: 4, Invalid: 0, Errors: 0, Skipped: 0": "4 valid",
+		"Summary: 3 resources found in 2 files - Valid: 2, Invalid: 0, Errors: 0, Skipped: 1":    "2 valid, 1 skipped",
+		"Summary: 0 resource found in 1 file - Valid: 0, Invalid: 0, Errors: 0, Skipped: 0":      "",
+		"no summary": "",
+	} {
+		if got := ValidCount(in); got != want {
+			t.Errorf("ValidCount(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestValidateCommandQuiet(t *testing.T) {
+	root := manifestTree(t, "apps/web/kustomization.yaml", "tests/smoke.yaml")
+	env := clitest.New(t)
+	env.On("kubectl", clitest.Reply{Stdout: "kind: Deployment\n"}, "kustomize")
+	env.On("kubeconform", clitest.Reply{Stdout: "Summary: 1 resource found - Valid: 1, Invalid: 0, Errors: 0, Skipped: 0\n"})
+	r := env.Run(Command(), "k8s", "validate", root)
+	env.Expect(r, 0)
+	want := "==> " + filepath.Join(root, "apps/web") + " (kustomize): ok (1 valid)\n==> 1 manifest file(s): ok (1 valid)\nall valid"
+	if !strings.Contains(r.Stderr, want) || strings.Contains(r.Stderr, "+ kubectl") {
+		t.Errorf("stderr:\n%s\nwant it to contain:\n%s", r.Stderr, want)
+	}
+}
