@@ -35,6 +35,9 @@ func TestFindManifests(t *testing.T) {
 		"apps/web/patches/replicas.yaml",
 		"overlays/prod/Kustomization",
 		"overlays/prod/patch.yml",
+		// A Component: listed apart, its own files not listed.
+		"components/ha/kustomization.yaml=apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\npatches:\n  - target:\n      kind: Deployment\n",
+		"components/ha/zone-spread.yaml",
 		"tests/smoke.yaml",
 		"tests/notes.md",
 		".hidden/x.yaml",
@@ -46,6 +49,7 @@ func TestFindManifests(t *testing.T) {
 	want := Manifests{
 		Kustomizations: []string{filepath.Join(root, "apps/web"), filepath.Join(root, "overlays/prod")},
 		Files:          []string{filepath.Join(root, "apps/web/patches/replicas.yaml"), filepath.Join(root, "tests/smoke.yaml")},
+		Components:     []string{filepath.Join(root, "components/ha")},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("FindManifests =\n%+v\nwant\n%+v", got, want)
@@ -73,7 +77,8 @@ func TestKubeconformArgs(t *testing.T) {
 }
 
 func TestValidateCommand(t *testing.T) {
-	root := manifestTree(t, "apps/web/kustomization.yaml", "apps/web/deployment.yaml", "tests/smoke.yaml")
+	root := manifestTree(t, "apps/web/kustomization.yaml", "apps/web/deployment.yaml", "tests/smoke.yaml",
+		"components/ha/kustomization.yaml=kind: Component\n")
 	env := clitest.New(t)
 	env.On("kubectl", clitest.Reply{Stdout: "kind: Deployment\n"}, "kustomize")
 	env.On("kubeconform", clitest.Reply{Stdout: "Summary: 1 resource found\n"})
@@ -88,8 +93,24 @@ func TestValidateCommand(t *testing.T) {
 		t.Errorf("kubeconform stdin = %q", c.Stdin)
 	}
 	env.MustCall("kubeconform", "-strict -summary -kubernetes-version 1.35.0 "+filepath.Join(root, "tests/smoke.yaml"))
-	if !strings.Contains(r.Stderr, "all valid: 1 Kustomize director(ies), 1 manifest file(s)") {
+	if !strings.Contains(r.Stderr, "all valid: 1 Kustomize director(ies), 1 manifest file(s)\n1 Kustomize component(s) not rendered") {
 		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+	if _, ok := env.Called("kubectl", "kustomize "+filepath.Join(root, "components/ha")); ok {
+		t.Error("a Component was rendered on its own")
+	}
+}
+
+func TestIsComponent(t *testing.T) {
+	root := manifestTree(t,
+		"comp/Kustomization=apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component  \r\n",
+		"plain/kustomization.yaml=resources:\n  - deployment.yaml\n",
+		"kust/kustomization.yml=kind: Kustomization\npatches:\n  - target:\n      kind: Component\n",
+	)
+	for dir, want := range map[string]bool{"comp": true, "plain": false, "kust": false, "missing": false} {
+		if got := isComponent(filepath.Join(root, dir)); got != want {
+			t.Errorf("isComponent(%s) = %v, want %v", dir, got, want)
+		}
 	}
 }
 
