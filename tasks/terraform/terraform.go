@@ -4,6 +4,7 @@
 package terraform
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -12,8 +13,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ccn8-caleb/build-helpers/internal/ci"
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 	"github.com/ccn8-caleb/build-helpers/internal/execx"
+	"github.com/ccn8-caleb/build-helpers/internal/steps"
 )
 
 // Command returns the `bh terraform` command group.
@@ -56,12 +59,16 @@ func fmtCheckCmd() *cobra.Command {
 }
 
 func validateAllCmd() *cobra.Command {
-	return &cobra.Command{
+	var verbose bool
+	cmd := &cobra.Command{
 		Use:   "validate-all [ROOT]",
 		Short: "Run init (no backend) + validate in every directory containing .tf files",
 		Long: "Find every directory under ROOT (default: current directory) that contains .tf files,\n" +
 			"skipping hidden directories such as .terraform, and run `terraform init -backend=false`\n" +
-			"and `terraform validate` in each. All directories are checked before failing.",
+			"and `terraform validate` in each. All directories are checked before failing.\n\n" +
+			"Each directory is one line when it passes, and its full output when it fails;\n" +
+			"-v prints everything as it happens. In GitHub Actions, passing directories' output\n" +
+			"is kept in collapsed log groups.",
 		Args:              cli.Args(cobra.MaximumNArgs(1)),
 		ValidArgsFunction: completeDirs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -74,33 +81,26 @@ func validateAllCmd() *cobra.Command {
 				return cli.Failf("no .tf files found under %s", root)
 			}
 
-			stderr := cmd.ErrOrStderr()
-			var failed []string
-			for _, dir := range dirs {
-				fmt.Fprintf(stderr, "==> %s\n", dir)
-				err := execx.Run(ctx, dir, "terraform", "init", "-backend=false", "-input=false", "-no-color")
-				if err == nil {
-					err = execx.Run(ctx, dir, "terraform", "validate", "-no-color")
-				}
-				if err != nil {
-					if ctx.Err() != nil {
-						return ctx.Err()
-					}
-					failed = append(failed, dir)
-				}
+			r := reporter(cmd, verbose)
+			failed, err := eachDir(ctx, r, dirs, nil, "validate")
+			if err != nil {
+				return err
 			}
 			if len(failed) > 0 {
 				return cli.Failf("%d of %d directories failed validation:\n  %s",
 					len(failed), len(dirs), strings.Join(failed, "\n  "))
 			}
-			fmt.Fprintf(stderr, "all %d directories valid\n", len(dirs))
+			fmt.Fprintf(cmd.ErrOrStderr(), "all %d directories valid\n", len(dirs))
 			return nil
 		},
 	}
+	addVerbose(cmd, &verbose)
+	return cmd
 }
 
 func testAllCmd() *cobra.Command {
-	return &cobra.Command{
+	var verbose bool
+	cmd := &cobra.Command{
 		Use:   "test-all [ROOT]",
 		Short: "Run terraform test in every directory under a root that has Terraform tests",
 		Long: "Find every directory under ROOT (default: current directory) that holds .tf files and\n" +
@@ -108,7 +108,10 @@ func testAllCmd() *cobra.Command {
 			"folder), skipping hidden directories such as .terraform, and run\n" +
 			"`terraform init -backend=false` and `terraform test` in each. All directories are run\n" +
 			"before failing. Finding no tests at all is a failure, so a check can't pass by testing\n" +
-			"nothing.",
+			"nothing.\n\n" +
+			"Each directory is one line when its tests pass, with terraform's count, and its full\n" +
+			"output when they fail; -v prints everything as it happens. In GitHub Actions, passing\n" +
+			"directories' output is kept in collapsed log groups.",
 		Example:           "  bh terraform test-all\n  bh tf test-all modules",
 		Args:              cli.Args(cobra.MaximumNArgs(1)),
 		ValidArgsFunction: completeDirs,
@@ -122,29 +125,61 @@ func testAllCmd() *cobra.Command {
 				return cli.Failf("no Terraform tests (*.tftest.hcl) found under %s", root)
 			}
 
-			stderr := cmd.ErrOrStderr()
-			var failed []string
-			for _, dir := range dirs {
-				fmt.Fprintf(stderr, "==> %s\n", dir)
-				err := execx.Run(ctx, dir, "terraform", "init", "-backend=false", "-input=false", "-no-color")
-				if err == nil {
-					err = execx.Run(ctx, dir, "terraform", "test", "-no-color")
-				}
-				if err != nil {
-					if ctx.Err() != nil {
-						return ctx.Err()
-					}
-					failed = append(failed, dir)
-				}
+			r := reporter(cmd, verbose)
+			failed, err := eachDir(ctx, r, dirs, TestCount, "test")
+			if err != nil {
+				return err
 			}
 			if len(failed) > 0 {
 				return cli.Failf("tests failed in %d of %d directories:\n  %s",
 					len(failed), len(dirs), strings.Join(failed, "\n  "))
 			}
-			fmt.Fprintf(stderr, "tests passed in all %d directories\n", len(dirs))
+			fmt.Fprintf(cmd.ErrOrStderr(), "tests passed in all %d directories\n", len(dirs))
 			return nil
 		},
 	}
+	addVerbose(cmd, &verbose)
+	return cmd
+}
+
+// TestCount picks the count from terraform test's last summary line,
+// "Success! 3 passed, 0 failed.", as "3 passed"; "" when there's none.
+var TestCount = steps.LastLine("Success!", func(line string) string {
+	passed, _, _ := strings.Cut(strings.TrimPrefix(line, "Success! "), ",")
+	return passed
+})
+
+// addVerbose adds -v/--verbose to a command that reports with steps.
+func addVerbose(cmd *cobra.Command, verbose *bool) {
+	cmd.Flags().BoolVarP(verbose, "verbose", "v", false, "print every tool's output as it happens, not only for failures")
+}
+
+// reporter is the steps reporter for a command run: -v, GitHub Actions or
+// quiet.
+func reporter(cmd *cobra.Command, verbose bool) steps.Reporter {
+	return steps.Reporter{W: cmd.ErrOrStderr(), Mode: steps.ModeFor(verbose, ci.Detect(nil))}
+}
+
+// eachDir runs terraform init -backend=false and then terraform <sub> in
+// every directory, one step each, and returns the directories that failed.
+// It stops only when ctx ends.
+func eachDir(ctx context.Context, r steps.Reporter, dirs []string, summary func(string) string, sub string) ([]string, error) {
+	var failed []string
+	for _, dir := range dirs {
+		err := r.Run(dir, summary, func() error {
+			if err := execx.Run(ctx, dir, "terraform", "init", "-backend=false", "-input=false", "-no-color"); err != nil {
+				return err
+			}
+			return execx.Run(ctx, dir, "terraform", sub, "-no-color")
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			failed = append(failed, dir)
+		}
+	}
+	return failed, nil
 }
 
 // ModuleDirs returns every directory under root that directly contains a

@@ -253,6 +253,7 @@ internal/app/      root command: lists the enabled groups
 internal/cli/      Cobra helpers: groups, exit codes, completion helpers
 internal/execx/    running external tools (terraform, kubectl, ...)
 internal/ci/       GitLab CI/CD and GitHub Actions detection (branch, commit, pipeline number)
+internal/steps/    a line per directory for multi-directory commands, full output on failure
 internal/version/  the version, and the build read from Go's build info
 internal/workload/ rules shared by the deploy targets (which container to update)
 tasks/<group>/     one package per group: terraform, github, kubernetes, docker, ecs, aca,
