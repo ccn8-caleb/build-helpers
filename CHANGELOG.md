@@ -8,6 +8,27 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.17] — 2026-12-09 — Container Apps fails a bad image in about a minute
+
+`bh aca` now fails a missing image or a crashing container about a minute after the deploy, from the replicas' state. Before, it waited about 10 minutes for Azure to mark the revision `ActivationFailed`.
+
+### Changed
+
+- **`bh aca` fails a bad image or a crashing container at once.** While waiting, `deploy`, `wait`
+  and `scale` (above 0) read the revision's replicas and print each container problem as it
+  appears. A replica that can't pull its image or keeps crashing (`ImagePullBackOff`,
+  `CrashLoopBackOff` and the other reasons the Kubernetes wait treats as fatal) fails the wait
+  then, instead of when Azure marks the revision `ActivationFailed` about 10 minutes later.
+  `--fail-fast=false` keeps waiting for Azure's verdict. `bh release` on Container Apps fails fast
+  too: in the real-cloud run a missing image and a crashing container each failed within a minute,
+  and the Container Apps tests took 4 minutes instead of 23.
+
+### Fixed
+
+- **`bh aca` system logs.** A message with a line break no longer prints a stray `.` line, and
+  `az`'s own entries ("Connecting to the events collector...") are no longer shown as the
+  revision's.
+
 ## [0.1.16] — 2026-12-09 — Terraform coverage and bh-made release tags
 
 Terraform test coverage you can enforce, and release tags made by bh itself, so infra-nexus can version and tag its releases the same way build-helpers does.

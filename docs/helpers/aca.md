@@ -53,6 +53,7 @@ app and the revision every 10 seconds. Container Apps has no single "rollout fin
 | Revision `provisioningState` is `Failed` | Failed, exit `1`, with Azure's `provisioningError` |
 | Revision `runningState` is `Failed`, or the app's `provisioningState` is `Failed` or `Canceled` | Failed, exit `1` |
 | Revision `runningState` is `ActivationFailed` | Failed, exit `1`: Container Apps gave up starting the revision |
+| A replica's container is waiting with `ImagePullBackOff`, `InvalidImageName`, `ErrImageNeverPull`, `CreateContainerConfigError`, `CreateContainerError` or `CrashLoopBackOff` | Failed at once, exit `1` (with `--fail-fast`, the default) |
 | `Activating`, `Degraded` (at least one replica failed) or `Unhealthy` | Still waiting: replicas may still be starting |
 | Anything else, including states the API reference doesn't list | Still waiting |
 | `--timeout` (default `15m`) passes | Gave up, exit `1` |
@@ -62,18 +63,52 @@ reports image pull failures, failing probes and containers that exit on start. `
 system logs for a whole app and only as JSON (it rejects `--revision` and `--format text` with
 `--type system`), so `bh` reads the app's last 100 entries
 (`az containerapp logs show --type system --format json`), keeps those for the failed revision,
-and prints each as time, type, reason, replica and message. A line it can't read as an entry is
+and prints each on one line as time, type, reason, replica and message. An entry without a revision
+name is kept only if its message names the revision (Azure's "provisioning timed out" entries do;
+`az`'s own "Connecting to the events collector" ones don't). A line it can't read as an entry is
 printed as it is.
 
-**A bad image takes about 10 minutes to fail.** A revision whose image can't be pulled, or whose
-containers keep exiting, stays `Activating` (or `Degraded`, `Unhealthy`) while Container Apps
-retries, because those states also appear while replicas are still starting. In the
-[real-cloud tests](../guides/reference-environments.md) it became `ActivationFailed` about 10
-minutes after the deploy, and `deploy` fails then. `ActivationFailed` isn't in the API
-reference's list of running states, but it's what Azure reports. Keep `--timeout` (default
-`15m`) above that, or a bad image ends as "gave up waiting" instead, without Azure's verdict.
-Catching it sooner from the replicas' state, as the Kubernetes wait does from pods, is
-[planned](https://github.com/ccn8-caleb/build-helpers/issues/17).
+```text
+Recent system logs for myapp-api--x7k2p9q:
+  2026-12-03 05:22:45.1236119 +0000 UTC  Warning  ImagePullFail  myapp-api--x7k2p9q-6b7f8db754-89zcz  Image myregistry.azurecr.io/myapp-api:main__1a2b3c4d-42 not found in registry. …
+  2026-12-03 05:33:49.647136 +0000 UTC  Warning  ContainerTerminated  myapp-api--x7k2p9q-d4c5d4dfc-bwc5q  Container 'myapp-api' was terminated with exit code '3' and reason 'ProcessExited'
+```
+
+Why not watch the system logs instead of the replicas? They report a failed pull or a crash a few
+seconds sooner, but only for the whole app, through a slower call, and in a format the API doesn't
+describe. The replica list is documented and scoped to the revision, so it decides; the logs
+explain.
+
+**A bad image fails at once, from the replicas' state.** A revision whose image can't be pulled,
+or whose containers keep exiting, stays `Activating` (or `Degraded`, `Unhealthy`) while Container
+Apps retries, because those states also appear while replicas are still starting. Azure only marks
+it `ActivationFailed` when it gives up: about 10 minutes after the deploy in the
+[real-cloud tests](../guides/reference-environments.md). (`ActivationFailed` isn't in the API
+reference's list of running states, but it's what Azure reports.)
+
+So while it waits, `bh` also reads the revision's replicas
+(`az containerapp replica list --revision <revision>`), the way the Kubernetes wait reads pods.
+Each container problem is printed once, as it appears:
+
+```text
+myapp-api: revision myapp-api--x7k2p9q: Provisioned, Activating, health None, 1 replicas
+  replica myapp-api--x7k2p9q-6df866b88d-lm8zj, container myapp-api: CrashLoopBackOff (5 restarts)
+```
+
+- The API documents each container's `runningState` (`Running`, `Waiting`, `Terminated`) and
+  `restartCount`. Why a container is waiting is only in the free text of `runningStateDetails`
+  ("Container is waiting with reason: ImagePullBackOff on …"), so `bh` reads the reason from
+  there. A waiting container whose text doesn't have that shape is no signal, as is a replica list
+  that fails or is empty (a revision at zero replicas has none).
+- The reasons that fail the wait are those the [Kubernetes wait](kubernetes.md) treats as fatal.
+  Other reasons, such as a first `ErrImagePull` that the platform retries, are only printed.
+  `PullingImage`, `ContainerCreating`, `PodInitializing` and `Unknown` aren't printed at all:
+  a new replica's container passes through them while it starts (`Unknown` between pull
+  attempts).
+- With `--fail-fast=false`, problems are printed but the wait goes on to `ActivationFailed` or
+  `--timeout`. Keep `--timeout` (default `15m`) above Azure's 10 minutes then, or a bad image ends as
+  "gave up waiting", without Azure's verdict.
+- Scaling to zero doesn't read replicas: it only waits for the revision to be provisioned.
 
 ## Scale an app
 

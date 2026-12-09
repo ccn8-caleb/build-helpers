@@ -36,10 +36,18 @@ func AddGroupFlag(cmd *cobra.Command, group *string) {
 	_ = cmd.RegisterFlagCompletionFunc("group", cobra.NoFileCompletions)
 }
 
-// target is an app and how long to wait for it.
+// target is an app and how to wait for it.
 type target struct {
 	group, app string
 	timeout    time.Duration
+	failFast   bool
+}
+
+// client returns a Client for the command, with the wait settings.
+func (t *target) client(cmd *cobra.Command) *Client {
+	c := NewClient(cmd.ErrOrStderr())
+	c.FailFast = t.failFast
+	return c
 }
 
 func (t *target) register(cmd *cobra.Command) {
@@ -51,6 +59,7 @@ func (t *target) register(cmd *cobra.Command) {
 	_ = cmd.RegisterFlagCompletionFunc("app", cobra.NoFileCompletions)
 	cmd.Flags().DurationVar(&t.timeout, "timeout", 15*time.Minute, "how long to wait for the revision, e.g. 10m")
 	_ = cmd.RegisterFlagCompletionFunc("timeout", cli.FixedCompletions("5m", "10m", "15m", "30m"))
+	cmd.Flags().BoolVar(&t.failFast, "fail-fast", true, "fail as soon as a replica can't pull its image or keeps crashing")
 }
 
 func deployCmd() *cobra.Command {
@@ -66,6 +75,10 @@ func deployCmd() *cobra.Command {
 			"until that revision is provisioned, is the app's latest ready revision, and isn't\n" +
 			"degraded or unhealthy. On failure, the revision's recent system logs are printed:\n" +
 			"usually the actual error (an image that can't be pulled, a failing probe).\n\n" +
+			"While waiting, it reads the revision's replicas and prints container problems as they\n" +
+			"appear. With --fail-fast (the default), a replica that can't pull its image or keeps\n" +
+			"crashing fails the deploy at once, instead of when Container Apps gives up on the\n" +
+			"revision about 10 minutes later.\n\n" +
 			"With one container in the app, --container isn't needed. With several, it defaults to\n" +
 			"the container named like the app. Prints the revision name.",
 		Example: "  bh aca deploy -g myapp-rg -a myapp-api -i myregistry.azurecr.io/myapp-api:main__1a2b3c4d-42\n" +
@@ -76,7 +89,7 @@ func deployCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 			defer cancel()
-			res, err := NewClient(cmd.ErrOrStderr()).Deploy(ctx, t.group, t.app, container, image, nil, wait)
+			res, err := t.client(cmd).Deploy(ctx, t.group, t.app, container, image, nil, wait)
 			if res.Revision != "" {
 				fmt.Fprintln(cmd.OutOrStdout(), res.Revision)
 			}
@@ -108,7 +121,9 @@ func scaleCmd() *cobra.Command {
 		Short: "Set a container app's minimum replica count",
 		Long: "Set the app's minimum number of replicas, and wait for the resulting revision: until it's\n" +
 			"ready, or at 0 until it's provisioned (it may carry an image that never starts, such as a\n" +
-			"failed canary's, and at 0 doesn't need to). If the count is already set, nothing changes.\n\n" +
+			"failed canary's, and at 0 doesn't need to). If the count is already set, nothing changes.\n" +
+			"Above 0, --fail-fast (the default) fails as soon as a replica can't pull its image or\n" +
+			"keeps crashing.\n\n" +
 			"At 0 the app scales to zero when idle and isn't billed for usage, which is how a\n" +
 			"pre-environment is switched off. Container Apps can't fully stop an app: incoming\n" +
 			"requests (or other scale rules) still start replicas. Scaling in to zero happens after\n" +
@@ -123,7 +138,7 @@ func scaleCmd() *cobra.Command {
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 			defer cancel()
-			if err := NewClient(cmd.ErrOrStderr()).SetMinReplicas(ctx, t.group, t.app, minReplicas, wait); err != nil {
+			if err := t.client(cmd).SetMinReplicas(ctx, t.group, t.app, minReplicas, wait); err != nil {
 				return cli.Failf("%v", err)
 			}
 			return nil
@@ -143,14 +158,16 @@ func waitCmd() *cobra.Command {
 		Use:   "wait",
 		Short: "Wait for a container app's latest revision to be ready and healthy",
 		Long: "Wait until the app's latest revision is provisioned, ready and healthy, failing if it\n" +
-			"fails or --timeout passes. For deploys started by something else, such as Terraform.",
+			"fails or --timeout passes. For deploys started by something else, such as Terraform.\n" +
+			"As with deploy, --fail-fast (the default) fails as soon as a replica can't pull its\n" +
+			"image or keeps crashing.",
 		Example:           "  bh aca wait -g myapp-rg -a myapp-api --timeout 10m",
 		Args:              cli.Args(cobra.NoArgs),
 		ValidArgsFunction: cli.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 			defer cancel()
-			c := NewClient(cmd.ErrOrStderr())
+			c := t.client(cmd)
 			a, err := c.GetApp(ctx, t.group, t.app)
 			if err != nil {
 				return cli.Failf("%v", err)
