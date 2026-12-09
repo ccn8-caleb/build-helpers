@@ -289,6 +289,7 @@ func TestAzure(t *testing.T) {
 		// An Azure registry without a cluster means Container Apps.
 		scenarios(t, target{
 			name: "aca", env: base, main: out["aca_app"], pre: out["aca_pre_app"],
+			crashSays: "exit code '3'", // from the revision's system logs
 		}, tag)
 	})
 	t.Run("aks", func(t *testing.T) {

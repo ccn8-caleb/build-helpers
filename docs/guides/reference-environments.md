@@ -45,7 +45,8 @@ whole cloud whose environment isn't up.
 ## Cost
 
 These create billed resources. Each environment is meant to exist only for a test run, from about
-15 minutes (AKS only) to about 50 minutes (Container Apps; see [the timings](#how-long-a-run-takes)).
+15 minutes (AKS only) to about 30 minutes (Container Apps, most of it deleting the environment; see
+[the timings](#how-long-a-run-takes)).
 Rough figures, at list prices when this was written (check current pricing):
 
 | Resource | Roughly |
@@ -144,24 +145,28 @@ local file in the fetched checkout, ignored by git.
 
 ### How long a run takes
 
-From the first runs (AWS in us-east-1, Azure in eastus, December 2026), one target at a time:
+From the runs in December 2026 (AWS in us-east-1, Azure in eastus), one target at a time:
 
 | Run | Create | Tests | Destroy | Total |
 | --- | --- | --- | --- | --- |
 | ECS only (`TF_VAR_enable_eks=false`) | 1 minute | 21 minutes | 1 minute | 23 minutes |
 | EKS only (`TF_VAR_enable_ecs=false`) | 10 minutes | 1.5 minutes | 9.5 minutes | 21 minutes |
 | AKS only (`TF_VAR_enable_aca=false`) | 6.5 minutes | 1.5 minutes | 6.5 minutes | 15 minutes |
-| Container Apps only (`TF_VAR_enable_aks=false`) | 4 minutes | 23 minutes | 23 minutes | 49 minutes |
+| Container Apps only (`TF_VAR_enable_aks=false`) | 3 minutes | 4 minutes | 25 minutes | 32 minutes |
 
 On Kubernetes the cluster takes the time; the tests themselves take seconds, because
 `bh kubernetes deploy` fails as soon as a pod can't pull its image or keeps crashing.
+On Container Apps, destroying the environment takes the time (about 25 minutes); the tests take 4
+minutes, because [`bh aca`](../helpers/aca.md#how-waiting-works) reads the replicas' state the
+same way. In the 2026-12-09 run a replica reported `ImagePullBackOff` 32 seconds after its revision
+was created and `CrashLoopBackOff` after 15 seconds, and each failed canary ended within a minute.
 
-On ECS and Container Apps the tests take the time, because a failed canary only fails once the
-platform gives up on it. ECS's deployment circuit breaker took about 10 minutes for an image that
-doesn't exist. Container Apps took about 10.5 minutes to mark a revision `ActivationFailed`.
-Before 0.1.8 a Container Apps run took 83 minutes, because `bh` didn't recognise `ActivationFailed`
-and waited out its timeouts ([#15](https://github.com/ccn8-caleb/build-helpers/issues/15)).
-Destroying the Container Apps environment alone takes about 22 minutes.
+On ECS the tests take the time, because a failed canary only fails once the platform gives up on
+it: ECS's deployment circuit breaker took about 10 minutes for an image that doesn't exist.
+Container Apps used to be the same: before `bh` read replica state, it waited for Azure to mark the
+revision `ActivationFailed`, about 10.5 minutes per failed canary, and a run took 49 minutes. Before
+0.1.8 it took 83 minutes, because `bh` didn't recognise `ActivationFailed` and waited out its
+timeouts ([#15](https://github.com/ccn8-caleb/build-helpers/issues/15)).
 
 A run with both targets of a cloud takes about the two added together, minus a few minutes of
 shared set-up.

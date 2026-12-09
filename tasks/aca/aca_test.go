@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,13 +14,16 @@ import (
 
 // fakeAZ answers az CLI calls. Each `revision show` returns the next
 // revision state (repeating the last); `show` returns the app, whose
-// latest ready revision follows the revision once it's Provisioned.
+// latest ready revision follows the revision once it's Provisioned and
+// neither activating nor failed, as on real Container Apps.
 type fakeAZ struct {
-	app       App
-	revisions []Revision
-	calls     [][]string
-	newRev    string // latestRevisionName after an update
-	logs      string
+	app        App
+	revisions  []Revision
+	calls      [][]string
+	newRev     string // latestRevisionName after an update
+	logs       string
+	replicas   []string // each replica list's JSON in turn (repeating the last); none means []
+	replicaErr error
 }
 
 func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
@@ -37,18 +42,30 @@ func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
 		if len(f.revisions) > 1 {
 			f.revisions = f.revisions[1:]
 		}
-		if r.Properties.ProvisioningState == "Provisioned" && !strings.HasSuffix(r.Properties.RunningState, "Failed") {
+		if r.Properties.ProvisioningState == "Provisioned" && !strings.HasPrefix(r.Properties.RunningState, "Activat") && r.Properties.RunningState != "Failed" {
 			f.app.Properties.LatestReadyRevisionName = r.Name
 		}
 		return json.Marshal(r)
 	case args[1] == "logs":
 		return []byte(f.logs), nil
+	case args[1] == "replica" && args[2] == "list":
+		if f.replicaErr != nil {
+			return nil, f.replicaErr
+		}
+		if len(f.replicas) == 0 {
+			return []byte("[]"), nil
+		}
+		r := f.replicas[0]
+		if len(f.replicas) > 1 {
+			f.replicas = f.replicas[1:]
+		}
+		return []byte(r), nil
 	}
 	return nil, fmt.Errorf("unexpected call %v", args)
 }
 
 func (f *fakeAZ) client(log *bytes.Buffer) *Client {
-	return &Client{Run: f.run, Log: log, Poll: time.Millisecond}
+	return &Client{Run: f.run, Log: log, Poll: time.Millisecond, FailFast: true}
 }
 
 func (f *fakeAZ) called(sub string) string {
@@ -310,7 +327,10 @@ func TestFormatSystemLog(t *testing.T) {
 		show            bool
 	}{
 		{"entry", `{"TimeStamp":"t","Type":"Warning","RevisionName":"r2","ReplicaName":"r2-x","Msg":"Back-off pulling image","Reason":"BackOff"}`, "t  Warning  BackOff  r2-x  Back-off pulling image", true},
-		{"no revision named", `{"Msg":"Connecting to the events collector...","Reason":"StartingGettingEvents"}`, "StartingGettingEvents  Connecting to the events collector...", true},
+		{"az's own entry", `{"TimeStamp":"t","Type":"Normal","Msg":"Connecting to the events collector...","Reason":"StartingGettingEvents"}`, "", false},
+		{"revision only in the message", `{"Type":"Warning","Msg":"Revision 'r2' provisioning timed out after progression deadline.","Reason":"Deployment Progress Deadline Exceeded."}`, "Warning  Deployment Progress Deadline Exceeded.  Revision 'r2' provisioning timed out after progression deadline.", true},
+		{"line breaks", `{"RevisionName":"r2","Msg":"Image reg/api:x not found in registry. Error: {}\n.","Reason":"ImagePullFail"}`, "ImagePullFail  Image reg/api:x not found in registry. Error: {}.", true},
+		{"line breaks between words", `{"RevisionName":"r2","Msg":"first line\r\nsecond line"}`, "first line second line", true},
 		{"other revision", `{"RevisionName":"r1","Msg":"x"}`, "", false},
 		{"not json", "WARNING: something az printed", "WARNING: something az printed", true},
 		{"json without a message", `{"other":"shape"}`, `{"other":"shape"}`, true},
@@ -321,5 +341,140 @@ func TestFormatSystemLog(t *testing.T) {
 		if got != tt.want || show != tt.show {
 			t.Errorf("%s: FormatSystemLog = %q, %v; want %q, %v", tt.name, got, show, tt.want, tt.show)
 		}
+	}
+}
+
+// fixture reads a trimmed capture of az containerapp replica list from a
+// real Container Apps run (December 2026, az 2.94), with IDs removed.
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestReplicaProblems(t *testing.T) {
+	decode := func(raw string) []Replica {
+		var rs []Replica
+		if err := json.Unmarshal([]byte(raw), &rs); err != nil {
+			t.Fatal(err)
+		}
+		return rs
+	}
+	if got := ReplicaProblems(decode(fixture(t, "replicas-missing-image.json"))); len(got) != 1 ||
+		got[0] != (Problem{Replica: "bh-e2e-app-pre--0000002-694998c4ff-ttxrf", Container: "bh-e2e-app", Reason: "ImagePullBackOff", Fatal: true}) {
+		t.Errorf("missing image: %+v", got)
+	}
+	got := ReplicaProblems(decode(fixture(t, "replicas-crash.json")))
+	if len(got) != 1 || got[0].Reason != "CrashLoopBackOff" || got[0].Restarts != 5 || !got[0].Fatal {
+		t.Fatalf("crash: %+v", got)
+	}
+	if s := got[0].String(); s != "replica bh-e2e-app-pre--0000004-6df866b88d-lm8zj, container bh-e2e-app: CrashLoopBackOff (5 restarts)" {
+		t.Errorf("String() = %q", s)
+	}
+
+	var r Replica
+	r.Name = "r2-x"
+	r.Properties.Containers = []ReplicaContainer{
+		{Name: "running", RunningState: "Running"},
+		{Name: "creating", RunningState: "Waiting", RunningStateDetails: "Container is waiting with reason: ContainerCreating on node-1."},
+		{Name: "pulling-image", RunningState: "Waiting", RunningStateDetails: "Container is waiting with reason: PullingImage on node-1."},
+		{Name: "between-pulls", RunningState: "Waiting", RunningStateDetails: "Container is waiting with reason: Unknown on node-1."},
+		{Name: "unreadable", RunningState: "Waiting", RunningStateDetails: "Waiting."},
+		{Name: "pulling", RunningState: "Waiting", RunningStateDetails: "Container is waiting with reason: ErrImagePull on node-1."},
+		{Name: "exited", RunningState: "Terminated", RestartCount: 1},
+	}
+	got = ReplicaProblems([]Replica{r})
+	if len(got) != 1 || got[0].Container != "pulling" || got[0].Fatal {
+		t.Errorf("only the first pull failure, not fatal yet: %+v", got)
+	}
+}
+
+func TestWaitingReason(t *testing.T) {
+	for details, want := range map[string]string{
+		"Container is waiting with reason: CrashLoopBackOff on node-1.": "CrashLoopBackOff",
+		"Container is waiting with reason: ImagePullBackOff":            "ImagePullBackOff",
+		"System Identity Container is still running.":                   "",
+		"": "",
+	} {
+		if got := WaitingReason(details); got != want {
+			t.Errorf("WaitingReason(%q) = %q, want %q", details, got, want)
+		}
+	}
+}
+
+// A missing image, as seen on real Container Apps: the revision stays
+// Activating, but its replica says ImagePullBackOff, so the deploy fails
+// then, not 10 minutes later at ActivationFailed.
+func TestDeployFailsFastOnMissingImage(t *testing.T) {
+	f := &fakeAZ{
+		app:       app(Container{"bh-e2e-app", "reg/api:old"}),
+		newRev:    "myapp-api--rev2",
+		revisions: []Revision{rev("myapp-api--rev2", "Provisioned", "Activating", "None", 1)},
+		replicas:  []string{"[]", fixture(t, "replicas-missing-image.json")},
+		logs:      `{"TimeStamp":"t1","Type":"Warning","RevisionName":"myapp-api--rev2","ReplicaName":"r2-x","Msg":"Image reg/api:missing not found in registry.\n.","Reason":"ImagePullFail"}` + "\n",
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var log bytes.Buffer
+	_, err := f.client(&log).Deploy(ctx, "rg", "myapp-api", "", "reg/api:missing", nil, true)
+	if err == nil || !strings.Contains(err.Error(), "a replica is in ImagePullBackOff") {
+		t.Fatalf("err = %v\n%s", err, log.String())
+	}
+	for _, want := range []string{
+		"  replica bh-e2e-app-pre--0000002-694998c4ff-ttxrf, container bh-e2e-app: ImagePullBackOff\n",
+		"t1  Warning  ImagePullFail  r2-x  Image reg/api:missing not found in registry.\n",
+	} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, log.String())
+		}
+	}
+	if l := f.called("replica"); !strings.Contains(l, "--revision myapp-api--rev2") || !strings.Contains(l, "--resource-group rg") {
+		t.Errorf("replica call = %q", l)
+	}
+}
+
+// With FailFast off, a crash loop is reported once but the wait goes on to
+// Azure's verdict.
+func TestDeployWithoutFailFast(t *testing.T) {
+	crash := fixture(t, "replicas-crash.json")
+	f := &fakeAZ{
+		app:    app(Container{"bh-e2e-app", "reg/api:old"}),
+		newRev: "myapp-api--rev2",
+		revisions: []Revision{
+			rev("myapp-api--rev2", "Provisioned", "Activating", "None", 1),
+			rev("myapp-api--rev2", "Provisioned", "Activating", "None", 1),
+			rev("myapp-api--rev2", "Provisioned", "ActivationFailed", "Unhealthy", 1),
+		},
+		replicas: []string{crash},
+	}
+	var log bytes.Buffer
+	c := f.client(&log)
+	c.FailFast = false
+	_, err := c.Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:crash", nil, true)
+	if err == nil || !strings.Contains(err.Error(), "gave up starting the revision") {
+		t.Fatalf("err = %v", err)
+	}
+	if n := strings.Count(log.String(), "CrashLoopBackOff (5 restarts)"); n != 1 {
+		t.Errorf("problem logged %d times, want once:\n%s", n, log.String())
+	}
+}
+
+// A replica list that fails is no signal: the wait carries on.
+func TestDeployReplicaListFails(t *testing.T) {
+	f := &fakeAZ{
+		app:    app(Container{"web", "reg/api:old"}),
+		newRev: "myapp-api--rev2",
+		revisions: []Revision{
+			rev("myapp-api--rev2", "Provisioned", "Activating", "None", 1),
+			rev("myapp-api--rev2", "Provisioned", "Running", "Healthy", 1),
+		},
+		replicaErr: fmt.Errorf("ResourceNotFound"),
+	}
+	var log bytes.Buffer
+	if _, err := f.client(&log).Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:new", nil, true); err != nil {
+		t.Fatalf("Deploy: %v\n%s", err, log.String())
 	}
 }

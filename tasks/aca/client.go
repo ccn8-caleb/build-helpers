@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +24,10 @@ type Client struct {
 	Log io.Writer
 	// Poll is how often Wait checks the revision. Defaults to 10s.
 	Poll time.Duration
+	// FailFast ends a wait as soon as a replica of the revision reports a
+	// container that can't start and won't recover (see FatalReasons),
+	// instead of when Container Apps gives up about 10 minutes later.
+	FailFast bool
 }
 
 // NewClient returns a Client that runs the real az CLI.
@@ -30,8 +36,9 @@ func NewClient(log io.Writer) *Client {
 		Run: func(ctx context.Context, args ...string) ([]byte, error) {
 			return execx.Output(ctx, "", "az", args...)
 		},
-		Log:  log,
-		Poll: 10 * time.Second,
+		Log:      log,
+		Poll:     10 * time.Second,
+		FailFast: true,
 	}
 }
 
@@ -93,6 +100,29 @@ type Revision struct {
 	} `json:"properties"`
 }
 
+// Replica is the part of a revision's replica (az containerapp replica
+// list) bh uses. Field names follow the Container Apps REST API.
+type Replica struct {
+	Name       string `json:"name"`
+	Properties struct {
+		RunningState        string             `json:"runningState"` // Running, NotRunning, Unknown
+		RunningStateDetails string             `json:"runningStateDetails"`
+		Containers          []ReplicaContainer `json:"containers"`
+	} `json:"properties"`
+}
+
+// ReplicaContainer is one container of a replica. The API documents
+// RunningState and RestartCount; why a container is waiting is only in
+// the free text of RunningStateDetails, as "Container is waiting with
+// reason: ImagePullBackOff on <node>.".
+type ReplicaContainer struct {
+	Name                string `json:"name"`
+	RunningState        string `json:"runningState"` // Running, Terminated, Waiting
+	RunningStateDetails string `json:"runningStateDetails"`
+	RestartCount        int    `json:"restartCount"`
+	Ready               bool   `json:"ready"`
+}
+
 // GetApp returns the container app.
 func (c *Client) GetApp(ctx context.Context, group, app string) (App, error) {
 	var a App
@@ -105,6 +135,14 @@ func (c *Client) GetRevision(ctx context.Context, group, app, revision string) (
 	var r Revision
 	err := c.az(ctx, &r, "revision", "show", "--name", app, "--resource-group", group, "--revision", revision)
 	return r, err
+}
+
+// ListReplicas returns the revision's replicas. It's empty when the
+// revision has none, for example once it's scaled to zero.
+func (c *Client) ListReplicas(ctx context.Context, group, app, revision string) ([]Replica, error) {
+	var rs []Replica
+	err := c.az(ctx, &rs, "replica", "list", "--name", app, "--resource-group", group, "--revision", revision)
+	return rs, err
 }
 
 // Update describes an az containerapp update. Empty fields are left as
@@ -231,12 +269,20 @@ func orUnknown(s string) string {
 // Wait polls the app and revision until Progress reports goal reached or
 // failed, or ctx ends. It logs the summary whenever it changes, and on
 // failure the app's recent system logs.
+//
+// Unless only provisioning is wanted, it also reads the revision's
+// replicas while it waits and logs each container problem once as it
+// appears; with FailFast, a fatal one ends the wait. Azure's own verdict
+// (ActivationFailed) takes about 10 minutes, while replica state shows a
+// missing image or a crash loop as soon as the replica retries. A replica
+// list that fails or is empty is no signal either way.
 func (c *Client) Wait(ctx context.Context, group, app, revision string, goal Goal) error {
 	poll := c.Poll
 	if poll <= 0 {
 		poll = 10 * time.Second
 	}
 	last := ""
+	seen := map[string]bool{}
 	fail := func(msg string) error {
 		c.logSystemLogs(group, app, revision)
 		return fmt.Errorf("%s: %s", app, msg)
@@ -264,12 +310,92 @@ func (c *Client) Wait(ctx context.Context, group, app, revision string, goal Goa
 		case Failed:
 			return fail(summary)
 		}
+		if goal != Provisioned {
+			if replicas, err := c.ListReplicas(ctx, group, app, revision); err == nil {
+				for _, p := range ReplicaProblems(replicas) {
+					if key := p.Replica + "/" + p.Container + "/" + p.Reason; !seen[key] {
+						seen[key] = true
+						fmt.Fprintf(c.Log, "  %s\n", p)
+					}
+					if c.FailFast && p.Fatal {
+						return fail(fmt.Sprintf("a replica is in %s (%s)", p.Reason, summary))
+					}
+				}
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return fail("gave up waiting (" + summary + ")")
 		case <-time.After(poll):
 		}
 	}
+}
+
+// FatalReasons are container waiting reasons that don't fix themselves:
+// the image can't be pulled (after the platform's own retries), the image
+// name or container config is wrong, or the container keeps exiting. They
+// are the Kubernetes reasons the Kubernetes wait treats as fatal, which is
+// what Container Apps reports underneath.
+var FatalReasons = []string{
+	"ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull",
+	"CreateContainerConfigError", "CreateContainerError", "CrashLoopBackOff",
+}
+
+// Problem is a container of a replica that is waiting to start for a
+// reason other than being created.
+type Problem struct {
+	Replica, Container, Reason string
+	Restarts                   int
+	Fatal                      bool // Reason is one of FatalReasons
+}
+
+// String formats the problem as Wait prints it.
+func (p Problem) String() string {
+	s := fmt.Sprintf("replica %s, container %s: %s", p.Replica, p.Container, p.Reason)
+	if p.Restarts > 0 {
+		s += fmt.Sprintf(" (%d restarts)", p.Restarts)
+	}
+	return s
+}
+
+// ReplicaProblems finds the replicas' waiting containers, other than
+// those still starting (startingReasons). A waiting container whose
+// reason can't be read from its details is left out: no signal, rather
+// than a guess.
+func ReplicaProblems(replicas []Replica) []Problem {
+	var out []Problem
+	for _, r := range replicas {
+		for _, ct := range r.Properties.Containers {
+			if ct.RunningState != "Waiting" {
+				continue
+			}
+			reason := WaitingReason(ct.RunningStateDetails)
+			if reason == "" || slices.Contains(startingReasons, reason) {
+				continue
+			}
+			out = append(out, Problem{Replica: r.Name, Container: ct.Name, Reason: reason,
+				Restarts: ct.RestartCount, Fatal: slices.Contains(FatalReasons, reason)})
+		}
+	}
+	return out
+}
+
+// startingReasons are waiting reasons of a container that is still
+// starting, which ReplicaProblems doesn't report. On real Container Apps
+// a new replica's container waits with PullingImage, and between pull
+// attempts with Unknown, before ImagePullBackOff or a crash.
+var startingReasons = []string{"ContainerCreating", "PodInitializing", "PullingImage", "Unknown"}
+
+var waitingReason = regexp.MustCompile(`with reason:\s*([A-Za-z]+)`)
+
+// WaitingReason reads the reason from a waiting container's details
+// ("Container is waiting with reason: CrashLoopBackOff on <node>."), or
+// returns "" if the text doesn't have that shape.
+func WaitingReason(details string) string {
+	if m := waitingReason.FindStringSubmatch(details); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // logSystemLogs prints recent system logs for the revision, which is where
@@ -317,10 +443,14 @@ type SystemLog struct {
 }
 
 // FormatSystemLog turns one line of az's system log output into a readable
-// line, and reports whether to show it: not when it's blank, or when it
-// names a revision other than revision. A line that isn't a JSON entry, or
-// has no message, is shown as it is, so nothing is hidden if az's format
-// changes.
+// line (a message's line breaks become spaces), and reports whether to
+// show it: not when it's blank, and with revision given, only when the
+// entry names that revision or, without a revision name, mentions it in
+// its message. That drops other revisions' entries and az's own ones
+// ("Connecting to the events collector..."), but keeps Azure's
+// "provisioning timed out" entries, which name the revision only in their
+// text. A line that isn't a JSON entry, or has no message, is shown as it
+// is, so nothing is hidden if az's format changes.
 func FormatSystemLog(raw, revision string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -330,7 +460,8 @@ func FormatSystemLog(raw, revision string) (string, bool) {
 	if err := json.Unmarshal([]byte(raw), &e); err != nil || e.Msg == "" {
 		return raw, true
 	}
-	if revision != "" && e.RevisionName != "" && e.RevisionName != revision {
+	if revision != "" && e.RevisionName != revision &&
+		(e.RevisionName != "" || !strings.Contains(e.Msg, revision)) {
 		return "", false
 	}
 	var parts []string
@@ -339,7 +470,25 @@ func FormatSystemLog(raw, revision string) (string, bool) {
 			parts = append(parts, p)
 		}
 	}
-	return strings.Join(append(parts, e.Msg), "  "), true
+	return strings.Join(append(parts, oneLine(e.Msg)), "  "), true
+}
+
+// oneLine joins a message's lines with spaces, except before a line that
+// starts with punctuation (Azure ends some messages with "\n."), so each
+// entry prints as one line.
+func oneLine(msg string) string {
+	var b strings.Builder
+	for _, l := range strings.Split(msg, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || (l == "." && strings.HasSuffix(b.String(), ".")) {
+			continue
+		}
+		if b.Len() > 0 && !strings.ContainsAny(l[:1], ".,;:!?)]}") {
+			b.WriteByte(' ')
+		}
+		b.WriteString(l)
+	}
+	return b.String()
 }
 
 // DeployResult describes a finished deploy.

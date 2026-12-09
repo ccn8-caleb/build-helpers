@@ -1,0 +1,23 @@
+[
+  {
+    "name": "bh-e2e-app-pre--0000004-6df866b88d-lm8zj",
+    "properties": {
+      "containers": [
+        {
+          "name": "bh-e2e-app",
+          "ready": false,
+          "restartCount": 5,
+          "runningState": "Waiting",
+          "runningStateDetails": "Container is waiting with reason: CrashLoopBackOff on node-1.",
+          "started": false
+        }
+      ],
+      "createdTime": "2026-12-03T04:42:38Z",
+      "initContainers": [],
+      "runningState": "NotRunning",
+      "runningStateDetails": "System Identity Container is still running."
+    },
+    "resourceGroup": "bh-e2e-rg",
+    "type": "Microsoft.App/containerapps/revisions/replicas"
+  }
+]

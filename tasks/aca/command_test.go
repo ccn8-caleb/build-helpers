@@ -162,3 +162,37 @@ func TestWaitCommandFails(t *testing.T) {
 		t.Errorf("az's error not shown:\n%s", r.Stderr)
 	}
 }
+
+// fakeCrashLoop answers a wait on a revision that stays Activating while
+// its replica is in CrashLoopBackOff (the captured real response).
+func fakeCrashLoop(t *testing.T, env *clitest.Env) {
+	a := app(Container{"myapp-api", "reg/api:old"})
+	a.Properties.LatestReadyRevisionName = "myapp-api--rev0" // rev1 isn't ready
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, a)}, "containerapp show")
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, rev("myapp-api--rev1", "Provisioned", "Activating", "None", 1))}, "revision show")
+	env.On("az", clitest.Reply{Stdout: fixture(t, "replicas-crash.json")}, "replica list", "--revision myapp-api--rev1")
+	env.On("az", clitest.Reply{Stdout: `{"Type":"Warning","RevisionName":"myapp-api--rev1","Msg":"Container 'myapp-api' was terminated with exit code '3' and reason 'ProcessExited'","Reason":"ContainerTerminated"}`},
+		"logs show", "--type system")
+}
+
+func TestWaitCommandFailsFast(t *testing.T) {
+	env := clitest.New(t)
+	fakeCrashLoop(t, env)
+	r := env.Run(Command(), "aca", "wait", "-g", "rg", "-a", "myapp-api")
+	env.Expect(r, 1)
+	for _, want := range []string{"container bh-e2e-app: CrashLoopBackOff (5 restarts)", "a replica is in CrashLoopBackOff", "exit code '3'"} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+		}
+	}
+}
+
+func TestWaitCommandNoFailFast(t *testing.T) {
+	env := clitest.New(t)
+	fakeCrashLoop(t, env)
+	r := env.Run(Command(), "aca", "wait", "-g", "rg", "-a", "myapp-api", "--fail-fast=false", "--timeout", "2s") // one poll, then the 10s interval outlasts it
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "CrashLoopBackOff (5 restarts)") || !strings.Contains(r.Stderr, "gave up waiting") {
+		t.Errorf("want the problem reported and the wait carried on to --timeout:\n%s", r.Stderr)
+	}
+}
