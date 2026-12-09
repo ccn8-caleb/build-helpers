@@ -100,9 +100,11 @@ myapp-api: revision myapp-api--x7k2p9q: Provisioned, Activating, health None, 1 
   ("Container is waiting with reason: ImagePullBackOff on …"), so `bh` reads the reason from
   there. A waiting container whose text doesn't have that shape is no signal, as is a replica list
   that fails or is empty (a revision at zero replicas has none).
-- The reasons that fail the wait are those the [Kubernetes wait](kubernetes.md) treats as fatal:
-  the first `ErrImagePull` is only printed, since the platform retries it, and becomes
-  `ImagePullBackOff` once that retry fails too.
+- The reasons that fail the wait are those the [Kubernetes wait](kubernetes.md) treats as fatal.
+  Other reasons, such as a first `ErrImagePull` that the platform retries, are only printed.
+  `PullingImage`, `ContainerCreating`, `PodInitializing` and `Unknown` aren't printed at all:
+  a new replica's container passes through them while it starts (`Unknown` between pull
+  attempts).
 - With `--fail-fast=false`, problems are printed but the wait goes on to `ActivationFailed` or
   `--timeout`. Keep `--timeout` (default `15m`) above Azure's 10 minutes then, or a bad image ends as
   "gave up waiting", without Azure's verdict.

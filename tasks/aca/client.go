@@ -359,8 +359,9 @@ func (p Problem) String() string {
 }
 
 // ReplicaProblems finds the replicas' waiting containers, other than
-// those still being created. A waiting container whose reason can't be
-// read from its details is left out: no signal, rather than a guess.
+// those still starting (startingReasons). A waiting container whose
+// reason can't be read from its details is left out: no signal, rather
+// than a guess.
 func ReplicaProblems(replicas []Replica) []Problem {
 	var out []Problem
 	for _, r := range replicas {
@@ -369,7 +370,7 @@ func ReplicaProblems(replicas []Replica) []Problem {
 				continue
 			}
 			reason := WaitingReason(ct.RunningStateDetails)
-			if reason == "" || reason == "ContainerCreating" || reason == "PodInitializing" {
+			if reason == "" || slices.Contains(startingReasons, reason) {
 				continue
 			}
 			out = append(out, Problem{Replica: r.Name, Container: ct.Name, Reason: reason,
@@ -378,6 +379,12 @@ func ReplicaProblems(replicas []Replica) []Problem {
 	}
 	return out
 }
+
+// startingReasons are waiting reasons of a container that is still
+// starting, which ReplicaProblems doesn't report. On real Container Apps
+// a new replica's container waits with PullingImage, and between pull
+// attempts with Unknown, before ImagePullBackOff or a crash.
+var startingReasons = []string{"ContainerCreating", "PodInitializing", "PullingImage", "Unknown"}
 
 var waitingReason = regexp.MustCompile(`with reason:\s*([A-Za-z]+)`)
 

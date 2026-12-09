@@ -380,6 +380,8 @@ func TestReplicaProblems(t *testing.T) {
 	r.Properties.Containers = []ReplicaContainer{
 		{Name: "running", RunningState: "Running"},
 		{Name: "creating", RunningState: "Waiting", RunningStateDetails: "Container is waiting with reason: ContainerCreating on node-1."},
+		{Name: "pulling-image", RunningState: "Waiting", RunningStateDetails: "Container is waiting with reason: PullingImage on node-1."},
+		{Name: "between-pulls", RunningState: "Waiting", RunningStateDetails: "Container is waiting with reason: Unknown on node-1."},
 		{Name: "unreadable", RunningState: "Waiting", RunningStateDetails: "Waiting."},
 		{Name: "pulling", RunningState: "Waiting", RunningStateDetails: "Container is waiting with reason: ErrImagePull on node-1."},
 		{Name: "exited", RunningState: "Terminated", RestartCount: 1},
