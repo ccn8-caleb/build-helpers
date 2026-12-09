@@ -211,85 +211,35 @@ func TestCheck(t *testing.T) {
 	env.Expect(env.Run(Command(), "changelog", "check", "--base", "nope"), 1)
 }
 
-// modules adds three units to the project: net (released at 0.1.2, with a
-// change file), eks (a first release at 0.1.0, no changelog yet, with a
-// change file) and iam (released, nothing to release).
-func modules(t *testing.T, env *clitest.Env, extra map[string]string) string {
-	t.Helper()
-	files := map[string]string{
-		"modules/aws/net/VERSION":        "0.1.2\n",
-		"modules/aws/net/CHANGELOG.md":   "# Changelog\n\n## [0.1.2] — 2026-12-01 — Subnets\n\n### Added\n\n- **Subnets.**\n",
-		"modules/aws/net/changes/nat.md": "### Added\n\n- **NAT gateway.**\n",
-		"modules/aws/eks/VERSION":        "0.1.0\n",
-		"modules/aws/eks/changes/new.md": "### Added\n\n- **The module.**\n",
-		"modules/aws/iam/VERSION":        "0.2.0\n",
-		"modules/aws/iam/CHANGELOG.md":   "# Changelog\n\n## [0.2.0] — 2026-12-01 — Roles\n\n### Added\n\n- **Roles.**\n",
-		"modules/aws/README.md":          "Not a unit.\n",
-		"modules/aws/notes/plan.md":      "No VERSION: not a unit.\n",
-	}
-	for k, v := range extra {
-		files[k] = v
-	}
-	return project(t, env, files)
-}
-
-func TestReleaseUnits(t *testing.T) {
+// A first release: a VERSION file at 0.1.0, no tag and no entry yet. The
+// entry is created and the version stays.
+func TestReleaseFirst(t *testing.T) {
 	env := clitest.New(t)
-	modules(t, env, nil)
-	env.On("git", clitest.Reply{Stdout: "modules/aws/net/v0.1.2\n"}, "tag --list modules/aws/net/v0.1.2")
-	env.On("git", clitest.Reply{}, "tag --list modules/aws/eks/v0.1.0")
+	project(t, env, map[string]string{
+		"VERSION":        "0.1.0\n",
+		"CHANGELOG.md":   "# Changelog\n",
+		"changes/vpc.md": "### Added\n\n- **The VPC module.**\n",
+	})
+	env.On("git", clitest.Reply{}, "tag --list v0.1.0")
+	args := []string{"changelog", "release", "--version-file", "VERSION", "--date", "2026-12-09"}
 
-	r := env.Run(Command(), "changelog", "release", "--units", "modules/*/*", "--date", "2026-12-09", "--title", "Release: NAT and EKS")
+	env.Expect(env.Run(Command(), args...), 2) // a new entry needs a title
+
+	r := env.Run(Command(), append(args, "--title", "Release: First release")...)
 	env.Expect(r, 0)
-	if r.Stdout != "modules/aws/eks 0.1.0\nmodules/aws/net 0.1.3\n" {
+	if r.Stdout != "0.1.0\n" {
 		t.Errorf("stdout = %q", r.Stdout)
 	}
-	if v := read(t, "modules/aws/net/VERSION"); v != "0.1.3\n" {
-		t.Errorf("net VERSION = %q", v)
+	if got := read(t, "VERSION"); got != "0.1.0\n" {
+		t.Errorf("VERSION = %q", got)
 	}
-	if got := read(t, "modules/aws/net/CHANGELOG.md"); !strings.HasPrefix(got, "# Changelog\n\n## [0.1.3] — 2026-12-09 — NAT and EKS\n\n### Added\n\n- **NAT gateway.**\n\n## [0.1.2]") {
-		t.Errorf("net CHANGELOG.md =\n%s", got)
+	want := "# Changelog\n\n## [0.1.0] — 2026-12-09 — First release\n\n### Added\n\n- **The VPC module.**\n"
+	if got := read(t, "CHANGELOG.md"); got != want {
+		t.Errorf("CHANGELOG.md:\n%s\nwant:\n%s", got, want)
 	}
-	// A first release: the version stays, and the changelog is created.
-	if v := read(t, "modules/aws/eks/VERSION"); v != "0.1.0\n" {
-		t.Errorf("eks VERSION = %q", v)
+	if _, err := os.Stat("changes/vpc.md"); !os.IsNotExist(err) {
+		t.Errorf("change file not deleted: %v", err)
 	}
-	if got := read(t, "modules/aws/eks/CHANGELOG.md"); got != "# Changelog\n\n## [0.1.0] — 2026-12-09 — NAT and EKS\n\n### Added\n\n- **The module.**\n" {
-		t.Errorf("eks CHANGELOG.md =\n%q", got)
-	}
-	// Nothing to release in iam: not even looked up.
-	env.MustNotCall("git", "modules/aws/iam")
-	if left, _ := filepath.Glob("modules/aws/*/changes/*.md"); len(left) != 0 {
-		t.Errorf("change files left: %v", left)
-	}
-
-	// Run again: nothing left to release, and that's not a failure.
-	r = env.Run(Command(), "changelog", "release", "--units", "modules/*/*", "--title", "Again")
-	env.Expect(r, 0)
-	if r.Stdout != "" || !strings.Contains(r.Stderr, "no unit has change files: nothing to release") {
-		t.Errorf("second run: %q / %q", r.Stdout, r.Stderr)
-	}
-}
-
-func TestReleaseUnitsUsage(t *testing.T) {
-	env := clitest.New(t)
-	modules(t, env, nil)
-	env.On("git", clitest.Reply{})
-	for _, args := range [][]string{
-		{"--units", "modules/*/*", "--allow-empty", "--title", "x"},
-		{"--units", "modules/*/*", "--version-file", "VERSION"},
-		{"--units", "modules/*/*", "--tag-prefix", "x/"},
-		{"--title", "no version file or units"},
-		{"--units", "modules/*/*"}, // eks's first release needs a title
-	} {
-		env.Expect(env.Run(Command(), append([]string{"changelog", "release"}, args...)...), 2)
-	}
-	r := env.Run(Command(), "changelog", "release", "--units", "nothing/*", "--title", "x")
-	env.Expect(r, 1)
-	if !strings.Contains(r.Stderr, `--units "nothing/*": no directory with a VERSION file`) {
-		t.Errorf("stderr:\n%s", r.Stderr)
-	}
-	env.Expect(env.Run(Command(), "changelog", "release", "--units", "[", "--title", "x"), 1)
 }
 
 func TestVersionFile(t *testing.T) {
@@ -307,52 +257,6 @@ func TestVersionFile(t *testing.T) {
 			t.Errorf("ReadVersion(%q): no error", src)
 		}
 	}
-}
-
-func TestCheckUnits(t *testing.T) {
-	diff := "modules/aws/net/main.tf\nmodules/aws/eks/changes/new.md\nmodules/aws/eks/VERSION\nmodules/aws/iam/variables.tf\nkubernetes/apps/x.yaml\n"
-	setup := func() *clitest.Env {
-		env := clitest.New(t)
-		modules(t, env, nil)
-		env.On("git", clitest.Reply{Stdout: "modules/aws/net/changes/nat.md\n"}, "-- modules/aws/net/changes")
-		env.On("git", clitest.Reply{}, "-- modules/aws/iam/changes")
-		env.On("git", clitest.Reply{Stdout: diff}, "diff --name-only origin/development...HEAD")
-		return env
-	}
-
-	// net changed and has a change file; iam changed and has none; eks only
-	// got a change file; kubernetes/ isn't a unit.
-	env := setup()
-	r := env.Run(Command(), "changelog", "check", "--base", "origin/development", "--units", "modules/*/*")
-	env.Expect(r, 1)
-	if !strings.Contains(r.Stderr, "no change file for 1 changed unit(s): add one under each of\n  modules/aws/iam/changes/") {
-		t.Errorf("stderr:\n%s", r.Stderr)
-	}
-	env.MustNotCall("git", "-- modules/aws/eks/changes")
-
-	// Without --base, only the format: 2 change files in 3 units.
-	r = env.Run(Command(), "changelog", "check", "--units", "modules/*/*")
-	env.Expect(r, 0)
-	if !strings.Contains(r.Stderr, "2 change file(s) in 3 unit(s), all valid") {
-		t.Errorf("stderr:\n%s", r.Stderr)
-	}
-
-	env = clitest.New(t)
-	modules(t, env, map[string]string{"modules/aws/iam/changes/bad.md": "- no heading\n"})
-	env.Expect(env.Run(Command(), "changelog", "check", "--units", "modules/*/*"), 1)
-
-	env = clitest.New(t)
-	modules(t, env, nil)
-	env.On("git", clitest.Reply{Exit: 128})
-	env.Expect(env.Run(Command(), "changelog", "check", "--base", "nope", "--units", "modules/*/*"), 1)
-	env.Expect(env.Run(Command(), "changelog", "check", "--units", "modules/*/*", "--dir", "x"), 2)
-	env.Expect(env.Run(Command(), "changelog", "check", "--units", "none/*"), 1)
-
-	env = clitest.New(t)
-	modules(t, env, nil)
-	env.On("git", clitest.Reply{Stdout: "modules/aws/iam/main.tf\n"}, "diff --name-only origin/development...HEAD")
-	env.On("git", clitest.Reply{Exit: 128}, "--diff-filter")
-	env.Expect(env.Run(Command(), "changelog", "check", "--base", "origin/development", "--units", "modules/*/*"), 1)
 }
 
 const commit = "0123456789abcdef0123456789abcdef01234567"
@@ -404,37 +308,6 @@ func TestTagExisting(t *testing.T) {
 	r = env.Run(Command(), "changelog", "tag", "--check", "--version-file", "internal/version/version.go")
 	env.Expect(r, 1)
 	if !strings.Contains(r.Stderr, "v0.1.10 was already released on fedcba9") {
-		t.Errorf("stderr:\n%s", r.Stderr)
-	}
-}
-
-func TestTagUnits(t *testing.T) {
-	env := clitest.New(t)
-	modules(t, env, map[string]string{
-		"modules/aws/net/VERSION":      "0.1.3\n",
-		"modules/aws/net/CHANGELOG.md": "# Changelog\n\n## [0.1.3] — 2026-12-09 — NAT\n\n### Added\n\n- **NAT.**\n",
-	})
-	env.On("git", clitest.Reply{Stdout: commit + "\n"}, "rev-parse --verify")
-	env.On("git", clitest.Reply{Stdout: "1111111111\trefs/tags/modules/aws/iam/v0.2.0\n"}, "ls-remote origin refs/tags/modules/aws/iam/")
-	env.On("git", clitest.Reply{}) // other ls-remote, tag --list, tag -a, push
-
-	// eks has no changelog entry yet: nothing is tagged.
-	r := env.Run(Command(), "changelog", "tag", commit, "--units", "modules/*/*")
-	env.Expect(r, 1)
-	if !strings.Contains(r.Stderr, "modules/aws/eks/CHANGELOG.md") {
-		t.Errorf("stderr:\n%s", r.Stderr)
-	}
-	env.MustNotCall("git", "push")
-
-	if err := os.WriteFile("modules/aws/eks/CHANGELOG.md", []byte("# Changelog\n\n## [0.1.0] — 2026-12-09 — EKS\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	r = env.Run(Command(), "changelog", "tag", commit, "--units", "modules/*/*")
-	env.Expect(r, 0)
-	env.MustCall("git", "tag -a modules/aws/eks/v0.1.0 "+commit+" -m modules/aws/eks 0.1.0: EKS -m Release notes: modules/aws/eks/CHANGELOG.md at modules/aws/eks/v0.1.0.")
-	env.MustCall("git", "push origin refs/tags/modules/aws/net/v0.1.3")
-	env.MustNotCall("git", "tag -a modules/aws/iam")
-	if !strings.Contains(r.Stderr, "modules/aws/iam: 0.2.0 is already released") {
 		t.Errorf("stderr:\n%s", r.Stderr)
 	}
 }
