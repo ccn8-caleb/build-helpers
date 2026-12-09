@@ -32,6 +32,27 @@ bh aca deploy -g myapp-rg -a myapp-api -i myregistry.azurecr.io/myapp-api:main__
 If the image is already the one running and nothing else changes, Azure may not create a revision.
 `deploy` then says so and follows the current one.
 
+**If Azure rejects the image,** step 3 fails. Azure checks some images while it updates the app,
+for example one in a registry the app can't pull from:
+
+```text
+ERROR: Failed to provision revision for container app 'myapp-api'. Error details: The following field(s) are either invalid or missing. Field 'template.containers.myapp-api.image' is invalid with details: 'Invalid value: "ghcr.io/other/api:1": … DENIED: requested access to the resource is denied'
+```
+
+Azure then leaves the app `Failed` with the rejected image in its template, and rejects every
+later update that carries that template, even one that only changes the replica count. So when
+the update fails and the app is left like that, `deploy` puts the previous image back (and the
+minimum replica count, if it was changing it) before it reports the error:
+
+```text
+myapp-api: Azure rejected the update and left the app Failed with ghcr.io/other/api:1; putting myregistry.azurecr.io/myapp-api:main__0f9e8d7c-41 back
+myapp-api: back on myregistry.azurecr.io/myapp-api:main__0f9e8d7c-41
+```
+
+If putting it back fails too, `deploy` says so: the app takes no updates until one with a working
+image succeeds. A failure that left the app as it was, such as `az` not reaching Azure, is
+reported without changing anything.
+
 **Output:** the revision name on stdout. Progress goes to stderr:
 
 ```text

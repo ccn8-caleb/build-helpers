@@ -24,6 +24,21 @@ type fakeAZ struct {
 	logs       string
 	replicas   []string // each replica list's JSON in turn (repeating the last); none means []
 	replicaErr error
+	// reject is an image Azure refuses at update time, as it did for a
+	// registry the app can't pull from: the update fails and leaves the app
+	// Failed with that image in its template, and every update that still
+	// carries it fails too.
+	reject string
+}
+
+// arg returns the value after flag in args, or "".
+func arg(args []string, flag string) string {
+	for i, a := range args {
+		if a == flag && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
 }
 
 func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
@@ -32,6 +47,25 @@ func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
 	case args[1] == "show":
 		return json.Marshal(f.app)
 	case args[1] == "update":
+		cs := f.app.Properties.Template.Containers
+		if img := arg(args, "--image"); img != "" {
+			for i := range cs {
+				if cs[i].Name == arg(args, "--container-name") {
+					cs[i].Image = img
+				}
+			}
+		}
+		for _, ct := range cs {
+			if f.reject != "" && ct.Image == f.reject {
+				f.app.Properties.ProvisioningState = "Failed"
+				return nil, fmt.Errorf("exit status 1 (image %s is invalid: DENIED)", ct.Image)
+			}
+		}
+		if m := arg(args, "--min-replicas"); m != "" {
+			n := 0
+			fmt.Sscan(m, &n)
+			f.app.Properties.Template.Scale.MinReplicas = &n
+		}
 		if f.newRev != "" {
 			f.app.Properties.LatestRevisionName = f.newRev
 		}
@@ -476,5 +510,80 @@ func TestDeployReplicaListFails(t *testing.T) {
 	var log bytes.Buffer
 	if _, err := f.client(&log).Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:new", nil, true); err != nil {
 		t.Fatalf("Deploy: %v\n%s", err, log.String())
+	}
+}
+
+// An image Azure rejects at update time (seen on real Container Apps with
+// a registry the app can't pull from): Deploy puts the previous image and
+// replica count back, so the canary's scale-down that follows works.
+func TestDeployRejectedImageIsUndone(t *testing.T) {
+	f := &fakeAZ{
+		app:    app(Container{"web", "reg/api:old"}),
+		newRev: "myapp-api--rev2",
+		reject: "ghcr.io/other/api:1",
+	}
+	var log bytes.Buffer
+	one := 1
+	c := f.client(&log)
+	_, err := c.Deploy(context.Background(), "rg", "myapp-api", "", "ghcr.io/other/api:1", &one, true)
+	if err == nil || !strings.Contains(err.Error(), "DENIED") {
+		t.Fatalf("err = %v", err)
+	}
+	a := f.app.Properties
+	if a.ProvisioningState != "Succeeded" || a.Template.Containers[0].Image != "reg/api:old" {
+		t.Errorf("app left %s with %s", a.ProvisioningState, a.Template.Containers[0].Image)
+	}
+	if m := a.Template.Scale.MinReplicas; m == nil || *m != 0 {
+		t.Errorf("min replicas = %v, want 0 again", m)
+	}
+	for _, want := range []string{"Azure rejected the update and left the app Failed with ghcr.io/other/api:1; putting reg/api:old back", "back on reg/api:old"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, log.String())
+		}
+	}
+	if err := c.SetMinReplicas(context.Background(), "rg", "myapp-api", 0, false); err != nil {
+		t.Errorf("the app can't be scaled afterwards: %v", err)
+	}
+}
+
+// Without the fix, this is what the canary's scale-down ran into.
+func TestFakeKeepsRejecting(t *testing.T) {
+	f := &fakeAZ{app: app(Container{"web", "reg/api:old"}), reject: "bad:1"}
+	var log bytes.Buffer
+	c := f.client(&log)
+	if _, err := c.UpdateApp(context.Background(), "rg", "myapp-api", Update{Image: "bad:1", Container: "web"}); err == nil {
+		t.Fatal("rejected image accepted")
+	}
+	if err := c.SetMinReplicas(context.Background(), "rg", "myapp-api", 0, false); err == nil {
+		t.Error("an update carrying the rejected image was accepted")
+	}
+}
+
+// A failed update that left the app as it was needs no undoing.
+func TestRestoreLeavesAnUnchangedApp(t *testing.T) {
+	for _, tt := range []struct {
+		name, state, image string
+	}{
+		{"not failed", "Succeeded", "bad:1"},
+		{"failed, other image", "Failed", "reg/api:old"},
+	} {
+		f := &fakeAZ{app: app(Container{"web", tt.image})}
+		f.app.Properties.ProvisioningState = tt.state
+		var log bytes.Buffer
+		f.client(&log).Restore("rg", "myapp-api", "web", "bad:1", "reg/api:old", nil)
+		if l := f.called("update"); l != "" {
+			t.Errorf("%s: updated anyway: %q", tt.name, l)
+		}
+	}
+}
+
+func TestRestoreFails(t *testing.T) {
+	f := &fakeAZ{app: app(Container{"web", "bad:1"}), reject: "bad:1"}
+	f.app.Properties.ProvisioningState = "Failed"
+	var log bytes.Buffer
+	// prev is rejected too: nothing to go back to.
+	f.client(&log).Restore("rg", "myapp-api", "web", "bad:1", "bad:1", nil)
+	if !strings.Contains(log.String(), "putting bad:1 back failed too") {
+		t.Errorf("log:\n%s", log.String())
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -122,22 +123,43 @@ func TestStableDeployDoesNotScale(t *testing.T) {
 }
 
 // fakeAZ records az containerapp updates; the new revision fails when fail
-// is set.
+// is set. An update to the image reject fails the way Azure does: it
+// leaves the app Failed with that image, and every update carrying it
+// fails until another image replaces it.
 type fakeAZ struct {
 	updates []string
 	fail    bool
+	reject  string
+	image   string // the app's image; "old" when empty
+	failed  bool
 }
 
 func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
 	j := func(v any) ([]byte, error) { return json.Marshal(v) }
+	if f.image == "" {
+		f.image = "old"
+	}
+	state := "Succeeded"
+	if f.failed {
+		state = "Failed"
+	}
 	app := map[string]any{"name": "api", "properties": map[string]any{
-		"provisioningState": "Succeeded", "latestRevisionName": "api--r2", "latestReadyRevisionName": "api--r2",
-		"template": map[string]any{"containers": []any{map[string]any{"name": "api", "image": "old"}}}}}
+		"provisioningState": state, "latestRevisionName": "api--r2", "latestReadyRevisionName": "api--r2",
+		"template": map[string]any{"containers": []any{map[string]any{"name": "api", "image": f.image}}}}}
 	switch args[1] {
 	case "show":
 		return j(app)
 	case "update":
 		f.updates = append(f.updates, strings.Join(args, " "))
+		for i, a := range args {
+			if a == "--image" {
+				f.image = args[i+1]
+			}
+		}
+		f.failed = f.reject != "" && f.image == f.reject
+		if f.failed {
+			return nil, fmt.Errorf("exit status 1")
+		}
 		return j(app)
 	case "revision":
 		state, running := "Provisioned", "Running"
@@ -170,6 +192,27 @@ func TestCanaryDeployACA(t *testing.T) {
 		if !fail && len(f.updates) != 1 {
 			t.Errorf("successful canary made extra updates: %v", f.updates)
 		}
+	}
+}
+
+// #48: a canary image Azure rejects at update time. The deploy fails, the
+// previous image goes back, and the scale-down that follows works.
+func TestCanaryDeployACARejectedImage(t *testing.T) {
+	f := &fakeAZ{reject: "ghcr.io/other/api:1"}
+	var log, out bytes.Buffer
+	c := &aca.Client{Run: f.run, Log: &log, Poll: time.Millisecond}
+	tf := targetFlags{group: "rg", ecs: ecs.Target{Service: "api"}}
+	if err := deployACA(context.Background(), &out, c, tf, "ghcr.io/other/api:1", ModeCanary, 1, true); err == nil {
+		t.Fatal("deploy of a rejected image succeeded")
+	}
+	if f.failed || f.image != "old" {
+		t.Errorf("app left failed=%v with %s\n%s", f.failed, f.image, log.String())
+	}
+	if strings.Contains(log.String(), "failed too") {
+		t.Errorf("the scale-down failed:\n%s", log.String())
+	}
+	if len(f.updates) != 3 || !strings.Contains(f.updates[1], "--image old") || !strings.Contains(f.updates[2], "--min-replicas 0") {
+		t.Errorf("updates = %q, want the canary, the image put back, and the scale-down", f.updates)
 	}
 }
 

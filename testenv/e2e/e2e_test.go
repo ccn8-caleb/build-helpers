@@ -195,6 +195,29 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 	})
 }
 
+// rejectedImage deploys an image Azure refuses at update time, one in a
+// registry the app can't pull from (#48). Azure leaves the app Failed with
+// that image and rejects every update that carries it, so bh puts the
+// previous image back; the app must then take updates again (two replicas,
+// then one, which the environment starts it with).
+func rejectedImage(t *testing.T, env map[string]string, app string) {
+	t.Run("rejected_image", func(t *testing.T) {
+		target := with(env, map[string]string{"CONTAINER_SERVICE": app})
+		r := run(t, target, bh, "aca", "deploy", "-i", "ghcr.io/ccn8-caleb/bh-e2e-no-access:1", "--timeout", "10m")
+		if r.code != 1 {
+			t.Fatalf("exit %d, want 1", r.code)
+		}
+		if !strings.Contains(r.stderr, "back on ") {
+			t.Error("the previous image wasn't put back")
+		}
+		for _, n := range []string{"2", "1"} {
+			if r := run(t, target, bh, "aca", "scale", "--min-replicas", n, "--timeout", "10m"); r.code != 0 {
+				t.Fatalf("scaling to %s afterwards: exit %d, want 0", n, r.code)
+			}
+		}
+	})
+}
+
 // notTimedOut fails the test if a deploy that was meant to fail only ran
 // into its --timeout, or couldn't read the logs that explain the failure:
 // bh should recognise the failure and say why.
@@ -291,6 +314,7 @@ func TestAzure(t *testing.T) {
 			name: "aca", env: base, main: out["aca_app"], pre: out["aca_pre_app"],
 			crashSays: "exit code '3'", // from the revision's system logs
 		}, tag)
+		rejectedImage(t, base, out["aca_app"]) // on the good image, after stable_good
 	})
 	t.Run("aks", func(t *testing.T) {
 		if out["aks_cluster"] == "" {

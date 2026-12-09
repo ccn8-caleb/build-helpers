@@ -505,6 +505,13 @@ type DeployResult struct {
 // If the image is already the app's image and nothing else changes, Azure
 // may create no new revision; Deploy then follows the existing latest
 // revision.
+//
+// If Azure rejects the update (an image it can't pull, such as one in a
+// registry the app has no access to), it leaves the app Failed with the
+// rejected image in its template, and rejects every later update that
+// carries that template, even one that only changes the replica count.
+// Deploy then puts the previous image back with Restore before returning
+// the error, so the app can be updated again.
 func (c *Client) Deploy(ctx context.Context, group, app, container, image string, minReplicas *int, wait bool) (DeployResult, error) {
 	before, err := c.GetApp(ctx, group, app)
 	if err != nil {
@@ -517,6 +524,15 @@ func (c *Client) Deploy(ctx context.Context, group, app, container, image string
 	fmt.Fprintf(c.Log, "%s: %s -> %s\n", app, prev, image)
 	after, err := c.UpdateApp(ctx, group, app, Update{Image: image, Container: name, MinReplicas: minReplicas})
 	if err != nil {
+		var restoreMin *int
+		if minReplicas != nil {
+			zero := 0
+			restoreMin = before.Properties.Template.Scale.MinReplicas
+			if restoreMin == nil {
+				restoreMin = &zero
+			}
+		}
+		c.Restore(group, app, name, image, prev, restoreMin)
 		return DeployResult{PreviousImage: prev}, err
 	}
 	rev := after.Properties.LatestRevisionName
@@ -533,6 +549,36 @@ func (c *Client) Deploy(ctx context.Context, group, app, container, image string
 		return res, nil
 	}
 	return res, c.Wait(ctx, group, app, rev, Healthy)
+}
+
+// Restore undoes an update Azure rejected: if the app's provisioning
+// failed and its container still holds the rejected image, it updates the
+// container back to prev, and the minimum replica count to minReplicas
+// when that's given. Otherwise it changes nothing: a failure that left the
+// app as it was (az couldn't reach Azure, say) needs no undoing. It logs
+// what it does; if putting prev back fails too, it says how to clear the
+// app. It has its own 5-minute limit, so it runs even when the deploy's
+// time is up.
+func (c *Client) Restore(group, app, container, rejected, prev string, minReplicas *int) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	now, err := c.GetApp(ctx, group, app)
+	if err != nil {
+		fmt.Fprintf(c.Log, "%s: (couldn't check the app after the failed update: %v)\n", app, err)
+		return
+	}
+	if now.Properties.ProvisioningState != "Failed" {
+		return
+	}
+	if _, img, err := SelectContainer(now.Properties.Template.Containers, container, app); err != nil || img != rejected {
+		return
+	}
+	fmt.Fprintf(c.Log, "%s: Azure rejected the update and left the app Failed with %s; putting %s back\n", app, rejected, prev)
+	if _, err := c.UpdateApp(ctx, group, app, Update{Image: prev, Container: container, MinReplicas: minReplicas}); err != nil {
+		fmt.Fprintf(c.Log, "%s: putting %s back failed too: %v. Until an update with a working image succeeds, Azure rejects every update to the app.\n", app, prev, err)
+		return
+	}
+	fmt.Fprintf(c.Log, "%s: back on %s\n", app, prev)
 }
 
 // SetMinReplicas sets the app's minimum replica count. At 0 the app scales
