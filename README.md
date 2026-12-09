@@ -103,6 +103,7 @@ code reference of every Go package. The same pages are readable as Markdown in [
 | [`bh ecs`](docs/helpers/ecs.md) / [`bh aca`](docs/helpers/aca.md) | Deploy an image to an ECS service or a Container App, wait for it, and show why it failed |
 | [`bh release`](docs/helpers/release.md) | A whole container release (push, deploy, clean up), configured once through pipeline variables |
 | [`bh static`](docs/helpers/static.md) (`web`) | Versioned asset URLs and a service worker precache for static PWAs; a changelog check |
+| [`bh changelog`](docs/helpers/changelog.md) | Change files per pull request, turned into the version and `CHANGELOG.md` entry at release; release tags and the version gate |
 
 Every command is listed with its flags in the
 [command reference](https://build-docs.concatn8.com/reference/bh/).
@@ -261,7 +262,7 @@ tasks/<group>/     one package per group: terraform, github, kubernetes, docker,
                    release, static
 testenv/           reference environments (aws, azure, bootstrap, k8s) and the e2e tests
 docs/              the docs site's pages; docs/decisions/ holds the decision records
-tools/             CI scripts (release tagging)
+tools/             CI scripts (the coverage floor)
 ```
 
 ### Adding a command

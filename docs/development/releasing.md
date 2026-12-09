@@ -137,13 +137,16 @@ push to `master` is tagged, the two are always the same here.
 
 ### How tagging works
 
-`tools/release-tag.sh` reads `Version` from `internal/version/version.go`, and the workflow runs it
-twice:
+[`bh changelog tag`](../helpers/changelog.md#tag-a-release) reads `Version` from
+`internal/version/version.go`, and the workflows run it twice:
 
 | When | Command | What it does |
 | --- | --- | --- |
-| `check` job, on pushes to `master`; Prepare release, on its release commit | `tools/release-tag.sh check <commit>` | Fails if `v<Version>` already tags a different commit. This is the version gate |
-| `tag` job, after `check` passes on a push to `master` | `tools/release-tag.sh create <commit>` | Creates the annotated tag and pushes it |
+| `check` job, on pushes to `master`; Prepare release, on its release commit | `bh changelog tag --check <commit>` | Fails if `v<Version>` already tags a different commit. This is the version gate |
+| `tag` job, after `check` passes on a push to `master` | `bh changelog tag <commit> --name bh` | Creates the annotated tag and pushes it |
+
+Both run bh from the commit being released (`go run ./cmd/bh`), so a release tags itself with its
+own code.
 
 The `tag` job runs alongside the docs deploy rather than after it, so a Pages problem can't hold up a
 release. It's the only job with write access to the repository (`contents: write`).
@@ -157,9 +160,7 @@ If something reaches `master` with a version that's already released, the `check
 before anything is deployed or tagged:
 
 ```text
-v0.1.1 was already released on 6b1d2dd. Every change to master is a release: prepare it with bh
-changelog release, which the Prepare release workflow runs on the development -> master pull
-request (docs/development/releasing.md).
+bh changelog tag: v0.1.1 was already released on 6b1d2dd: every release needs a new version (bh changelog release prepares it)
 ```
 
 `master` and `@latest` therefore can't drift apart. It only fails when a release wasn't prepared,

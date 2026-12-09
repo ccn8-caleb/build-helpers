@@ -3,8 +3,10 @@ package changelog
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -15,7 +17,7 @@ import (
 )
 
 func checkCmd() *cobra.Command {
-	var dir, base string
+	var base, dir string
 	cmd := &cobra.Command{
 		Use:   "check",
 		Short: "Check the change files, and that a pull request adds one",
@@ -34,15 +36,9 @@ func checkCmd() *cobra.Command {
 				return cli.Failf("%v", err)
 			}
 			if base != "" {
-				out, err := execx.Output(cmd.Context(), "", "git", "diff", "--name-only", "--diff-filter=AM", base+"...HEAD", "--", dir)
+				added, err := addedFragments(cmd.Context(), base, dir)
 				if err != nil {
-					return cli.Failf("git diff against %s: %v", base, err)
-				}
-				added := 0
-				for _, f := range strings.Fields(string(out)) {
-					if isFragment(filepath.Base(f)) {
-						added++
-					}
+					return cli.Failf("%v", err)
 				}
 				if added == 0 {
 					return cli.Failf("no change file: add one under %s/ describing this change for the changelog (see %s/README.md)", dir, dir)
@@ -53,18 +49,55 @@ func checkCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&dir, "dir", "changes", "directory of change files")
-	cmd.Flags().StringVar(&base, "base", "", "require a change file added or changed since this git ref")
 	_ = cmd.MarkFlagDirname("dir")
+	cmd.Flags().StringVar(&base, "base", "", "require a change file added or changed since this git ref")
 	_ = cmd.RegisterFlagCompletionFunc("base", cobra.NoFileCompletions)
 	return cmd
 }
 
+// addedFragments counts the change files in dir that the commits since
+// base add or change.
+func addedFragments(ctx context.Context, base, dir string) (int, error) {
+	out, err := execx.Output(ctx, "", "git", "diff", "--name-only", "--diff-filter=AM", base+"...HEAD", "--", dir)
+	if err != nil {
+		return 0, fmt.Errorf("git diff against %s: %v", base, err)
+	}
+	added := 0
+	for _, f := range strings.Fields(string(out)) {
+		if isFragment(filepath.Base(f)) {
+			added++
+		}
+	}
+	return added, nil
+}
+
+// files are the files a release reads and writes.
+type files struct {
+	versionFile, changelog, changes string
+}
+
+// add registers the flags for fs on release and tag. check has only --dir,
+// so it registers that itself.
+func (fs *files) add(cmd *cobra.Command) {
+	fl := cmd.Flags()
+	fl.StringVar(&fs.versionFile, "version-file", "", "file holding the version: a Go const Version, a JavaScript APP_VERSION, or only the version (a VERSION file)")
+	_ = cmd.MarkFlagFilename("version-file")
+	fl.StringVar(&fs.changelog, "changelog", "CHANGELOG.md", "changelog to write the entry into")
+	_ = cmd.MarkFlagFilename("changelog", "md")
+	fl.StringVar(&fs.changes, "dir", "changes", "directory of change files")
+	_ = cmd.MarkFlagDirname("dir")
+}
+
+// releaseOptions are release's flags other than its files.
+type releaseOptions struct {
+	title, summary, date, releasedRef string
+	minor, allowEmpty                 bool
+}
+
 func releaseCmd() *cobra.Command {
 	var (
-		versionFile, changelog, dir string
-		title, summary, date        string
-		releasedRef                 string
-		minor, allowEmpty           bool
+		fs files
+		o  releaseOptions
 	)
 	cmd := &cobra.Command{
 		Use:   "release",
@@ -73,122 +106,139 @@ func releaseCmd() *cobra.Command {
 			"entry, and delete them. Prints the version.\n\n" +
 			"If the version in --version-file is already released, it's bumped by one patch (or with\n" +
 			"--minor, one minor) and a new entry is added above the newest one, headed by --title. If\n" +
-			"it isn't released yet (an earlier run prepared it), the change files are added to its\n" +
-			"existing entry and the version stays. With no change files, an unreleased version means\n" +
-			"there's nothing more to do; a released one fails, since there's nothing to release, unless\n" +
-			"--allow-empty makes it a maintenance release (for changes users don't see, such as CI).\n\n" +
-			"Released means a git tag v<version> exists, or with --released-ref, that ref's version\n" +
-			"file has the same version (for deployed sites without tags). --version-file holds a Go\n" +
-			"`const Version = \"x.y.z\"` or a JavaScript `export const APP_VERSION = 'x.y.z';`.\n" +
-			"A leading \"Release:\" or \"Release x.y.z:\" in --title is dropped, so a pull request\n" +
-			"title can be passed as it is.",
+			"it isn't released yet (an earlier run prepared it, or it's a first release), the change\n" +
+			"files are added to its entry, which is created if there's none yet, and the version stays.\n" +
+			"With no change files, an unreleased version means there's nothing more to do; a released\n" +
+			"one fails, since there's nothing to release, unless --allow-empty makes it a maintenance\n" +
+			"release (for changes users don't see, such as CI).\n\n" +
+			"Released means a git tag v<version> exists, or with --released-ref, that\n" +
+			"ref's version file has the same version (for deployed sites without tags). --version-file\n" +
+			"holds a Go `const Version = \"x.y.z\"`, a JavaScript `export const APP_VERSION = 'x.y.z';`,\n" +
+			"or only the version. A leading \"Release:\" or \"Release x.y.z:\" in --title is dropped, so a\n" +
+			"pull request title can be passed as it is.",
 		Example: "  bh changelog release --version-file internal/version/version.go --title \"Release: faster deploys\"\n" +
-			"  bh changelog release --version-file site/js/core/version.js --released-ref origin/master --title \"Bookshelf\" --minor",
+			"  bh changelog release --version-file site/js/core/version.js --released-ref origin/master --title \"Bookshelf\" --minor\n" +
+			"  bh changelog release --version-file VERSION --title \"First release\"",
 		Args:              cli.Args(cobra.NoArgs),
 		ValidArgsFunction: cli.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, log := cmd.Context(), cmd.ErrOrStderr()
-			src, err := os.ReadFile(versionFile)
+			if fs.versionFile == "" {
+				return cli.Usagef("--version-file is required")
+			}
+			if o.date == "" {
+				o.date = time.Now().UTC().Format("2006-01-02")
+			}
+			version, err := release(cmd.Context(), cmd.ErrOrStderr(), fs, o)
 			if err != nil {
-				return cli.Failf("version file: %v", err)
-			}
-			current, err := ReadVersion(string(src))
-			if err != nil {
-				return cli.Failf("%s: %v", versionFile, err)
-			}
-			released, err := isReleased(ctx, current, versionFile, releasedRef)
-			if err != nil {
-				return cli.Failf("%v", err)
-			}
-			changes, paths, err := ReadFragments(dir)
-			if err != nil {
-				return cli.Failf("%v", err)
-			}
-			if len(paths) == 0 && released && allowEmpty {
-				changes = Maintenance
-				fmt.Fprintf(log, "no change files: a maintenance release (--allow-empty)\n")
-			} else if len(paths) == 0 {
-				if released {
-					return cli.Failf("nothing to release: %s is released and %s/ has no change files (--allow-empty makes a maintenance release)", current, dir)
-				}
-				fmt.Fprintf(log, "%s isn't released yet and there are no new change files: nothing to do\n", current)
-				fmt.Fprintln(cmd.OutOrStdout(), current)
-				return nil
-			}
-
-			version := current
-			if released {
-				if Title(title) == "" {
-					return cli.Usagef("--title is required for a new release")
-				}
-				if version, err = NextVersion(current, minor); err != nil {
-					return cli.Failf("%v", err)
-				}
-			} else if minor {
-				fmt.Fprintf(log, "%s isn't released yet, so --minor changes nothing\n", current)
-			}
-
-			old, err := os.ReadFile(changelog)
-			if err != nil {
-				return cli.Failf("changelog: %v", err)
-			}
-			if date == "" {
-				date = time.Now().UTC().Format("2006-01-02")
-			}
-			updated, err := Insert(string(old), Entry{Version: version, Date: date, Title: Title(title), Summary: summary, Changes: changes})
-			if err != nil {
-				return cli.Failf("%s: %v", changelog, err)
-			}
-			if version != current {
-				newSrc, err := SetVersion(string(src), version)
-				if err != nil {
-					return cli.Failf("%s: %v", versionFile, err)
-				}
-				if err := os.WriteFile(versionFile, []byte(newSrc), 0o644); err != nil {
-					return err
-				}
-				fmt.Fprintf(log, "%s: %s -> %s\n", versionFile, current, version)
-			}
-			if err := os.WriteFile(changelog, []byte(updated), 0o644); err != nil {
 				return err
-			}
-			for _, p := range paths {
-				if err := os.Remove(p); err != nil {
-					return err
-				}
-			}
-			if len(paths) > 0 {
-				fmt.Fprintf(log, "%s: %s entry from %d change file(s): %s\n", changelog, version, len(paths), strings.Join(paths, ", "))
-			} else {
-				fmt.Fprintf(log, "%s: %s maintenance entry\n", changelog, version)
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), version)
 			return nil
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&versionFile, "version-file", "", "file holding the version (Go const Version or JavaScript APP_VERSION)")
-	_ = cmd.MarkFlagRequired("version-file")
-	_ = cmd.MarkFlagFilename("version-file", "go", "js", "ts")
-	f.StringVar(&changelog, "changelog", "CHANGELOG.md", "changelog to write the entry into")
-	_ = cmd.MarkFlagFilename("changelog", "md")
-	f.StringVar(&dir, "dir", "changes", "directory of change files")
-	_ = cmd.MarkFlagDirname("dir")
-	f.StringVar(&title, "title", "", "the entry's title, e.g. the release pull request's title")
-	f.StringVar(&summary, "summary", "", "a paragraph under the entry's heading on what the release is about")
-	f.StringVar(&date, "date", "", "the entry's date, YYYY-MM-DD (default: today, UTC)")
-	f.StringVar(&releasedRef, "released-ref", "", "git ref whose version file is the released version (default: check git tags)")
-	f.BoolVar(&minor, "minor", false, "bump the minor number: a milestone, called out on purpose")
-	f.BoolVar(&allowEmpty, "allow-empty", false, "with no change files, make a maintenance release instead of failing")
+	fs.add(cmd)
+	f.StringVar(&o.title, "title", "", "the entry's title, e.g. the release pull request's title")
+	f.StringVar(&o.summary, "summary", "", "a paragraph under the entry's heading on what the release is about")
+	f.StringVar(&o.date, "date", "", "the entry's date, YYYY-MM-DD (default: today, UTC)")
+	f.StringVar(&o.releasedRef, "released-ref", "", "git ref whose version file is the released version (default: check git tags)")
+	f.BoolVar(&o.minor, "minor", false, "bump the minor number: a milestone, called out on purpose")
+	f.BoolVar(&o.allowEmpty, "allow-empty", false, "with no change files, make a maintenance release instead of failing")
 	for _, name := range []string{"title", "summary", "date", "released-ref"} {
 		_ = cmd.RegisterFlagCompletionFunc(name, cobra.NoFileCompletions)
 	}
 	return cmd
 }
 
+// release prepares the release and returns its version. With no change
+// files, that's a failure for a released version (unless o.allowEmpty) and
+// nothing to do for an unreleased one.
+func release(ctx context.Context, log io.Writer, fs files, o releaseOptions) (string, error) {
+	changes, paths, err := ReadFragments(fs.changes)
+	if err != nil {
+		return "", cli.Failf("%v", err)
+	}
+	src, err := os.ReadFile(fs.versionFile)
+	if err != nil {
+		return "", cli.Failf("version file: %v", err)
+	}
+	current, err := ReadVersion(string(src))
+	if err != nil {
+		return "", cli.Failf("%s: %v", fs.versionFile, err)
+	}
+	released, err := isReleased(ctx, fs.versionFile, current, o.releasedRef)
+	if err != nil {
+		return "", cli.Failf("%v", err)
+	}
+	if len(paths) == 0 && released && o.allowEmpty {
+		changes = Maintenance
+		fmt.Fprintf(log, "no change files: a maintenance release (--allow-empty)\n")
+	} else if len(paths) == 0 {
+		if released {
+			return "", cli.Failf("nothing to release: %s is released and %s/ has no change files (--allow-empty makes a maintenance release)", current, fs.changes)
+		}
+		fmt.Fprintf(log, "%s isn't released yet and there are no new change files: nothing to do\n", current)
+		return current, nil
+	}
+
+	old, err := os.ReadFile(fs.changelog)
+	if err != nil {
+		return "", cli.Failf("changelog: %v", err)
+	}
+	version := current
+	if released {
+		if version, err = NextVersion(current, o.minor); err != nil {
+			return "", cli.Failf("%v", err)
+		}
+	} else if o.minor {
+		fmt.Fprintf(log, "%s isn't released yet, so --minor changes nothing\n", current)
+	}
+	if !hasEntry(string(old), version) && Title(o.title) == "" {
+		return "", cli.Usagef("--title is required for a new release")
+	}
+	updated, err := Insert(string(old), Entry{Version: version, Date: o.date, Title: Title(o.title), Summary: o.summary, Changes: changes})
+	if err != nil {
+		return "", cli.Failf("%s: %v", fs.changelog, err)
+	}
+	if version != current {
+		newSrc, err := SetVersion(string(src), version)
+		if err != nil {
+			return "", cli.Failf("%s: %v", fs.versionFile, err)
+		}
+		if err := os.WriteFile(fs.versionFile, []byte(newSrc), 0o644); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(log, "%s: %s -> %s\n", fs.versionFile, current, version)
+	}
+	if err := os.WriteFile(fs.changelog, []byte(updated), 0o644); err != nil {
+		return "", err
+	}
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil {
+			return "", err
+		}
+	}
+	if len(paths) > 0 {
+		fmt.Fprintf(log, "%s: %s entry from %d change file(s): %s\n", fs.changelog, version, len(paths), strings.Join(paths, ", "))
+	} else {
+		fmt.Fprintf(log, "%s: %s maintenance entry\n", fs.changelog, version)
+	}
+	return version, nil
+}
+
+// hasEntry reports whether the changelog has an entry for version.
+func hasEntry(changelog, version string) bool {
+	for _, m := range entryHeading.FindAllStringSubmatch(changelog, -1) {
+		if m[1] == version {
+			return true
+		}
+	}
+	return false
+}
+
 // isReleased reports whether version is released: tagged v<version>, or
 // with ref set, the version in ref's copy of versionFile.
-func isReleased(ctx context.Context, version, versionFile, ref string) (bool, error) {
+func isReleased(ctx context.Context, versionFile, version, ref string) (bool, error) {
 	if ref == "" {
 		out, err := execx.Output(ctx, "", "git", "tag", "--list", "v"+version)
 		if err != nil {
@@ -205,4 +255,148 @@ func isReleased(ctx context.Context, version, versionFile, ref string) (bool, er
 		return false, fmt.Errorf("%s at %s: %w", versionFile, ref, err)
 	}
 	return theirs == version, nil
+}
+
+func tagCmd() *cobra.Command {
+	var (
+		fs    files
+		name  string
+		check bool
+	)
+	cmd := &cobra.Command{
+		Use:   "tag [COMMIT]",
+		Short: "Tag a release, or check that its version isn't released yet",
+		Long: "Tag COMMIT (default HEAD) v<version>, with the version from --version-file, and push the\n" +
+			"tag to origin: the last step of a release, run on the release branch. The tag is annotated\n" +
+			"with the changelog entry's title. Safe to re-run: a tag that already points at COMMIT is\n" +
+			"left alone.\n\n" +
+			"A tag on another commit means the version was already released, so the version wasn't\n" +
+			"bumped: that fails, before anything is tagged. --check runs only that check: the version\n" +
+			"gate, for a workflow to run before it deploys.",
+		Example: "  bh changelog tag --check --version-file internal/version/version.go\n" +
+			"  bh changelog tag \"$GITHUB_SHA\" --version-file internal/version/version.go --name bh\n" +
+			"  bh changelog tag \"$GITHUB_SHA\" --version-file VERSION",
+		Args:              cli.Args(cobra.MaximumNArgs(1)),
+		ValidArgsFunction: cli.NoFileCompletions,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if fs.versionFile == "" {
+				return cli.Usagef("--version-file is required")
+			}
+			ctx, log := cmd.Context(), cmd.ErrOrStderr()
+			commit := "HEAD"
+			if len(args) == 1 {
+				commit = args[0]
+			}
+			out, err := execx.Output(ctx, "", "git", "rev-parse", "--verify", commit+"^{commit}")
+			if err != nil {
+				return cli.Failf("commit %s: %v", commit, err)
+			}
+			commit = strings.TrimSpace(string(out))
+
+			p, err := planTag(ctx, fs, commit)
+			if err != nil {
+				return cli.Failf("%v", err)
+			}
+			switch {
+			case p.existing == commit:
+				fmt.Fprintf(log, "%s already tags %s; nothing to do\n", p.tag, commit[:7])
+				return nil
+			case p.existing != "":
+				return cli.Failf("%s was already released on %s: every release needs a new version (bh changelog release prepares it)", p.tag, p.existing[:7])
+			}
+			fmt.Fprintf(log, "%s is a new release\n", p.tag)
+			if check {
+				return nil
+			}
+			if err := createTag(ctx, p, commit, name); err != nil {
+				return cli.Failf("%v", err)
+			}
+			fmt.Fprintf(log, "tagged %s as %s and pushed it\n", commit[:7], p.tag)
+			return nil
+		},
+	}
+	fs.add(cmd)
+	cmd.Flags().StringVar(&name, "name", "", "what the tag message calls the project, e.g. bh (default: nothing)")
+	_ = cmd.RegisterFlagCompletionFunc("name", cobra.NoFileCompletions)
+	cmd.Flags().BoolVar(&check, "check", false, "only check that the version isn't released on another commit; tag nothing")
+	return cmd
+}
+
+// tagPlan is a release's tag, and the commit it already points at on
+// origin, if any.
+type tagPlan struct {
+	files        files
+	version, tag string
+	existing     string // the commit, or "" when origin has no such tag
+}
+
+// planTag reads the version and looks its tag up on origin.
+func planTag(ctx context.Context, fs files, commit string) (tagPlan, error) {
+	src, err := os.ReadFile(fs.versionFile)
+	if err != nil {
+		return tagPlan{}, fmt.Errorf("version file: %w", err)
+	}
+	version, err := ReadVersion(string(src))
+	if err != nil {
+		return tagPlan{}, fmt.Errorf("%s: %w", fs.versionFile, err)
+	}
+	p := tagPlan{files: fs, version: version, tag: "v" + version}
+	// An annotated tag is listed twice; the peeled "^{}" line, the commit,
+	// comes last.
+	out, err := execx.Output(ctx, "", "git", "ls-remote", "origin", "refs/tags/"+p.tag, "refs/tags/"+p.tag+"^{}")
+	if err != nil {
+		return tagPlan{}, fmt.Errorf("looking up %s on origin: %w", p.tag, err)
+	}
+	if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); lines[0] != "" {
+		p.existing = strings.Fields(lines[len(lines)-1])[0]
+	}
+	return p, nil
+}
+
+// stagePattern finds a Go version file's `const Stage = "alpha"`.
+var stagePattern = regexp.MustCompile(`(?m)^\s*const Stage\s*=\s*"([^"]*)"`)
+
+// createTag makes p's annotated tag on commit, titled from its changelog
+// entry, and pushes it. A local tag of the same name is reused if it
+// points at commit, and never moved if it doesn't.
+func createTag(ctx context.Context, p tagPlan, commit, name string) error {
+	changelog, err := os.ReadFile(p.files.changelog)
+	if err != nil {
+		return fmt.Errorf("changelog: %w", err)
+	}
+	heading := regexp.MustCompile(`(?m)^## \[` + regexp.QuoteMeta(p.version) + `\] — [0-9-]+ — (.+)$`)
+	m := heading.FindStringSubmatch(string(changelog))
+	if m == nil {
+		return fmt.Errorf("%s has no '## [%s] — date — title' entry", p.files.changelog, p.version)
+	}
+	label := p.version
+	if src, err := os.ReadFile(p.files.versionFile); err == nil {
+		if s := stagePattern.FindStringSubmatch(string(src)); s != nil && s[1] != "" {
+			label += " " + s[1]
+		}
+	}
+	if name != "" {
+		label = name + " " + label
+	}
+
+	out, err := execx.Output(ctx, "", "git", "tag", "--list", p.tag)
+	if err != nil {
+		return fmt.Errorf("listing git tags: %w", err)
+	}
+	if strings.TrimSpace(string(out)) != "" {
+		local, err := execx.Output(ctx, "", "git", "rev-parse", p.tag+"^{commit}")
+		if err != nil {
+			return fmt.Errorf("reading local tag %s: %w", p.tag, err)
+		}
+		if got := strings.TrimSpace(string(local)); got != commit {
+			return fmt.Errorf("a local tag %s points at %s, not %s: delete it (git tag -d %s) and re-run", p.tag, got[:7], commit[:7], p.tag)
+		}
+	} else if err := execx.Run(ctx, "", "git", "tag", "-a", p.tag, commit,
+		"-m", label+": "+m[1], "-m", "Release notes: "+filepath.ToSlash(p.files.changelog)+" at "+p.tag+"."); err != nil {
+		return fmt.Errorf("creating %s: %w", p.tag, err)
+	}
+	if err := execx.Run(ctx, "", "git", "push", "origin", "refs/tags/"+p.tag); err != nil {
+		return fmt.Errorf("pushing %s: %w", p.tag, err)
+	}
+	return nil
 }

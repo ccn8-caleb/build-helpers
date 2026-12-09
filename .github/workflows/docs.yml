@@ -74,7 +74,7 @@ jobs:
       # the version and changelog.
       - name: Check the version is a new release
         if: github.ref == 'refs/heads/master'
-        run: tools/release-tag.sh check "${{ github.sha }}"
+        run: go run ./cmd/bh changelog tag --check "${{ github.sha }}" --version-file internal/version/version.go
 
   # Export the site as static files and package it as the Pages artifact.
   build:
@@ -140,8 +140,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       - name: Tag the release
         env:
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-        run: tools/release-tag.sh create "$GITHUB_SHA"
+        run: go run ./cmd/bh changelog tag "$GITHUB_SHA" --version-file internal/version/version.go --name bh

@@ -40,7 +40,7 @@ session can't read that repository, say so before starting.
   review is fine.
 - Branches: feature → `development` (checks only) → `master` (deploys).
 - Every push to `master` is a release: CI fails it if `v<Version>` is already released (bump first),
-  then tags it `v<Version>` automatically (`tools/release-tag.sh`), so `go install …@latest` = master.
+  then tags it `v<Version>` automatically (`bh changelog tag`), so `go install …@latest` = master.
   Don't tag by hand.
 - Details: `docs/development/releasing.md`.
 

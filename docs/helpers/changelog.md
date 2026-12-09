@@ -56,8 +56,9 @@ bh changelog release --version-file site/js/core/version.js --released-ref origi
 
 **How it works**
 
-1. **The current version** comes from `--version-file`: a Go `const Version = "x.y.z"` or a
-   JavaScript `export const APP_VERSION = 'x.y.z';`. Exactly one must be there.
+1. **The current version** comes from `--version-file`: a Go `const Version = "x.y.z"`, a
+   JavaScript `export const APP_VERSION = 'x.y.z';`, or a file holding only the version (a
+   `VERSION` file). Exactly one must be there.
 2. **Released or not.** Without `--released-ref`, the version is released if the git tag
    `v<version>` exists (installable tools tag every release). With `--released-ref`, it's released
    if that ref's copy of the version file has the same version: for deployed sites, which don't
@@ -71,7 +72,9 @@ bh changelog release --version-file site/js/core/version.js --released-ref origi
    `--date` defaults to today (UTC).
 4. **An unreleased version** was already prepared: the change files' items are added to its
    existing entry, whose heading and summary stay, and the version doesn't move. This is what
-   happens when changes reach `development` while the release pull request is open.
+   happens when changes reach `development` while the release pull request is open. With no
+   entry yet (a first release, such as a `VERSION` file at `0.1.0`), one is created, and `--title` is
+   required.
 5. **The change files are deleted.** `README.md` stays.
 
 With no change files, an unreleased version has nothing more to do (exit 0, the version printed),
@@ -81,6 +84,33 @@ changes (build, CI or upkeep only). Use it when only changes without change file
 
 Exit codes: 0 prepared (or nothing more to do), 1 a bad change file, version file or changelog, or
 nothing to release, 2 bad usage, such as a new release without `--title`.
+
+## Tag a release
+
+[`bh changelog tag [COMMIT]`](/reference/bh/changelog/tag/) is the last step of a release, run on
+the release branch: it tags `COMMIT` (default `HEAD`) `v<version>` and pushes the tag
+to `origin`. The tag is annotated with the changelog entry's title, as
+`<--name> <version> <stage>: <title>`; the stage is a Go version file's `const Stage`, if any.
+
+```sh
+bh changelog tag --check --version-file internal/version/version.go         # the version gate
+bh changelog tag "$GITHUB_SHA" --version-file internal/version/version.go --name bh
+```
+
+| The tag on `origin` | `tag` | `tag --check` |
+| --- | --- | --- |
+| Doesn't exist | Creates and pushes it | Passes: a new release |
+| Points at `COMMIT` | Nothing to do (a re-run) | Passes |
+| Points at another commit | Fails, tagging nothing | Fails: the version is already released, so it wasn't bumped |
+
+`--check` is the **version gate**: run before deploying, it stops a change that reached the
+release branch without a prepared release. A local tag of the same name is reused if it points at
+`COMMIT`, and never moved if it doesn't. Tags are never moved or deleted.
+
+The job needs push access (`contents: write`) and a git committer identity
+(`GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL`). Exit codes: 0 tagged, nothing to do or (with
+`--check`) a new release; 1 already released elsewhere, no changelog entry for the version, or a
+git failure; 2 bad usage.
 
 ## In a workflow
 
@@ -96,3 +126,6 @@ A push made with the workflow's own `GITHUB_TOKEN` starts no other workflows (Gi
 loops), so the workflow checks its own release commit rather than relying on the usual checks, and
 the release is checked again when it reaches `master`. The job needs `contents: write`, and
 `pull-requests: write` for the comment, which it posts with `bh github comment`.
+
+On `master`, its `check` job runs `bh changelog tag --check` before anything deploys, and its `tag`
+job runs `bh changelog tag "$GITHUB_SHA" --name bh`.
