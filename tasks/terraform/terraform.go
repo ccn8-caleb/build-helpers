@@ -25,6 +25,7 @@ func Command() *cobra.Command {
 		fmtCheckCmd(),
 		validateAllCmd(),
 		testAllCmd(),
+		coverageCmd(),
 		planSummaryCmd(),
 	)
 }

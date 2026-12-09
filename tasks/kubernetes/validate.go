@@ -31,8 +31,9 @@ func validateCmd() *cobra.Command {
 			"fails here instead of at kubectl apply (or, worse, gets silently dropped).\n\n" +
 			"Every directory under the paths (default: current directory) with a kustomization.yaml\n" +
 			"is rendered with kubectl kustomize, and the result is validated; its own files aren't\n" +
-			"validated one by one, since patches aren't whole objects. Every other .yaml/.yml file\n" +
-			"is validated as it is. Hidden directories are skipped. All of them are checked before\n" +
+			"validated one by one, since patches aren't whole objects. A Kustomize Component (kind:\n" +
+			"Component) can't be rendered on its own: it's checked in the overlays that use it.\n" +
+			"Every other .yaml/.yml file is validated as it is. Hidden directories are skipped. All of them are checked before\n" +
 			"failing, and finding no manifests is a failure.\n\n" +
 			"Pin --kubernetes-version to your clusters' version: the default is kubeconform's, the\n" +
 			"newest schemas. Custom resources need their schemas: add --schema-location (kubeconform's\n" +
@@ -97,6 +98,9 @@ func validateCmd() *cobra.Command {
 			}
 			fmt.Fprintf(stderr, "all valid: %d Kustomize director(ies), %d manifest file(s)\n",
 				len(found.Kustomizations), len(found.Files))
+			if n := len(found.Components); n > 0 {
+				fmt.Fprintf(stderr, "%d Kustomize component(s) not rendered on their own: they're checked in the overlays that use them\n", n)
+			}
 			return nil
 		},
 	}
@@ -152,6 +156,7 @@ func kubeconformArgs(version string, schemaLocations []string, ignoreMissing boo
 type Manifests struct {
 	Kustomizations []string // directories with a kustomization file, rendered whole
 	Files          []string // other .yaml and .yml files, validated as they are
+	Components     []string // Kustomize Components: not validated on their own
 }
 
 // kustomizationFiles are the names kustomize looks for in a directory.
@@ -160,8 +165,10 @@ var kustomizationFiles = []string{"kustomization.yaml", "kustomization.yml", "Ku
 // FindManifests walks paths (files or directories), skipping hidden
 // directories. A directory with a kustomization file is listed in
 // Kustomizations and its own files aren't listed (patches aren't whole
-// objects); its subdirectories are still walked. Every other .yaml or
-// .yml file is listed in Files. A path that doesn't exist is an error.
+// objects); its subdirectories are still walked. A Kustomize Component
+// (kind: Component) is listed in Components instead, since it only
+// renders as part of an overlay. Every other .yaml or .yml file is listed
+// in Files. A path that doesn't exist is an error.
 func FindManifests(paths []string) (Manifests, error) {
 	var m Manifests
 	seen := map[string]bool{}
@@ -176,7 +183,11 @@ func FindManifests(paths []string) (Manifests, error) {
 				}
 				if isKustomization(path) && !seen[path] {
 					seen[path] = true
-					m.Kustomizations = append(m.Kustomizations, path)
+					if isComponent(path) {
+						m.Components = append(m.Components, path)
+					} else {
+						m.Kustomizations = append(m.Kustomizations, path)
+					}
 				}
 				return nil
 			}
@@ -194,6 +205,7 @@ func FindManifests(paths []string) (Manifests, error) {
 	}
 	sort.Strings(m.Kustomizations)
 	sort.Strings(m.Files)
+	sort.Strings(m.Components)
 	return m, nil
 }
 
@@ -203,6 +215,25 @@ func isKustomization(dir string) bool {
 		if st, err := os.Stat(filepath.Join(dir, name)); err == nil && !st.IsDir() {
 			return true
 		}
+	}
+	return false
+}
+
+// isComponent reports whether dir's kustomization file declares a Kustomize
+// Component: a top-level kind: Component line. kubectl kustomize can't
+// render a Component on its own.
+func isComponent(dir string) bool {
+	for _, name := range kustomizationFiles {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if k, v, ok := strings.Cut(strings.TrimRight(line, " \t\r"), ":"); ok && k == "kind" {
+				return strings.TrimSpace(v) == "Component"
+			}
+		}
+		return false
 	}
 	return false
 }

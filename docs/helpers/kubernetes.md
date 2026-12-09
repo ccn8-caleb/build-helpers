@@ -253,6 +253,16 @@ bh k8s validate overlays/prod tests/smoke.yaml
     with `kubectl kustomize`, and the rendered output is validated. Its own files aren't
     validated one by one: patches aren't whole objects, so they'd fail. Its subdirectories are
     still walked, so a base and its overlays are each rendered.
+  - A [Kustomize Component](https://kubectl.docs.kubernetes.io/guides/config_management/components/)
+    (a kustomization file with `kind: Component`) can't be rendered on its own, so it isn't: it's
+    checked in each overlay that uses it. Its own files are skipped too. A run that finds any says
+    so after its result line:
+
+    ```text
+    all valid: 4 Kustomize director(ies), 1 manifest file(s)
+    1 Kustomize component(s) not rendered on their own: they're checked in the overlays that use them
+    ```
+
   - Every other `.yaml` or `.yml` file is validated as it is. Point the command at manifests
     only: other YAML (a kind cluster config, CI files) fails for lack of a schema.
 - **Strict:** `kubeconform -strict`, so unknown fields are errors, not ignored.

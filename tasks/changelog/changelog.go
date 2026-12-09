@@ -31,6 +31,7 @@ func Command() *cobra.Command {
 	return cli.Group("changelog", "Change files per pull request, merged into the version and CHANGELOG.md at release", nil,
 		checkCmd(),
 		releaseCmd(),
+		tagCmd(),
 	)
 }
 
@@ -145,10 +146,12 @@ func isFragment(name string) bool {
 }
 
 // versionPatterns find the version in the version files bh knows: a Go
-// `const Version = "x.y.z"` and a JavaScript `export const APP_VERSION = 'x.y.z';`.
+// `const Version = "x.y.z"`, a JavaScript `export const APP_VERSION = 'x.y.z';`,
+// and a file holding only the version (a VERSION file).
 var versionPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?m)^(\s*const Version\s*=\s*")(\d+\.\d+\.\d+)(")`),
 	regexp.MustCompile(`(?m)^(export const APP_VERSION\s*=\s*['"])(\d+\.\d+\.\d+)(['"])`),
+	regexp.MustCompile(`\A(\s*)(\d+\.\d+\.\d+)(\s*)\z`),
 }
 
 // ReadVersion returns the version in a version file's source.
@@ -158,7 +161,7 @@ func ReadVersion(src string) (string, error) {
 			return m[0][2], nil
 		}
 	}
-	return "", fmt.Errorf(`no single version found: want const Version = "x.y.z" (Go) or export const APP_VERSION = 'x.y.z'; (JavaScript)`)
+	return "", fmt.Errorf(`no single version found: want const Version = "x.y.z" (Go), export const APP_VERSION = 'x.y.z'; (JavaScript), or only x.y.z`)
 }
 
 // SetVersion returns the version file's source with its version replaced.

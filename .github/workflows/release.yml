@@ -110,4 +110,4 @@ jobs:
       - name: Test
         run: tools/coverage.sh
       - name: Check the version is a new release
-        run: tools/release-tag.sh check "$(git rev-parse HEAD)"
+        run: go run ./cmd/bh changelog tag --check --version-file internal/version/version.go

@@ -22,7 +22,7 @@ tasks/static/      bh static     (alias web)
 tasks/release/     bh release: push, deploy and cleanup, built from the groups above
 testenv/           reference environments (Terraform for AWS and Azure) and the real-cloud e2e tests
 docs/              hand-written pages for this site
-tools/             repository scripts (release-tag.sh: the release tag and version gate)
+tools/             repository scripts (coverage.sh: the tests with the coverage floor)
 ```
 
 Each directory under `tasks/` is one group of commands for one tool. New tools get a new
@@ -176,6 +176,10 @@ services.
 | --- | --- | --- |
 | `github.com/spf13/cobra` (+ `pflag`) | `bh` | Commands, GNU-style flags, help, completion |
 | `github.com/yuin/goldmark` | `cmd/docs` only | Markdown rendering for this site |
+| `github.com/hashicorp/hcl/v2` | `bh terraform coverage` | Reading `.tf` and `.tftest.hcl` files: Terraform's own parser |
 
-Everything else is the standard library. `go.mod` targets Go 1.22, so it builds with both the
-system Go 1.22 and Go 1.27.
+Everything else is the standard library. `go.mod` targets Go 1.26, the oldest Go release that
+still gets security fixes. CI installs exactly the `go.mod` version, so it proves bh builds with
+the oldest Go it supports; people who `go install` it build with their own. Raise it when a
+release drops out of support or a dependency's fix needs it. Check dependencies
+with `govulncheck ./...` when adding or upgrading one.
