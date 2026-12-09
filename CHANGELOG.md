@@ -8,6 +8,37 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.16] — 2026-12-09 — Terraform coverage and bh-made release tags
+
+Terraform test coverage you can enforce, and release tags made by bh itself, so infra-nexus can version and tag its releases the same way build-helpers does.
+
+### Added
+
+- **`bh changelog tag [COMMIT]`** tags a release `v<version>`, annotated with its changelog title,
+  and pushes the tag; `--check` is the version gate, failing when the version is already released
+  on another commit. It replaces build-helpers' own `tools/release-tag.sh`, so other repositories
+  can tag their releases the same way.
+- **`bh tf coverage [ROOT...]` measures Terraform test coverage**, which Terraform has no tool
+  for: every directory with `.tf` files needs tests, and every variable `validation` rule needs a
+  test run that triggers it (`expect_failures`). Each directory is one line with its counts, gaps
+  are listed under it, and any gap fails the command. It reads files only, so it needs no
+  terraform or network.
+
+### Changed
+
+- **`bh changelog release` reads plain `VERSION` files** (only `x.y.z`), for repositories with no
+  Go or JavaScript code to hold the version, and creates the entry for an unreleased version that
+  has none yet, such as a first release.
+- **Installing `bh` needs Go 1.26 or newer** (was 1.22). 1.26 is the oldest Go release that still
+  gets security fixes, and the fix for an infinite loop in `golang.org/x/text` (GO-2026-5970), which
+  `bh tf coverage` reaches through the HCL parser, needs Go 1.25 or newer.
+
+### Fixed
+
+- **`bh k8s validate` no longer fails on Kustomize Components.** A directory whose kustomization
+  file is `kind: Component` can't be rendered with `kubectl kustomize` on its own, so it's skipped
+  (with its own files) and checked in the overlays that use it. The run says how many it skipped.
+
 ## [0.1.15] — 2026-12-08 — Print one line when bh tf fmt-check passes
 
 bh tf fmt-check prints one line when nothing needs formatting, like validate-all and test-all; a failure still shows terraform's diff and the fix, and -v streams the output.
