@@ -156,9 +156,12 @@ From the first runs (AWS in us-east-1, Azure in eastus, December 2026), one targ
 On Kubernetes the cluster takes the time; the tests themselves take seconds, because
 `bh kubernetes deploy` fails as soon as a pod can't pull its image or keeps crashing.
 
-On ECS and Container Apps the tests take the time, because a failed canary only fails once the
-platform gives up on it. ECS's deployment circuit breaker took about 10 minutes for an image that
-doesn't exist. Container Apps took about 10.5 minutes to mark a revision `ActivationFailed`.
+On ECS the tests take the time, because a failed canary only fails once the platform gives up on
+it: ECS's deployment circuit breaker took about 10 minutes for an image that doesn't exist.
+The Container Apps row is from 0.1.8, when `bh` also waited for Azure to give up: about 10.5
+minutes to mark a revision `ActivationFailed`. Since `bh` reads the replicas' state
+([`bh aca`](../helpers/aca.md#how-waiting-works)), a missing image or a crash fails as soon as a
+replica reports it; the row will be updated after the next Container Apps run.
 Before 0.1.8 a Container Apps run took 83 minutes, because `bh` didn't recognise `ActivationFailed`
 and waited out its timeouts ([#15](https://github.com/ccn8-caleb/build-helpers/issues/15)).
 Destroying the Container Apps environment alone takes about 22 minutes.

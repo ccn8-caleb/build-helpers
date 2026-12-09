@@ -35,7 +35,7 @@
 | | |
 | --- | --- |
 | **Version** | The newest tag, in the badge above and the [changelog](CHANGELOG.md) (alpha: commands and flags may still change). Docs at [build-docs.concatn8.com](https://build-docs.concatn8.com) |
-| **Tests** | 182 tests in 19 packages: **88% of statements**, 95% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 87%. [Details](#tests-and-coverage) |
+| **Tests** | 194 tests in 19 packages: **88% of statements**, 95% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 87%. [Details](#tests-and-coverage) |
 | **Real clouds** | `bh release` passes its five scenarios on Amazon ECS, Amazon EKS, Azure Kubernetes Service and Azure Container Apps, in environments the tests create and destroy. [Details](#real-cloud-tests) |
 | **Install** | `go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest` |
 | **Requires** | Go 1.26 or newer to install. Each group calls its tool's own CLI (`terraform`, `kubectl`, `docker`, `aws`, `az`) when you use it |
@@ -125,8 +125,9 @@ Kubernetes on AKS, EKS or any kubeconfig context. Details: [Release helpers](doc
 A failed deploy says why, instead of timing out:
 
 - **ECS:** `bh ecs deploy` prints why the new tasks stopped (an exit code, a missing image).
-- **Container Apps:** `bh aca` fails when Azure gives up on a revision and prints the revision's
-  system logs (`ImagePullFail`, `ContainerTerminated … exit code '3'`).
+- **Container Apps:** `bh aca` fails as soon as a replica can't pull its image or keeps crashing,
+  rather than when Azure gives up 10 minutes later, and prints the revision's system logs
+  (`ImagePullFail`, `ContainerTerminated … exit code '3'`).
 - **Kubernetes:** `bh kubernetes deploy` fails at once when a pod can't pull its image or keeps
   crashing, with the container's last log lines.
 
@@ -195,7 +196,7 @@ environment variables and exit codes, against fake `aws`, `az`, `kubectl`, `dock
 ([`internal/clitest`](https://build-docs.concatn8.com/code/internal/clitest/)). The fakes are the
 only programs on `PATH`, so a test can never reach a real cloud. `go test ./cmd/docs` also checks
 every link and anchor in the docs, and that every exported identifier has a doc comment.
-Coverage on 2026-12-08, in statements:
+Coverage on 2026-12-09, in statements:
 
 | Package | Statements |
 | --- | ---: |
@@ -205,10 +206,10 @@ Coverage on 2026-12-08, in statements:
 | `internal/version` | 95% |
 | `internal/ci` | 94% |
 | `tasks/docker` | 94% |
+| `tasks/aca` | 93% |
+| `tasks/changelog` | 93% |
 | `tasks/kubernetes` | 92% |
 | `tasks/github` | 92% |
-| `tasks/aca` | 91% |
-| `tasks/changelog` | 91% |
 | `tasks/release` | 90% |
 | `tasks/static` | 89% |
 | `tasks/ecs` | 89% |

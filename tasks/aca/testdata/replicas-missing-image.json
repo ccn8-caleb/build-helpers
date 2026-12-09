@@ -1,0 +1,23 @@
+[
+  {
+    "name": "bh-e2e-app-pre--0000002-694998c4ff-ttxrf",
+    "properties": {
+      "containers": [
+        {
+          "name": "bh-e2e-app",
+          "ready": false,
+          "restartCount": 0,
+          "runningState": "Waiting",
+          "runningStateDetails": "Container is waiting with reason: ImagePullBackOff on node-1.",
+          "started": false
+        }
+      ],
+      "createdTime": "2026-12-03T04:31:59Z",
+      "initContainers": [],
+      "runningState": "NotRunning",
+      "runningStateDetails": "System Identity Container is still running."
+    },
+    "resourceGroup": "bh-e2e-rg",
+    "type": "Microsoft.App/containerapps/revisions/replicas"
+  }
+]
