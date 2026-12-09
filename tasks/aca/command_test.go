@@ -190,7 +190,7 @@ func TestWaitCommandFailsFast(t *testing.T) {
 func TestWaitCommandNoFailFast(t *testing.T) {
 	env := clitest.New(t)
 	fakeCrashLoop(t, env)
-	r := env.Run(Command(), "aca", "wait", "-g", "rg", "-a", "myapp-api", "--fail-fast=false", "--timeout", "100ms")
+	r := env.Run(Command(), "aca", "wait", "-g", "rg", "-a", "myapp-api", "--fail-fast=false", "--timeout", "2s") // one poll, then the 10s interval outlasts it
 	env.Expect(r, 1)
 	if !strings.Contains(r.Stderr, "CrashLoopBackOff (5 restarts)") || !strings.Contains(r.Stderr, "gave up waiting") {
 		t.Errorf("want the problem reported and the wait carried on to --timeout:\n%s", r.Stderr)
