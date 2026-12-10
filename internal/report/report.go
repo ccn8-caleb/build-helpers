@@ -118,12 +118,9 @@ func Append(path string, records ...Record) error {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
 		return fmt.Errorf("reading report %s: %w", path, err)
-	case len(strings.TrimSpace(string(data))) > 0:
-		if err := json.Unmarshal(data, &doc); err != nil {
-			return fmt.Errorf("report %s isn't a bh report (%v); not overwriting it", path, err)
-		}
-		if doc.Schema != Schema {
-			return fmt.Errorf("report %s has schema %d, this bh writes %d; not overwriting it", path, doc.Schema, Schema)
+	default:
+		if doc, err = Parse(path, data); err != nil {
+			return fmt.Errorf("%w; not overwriting it", err)
 		}
 	}
 	doc.Records = append(doc.Records, records...)
@@ -155,6 +152,23 @@ func Append(path string, records ...Record) error {
 		return fmt.Errorf("writing report %s: %w", path, err)
 	}
 	return nil
+}
+
+// Parse reads a report from data, read from path (which only names it in
+// errors). Empty data is an empty report; anything else must be a bh
+// report of this [Schema].
+func Parse(path string, data []byte) (Document, error) {
+	doc := Document{Schema: Schema}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return doc, nil
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return Document{}, fmt.Errorf("report %s isn't a bh report (%v)", path, err)
+	}
+	if doc.Schema != Schema {
+		return Document{}, fmt.Errorf("report %s has schema %d, this bh writes %d", path, doc.Schema, Schema)
+	}
+	return doc, nil
 }
 
 // CommandWords returns what a record may say about a command line, and
