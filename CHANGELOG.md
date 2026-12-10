@@ -8,6 +8,42 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.1.18] — 2026-12-10 — Bh run, with reports, under the terraform shortcuts
+
+`bh run -- COMMAND` runs any command unchanged and adds a status line with its duration, the same command across many directories, and JSON report records that later steps and jobs can read (decision 004). `bh terraform fmt-check`, `validate-all` and `test-all` now run on it, so they show durations and take `--report` too.
+
+### Added
+
+- **`bh run -- COMMAND`.** Runs any command unchanged (arguments, environment, stdin, exit code)
+  and adds a status line with its duration and the tool's summary (terraform test, plan, apply).
+  `--each PATTERN` runs it in every matching directory and fails if any failed; `--report FILE`
+  (or `BH_REPORT`) adds a JSON record of each run; in CI, terraform and tofu get
+  `TF_IN_AUTOMATION=1` and `TF_INPUT=0` (decision 004). `terraform plan -detailed-exitcode`'s
+  exit 2 shows as changes, not a failure; a signal is reported as a shell does (exit 143,
+  SIGTERM). Records share a `run_id` per run, name the bh build, and keep the values of flags
+  known to be safe (`-chdir`, `-filter`, kubectl's `-n`) while leaving out any value that may be
+  a secret.
+
+### Changed
+
+- **`bh terraform fmt-check` runs on `bh run`'s runner,** as `validate-all` and `test-all` do. Its
+  line has the duration and, on failure, terraform's exit code; `--report FILE` (or `BH_REPORT`)
+  records the run. In CI, terraform gets `TF_IN_AUTOMATION=1` and `TF_INPUT=0`.
+- **`bh terraform test-all` runs on `bh run`'s runner,** as `validate-all` does. Each directory's
+  line has its duration and terraform's full counts, failures included (`FAILED (exit 1) in 2.0s
+  (2 passed, 1 failed)`), and `--report FILE` (or `BH_REPORT`) records every `init` and `test`,
+  the counts in the `test` record. In CI, terraform gets `TF_IN_AUTOMATION=1` and `TF_INPUT=0`.
+  What it runs and how it exits are unchanged.
+- **`bh terraform validate-all` runs on `bh run`'s runner.** Each directory's line has its
+  duration, and a failure the exit code of the command that failed. `--report FILE` (or
+  `BH_REPORT`) records every `init` and `validate` in `bh run`'s report format. In CI, terraform
+  gets `TF_IN_AUTOMATION=1` and `TF_INPUT=0`. What it checks and how it exits are unchanged.
+
+### Fixed
+
+- **`bh terraform fmt-check` without terraform** said files needed formatting. It now says
+  terraform isn't on the `PATH`.
+
 ## [0.1.17] — 2026-12-09 — Container Apps fails a bad image in about a minute
 
 `bh aca` now fails a missing image or a crashing container about a minute after the deploy, from the replicas' state. Before, it waited about 10 minutes for Azure to mark the revision `ActivationFailed`.

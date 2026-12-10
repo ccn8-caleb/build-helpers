@@ -12,6 +12,9 @@ internal/execx/    running external tools (terraform, kubectl, ...)
 internal/workload/ rules shared by the deploy targets (which container a deploy updates)
 internal/ci/       which CI system is running: branch, commit and pipeline number on GitLab or GitHub
 internal/steps/    reporting commands that work through many directories: a line per step, output on failure
+internal/report/   JSON run reports: records of commands run, appended to a file
+internal/runner/   running commands as timed, recorded steps: bh run, bh terraform fmt-check, validate-all and test-all
+tasks/run/         bh run: any command, timed and reported
 tasks/github/      bh github     (alias gh)
 tasks/terraform/   bh terraform  (alias tf)
 tasks/kubernetes/  bh kubernetes (alias k8s)
@@ -96,7 +99,9 @@ context.
 ## `internal/steps`
 
 Commands that run tools in many directories one at a time (`bh terraform validate-all` and
-`test-all`, `bh kubernetes validate`) report, as does `bh terraform fmt-check` (one step), through a `steps.Reporter`, so a passing run reads as
+`test-all` through [`internal/runner`](#internalrunner), `bh kubernetes validate`) report, as does
+`bh terraform fmt-check` (one step, also through the runner), through a `steps.Reporter`, so a
+passing run reads as
 a line per directory instead of every tool's full output:
 
 - `Reporter.Run(name, summary, fn)` runs one step. Unless the mode is `Verbose`, it captures what
@@ -109,6 +114,13 @@ a line per directory instead of every tool's full output:
   as before), `GitHub` in GitHub Actions (a passing step's output inside a collapsed
   `::group::`, failures as in quiet), `Quiet` otherwise.
 
+- `Reporter.RunTimed(name, pass, summary, fn)` is `Run` for `bh run`: the lines carry the duration
+  and the exit code (`==> plan: FAILED (exit 1) in 0.9s`, with the signal's name when one ended
+  it), `summary` returns the note itself, and `Verbose` prints a header, streams the output and
+  keeps its last 64 KiB for `summary`. `pass` maps exit codes that count as passing to the word
+  shown instead of `ok` (`{2: "changes"}` for `terraform plan -detailed-exitcode`). It returns a
+  `steps.Result` (duration, output, error, status) for the run's record.
+
 The status lines match `bh kubernetes rollout-wait`'s, which groups its parallel output itself
 with `execx.Combined`.
 
@@ -118,6 +130,30 @@ with `execx.Combined`.
 pipeline number, from `GITLAB_CI`/`CI_*` or `GITHUB_ACTIONS`/`GITHUB_*`. Commands use it so they
 behave the same on either platform and fall back to the git checkout locally. `ci.Slug` applies
 GitLab's `CI_COMMIT_REF_SLUG` rules to a branch name.
+
+## `internal/report`
+
+The records `bh run` writes with `--report` ([format](../helpers/run.md#reports)).
+`report.Append` reads the file, adds records and replaces it in one rename; it refuses a file that
+isn't a report of its schema. `report.CommandWords` is the only way a command line gets into a
+record: it keeps the program, leading plain words, flag names and the values of flags known to
+be safe for the tools it knows (the `tools` table), and counts what it leaves out.
+A change to the fields that isn't only an addition needs a new `report.Schema`.
+
+## `internal/runner`
+
+What `bh run` does with a command, for any bh command that runs tools in steps
+([decision 004](../decisions/004-wrap-tools-with-bh-run.md)). A `runner.Runner` holds a
+`steps.Reporter`, the CI context, stdin and the report file; `Runner.Step(ctx, name, dir, cmds...)`
+runs one or more commands as one `RunTimed` step, stopping at the first that doesn't pass, and
+records each command that ran, all under one run ID. `Echo` prints each command line first, as
+`execx` does, for steps of several commands (`bh terraform validate-all` and `test-all`: init,
+then validate or test).
+`ReportErr` says whether a record was lost, which should fail the command.
+
+The tool knowledge is in `tools.go`: `Summaries` (summary lines), `AutomationEnv` (CI
+environment), `PassCodes` (non-zero exits that pass). Add a tool there, and to `report`'s `tools`
+table for its command lines.
 
 ## Input and output conventions
 

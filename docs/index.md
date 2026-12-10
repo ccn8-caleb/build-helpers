@@ -13,6 +13,7 @@ bh <group> <command> [flags] [args]
 
 | Group | Alias | What it's for |
 | --- | --- | --- |
+| [`bh run`](/reference/bh/run/) | | Any command, unchanged: timed, recorded in a JSON report, and run across many directories |
 | [`bh github`](/reference/bh/github/) | `gh` | Step outputs, env vars, job summaries and update-in-place PR comments in GitHub Actions |
 | [`bh terraform`](/reference/bh/terraform/) | `tf` | Formatting and validation checks, every directory's tests, plan summaries and a "no destroys" gate |
 | [`bh kubernetes`](/reference/bh/kubernetes/) | `k8s` | Deploying images and waiting for them, scaling, AKS and EKS credentials, rollout gating, Jobs, image linting and manifest validation |
@@ -92,7 +93,7 @@ have written, so you can preview them.
 ## Where to next
 
 - **How the helpers work:** what each command does under the hood, with its rules and edge cases:
-  [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md),
+  [Running any command](helpers/run.md), [GitHub](helpers/github.md), [Terraform](helpers/terraform.md), [Kubernetes](helpers/kubernetes.md),
   [Static sites](helpers/static.md), [Docker](helpers/docker.md), [ECS](helpers/ecs.md),
   [Container Apps](helpers/aca.md), [Release](helpers/release.md), [Changelog](helpers/changelog.md).
 - **Guides:** [GitHub Actions workflows](guides/github-actions.md), [GitLab CI/CD pipelines](guides/gitlab-ci.md),

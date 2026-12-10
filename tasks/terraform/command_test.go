@@ -1,12 +1,17 @@
 package terraform
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/ccn8-caleb/build-helpers/internal/clitest"
+	"github.com/ccn8-caleb/build-helpers/internal/report"
 )
 
 // These tests run the bh terraform commands end to end against a fake
@@ -45,19 +50,47 @@ func TestFmtCheck(t *testing.T) {
 	if got := dirs(t, env); got != "fmt "+root+"\n" {
 		t.Errorf("ran in %q", got)
 	}
-	if r.Stderr != "==> "+root+": ok\n" {
+	if !regexp.MustCompile(`^==> ` + regexp.QuoteMeta(root) + `: ok in [0-9.]+s\n$`).MatchString(r.Stderr) {
 		t.Errorf("passing stderr: %q", r.Stderr)
 	}
 
 	env = clitest.New(t)
+	rep := filepath.Join(env.Dir(), "bh.json")
 	env.On("terraform", clitest.Reply{Exit: 3, Stdout: "main.tf\n"})
-	r = env.Run(Command(), "tf", "fmt-check", root)
+	r = env.Run(Command(), "tf", "fmt-check", "--report", rep, root)
 	env.Expect(r, 1)
-	for _, want := range []string{"==> " + root + ": FAILED\n", "    main.tf\n", "run: terraform fmt -recursive " + root} {
+	for _, want := range []string{
+		"==> " + root + ": FAILED (exit 3) in ",
+		"    + terraform fmt -check -recursive -diff\n    main.tf\n",
+		"files need formatting; run: terraform fmt -recursive " + root + " (exit status 3)",
+	} {
 		if !strings.Contains(r.Stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
 		}
 	}
+	data, _ := os.ReadFile(rep)
+	var doc report.Document
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Records) != 1 || doc.Records[0].Name != "terraform fmt" || doc.Records[0].ExitCode != 3 ||
+		strings.Join(doc.Records[0].Command, " ") != "terraform fmt -check -recursive -diff" {
+		t.Errorf("records: %+v", doc.Records)
+	}
+
+	// No terraform: says so, rather than that files need formatting.
+	env = clitest.New(t)
+	r = env.Run(Command(), "tf", "fmt-check", root)
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "bh terraform fmt-check: terraform: not found on PATH") || strings.Contains(r.Stderr, "need formatting") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+
+	// Formatted, but the record was lost.
+	os.WriteFile(rep, []byte("notes"), 0o644)
+	env = clitest.New(t)
+	env.On("terraform", clitest.Reply{})
+	env.Expect(env.Run(Command(), "tf", "fmt-check", "--report", rep, root), 1)
 }
 
 func TestValidateAll(t *testing.T) {
@@ -89,6 +122,75 @@ func TestValidateAllFailures(t *testing.T) {
 
 	env.Expect(env.Run(Command(), "terraform", "validate-all", tree(t, "README.md")), 1)
 	env.Expect(env.Run(Command(), "terraform", "validate-all", filepath.Join(root, "missing")), 1)
+}
+
+func TestValidateAllReport(t *testing.T) {
+	root := tree(t, "a/main.tf", "b/main.tf", "c/main.tf")
+	env := clitest.New(t)
+	rep := filepath.Join(env.Dir(), "bh.json")
+	env.Set("BH_REPORT", rep)
+	// b can't init, c doesn't validate.
+	env.On("terraform", clitest.Reply{Script: `
+case "$1 $(pwd)" in
+"init "*/b) echo "Error: Failed to query provider"; exit 1 ;;
+"validate "*/c) echo "Error: Invalid reference"; exit 1 ;;
+esac
+echo "Success! The configuration is valid."`})
+
+	r := env.Run(Command(), "tf", "validate-all", root)
+	env.Expect(r, 1)
+	a, b, c := filepath.Join(root, "a"), filepath.Join(root, "b"), filepath.Join(root, "c")
+	for _, want := range []string{
+		"==> " + a + ": ok in ",
+		// A failure shows each command line, so which one failed.
+		"==> " + b + ": FAILED (exit 1) in ",
+		"    + terraform init -backend=false -input=false -no-color\n    Error: Failed to query provider\n",
+		"==> " + c + ": FAILED (exit 1) in ",
+		"    + terraform validate -no-color\n    Error: Invalid reference\n",
+		"2 of 3 directories failed validation:\n  " + b + "\n  " + c + "\n",
+	} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+		}
+	}
+	// b's validate never ran.
+	if got := dirs(t, env); got != "" {
+		t.Errorf("unexpected record of dirs: %q", got)
+	}
+
+	data, _ := os.ReadFile(rep)
+	var doc report.Document
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, rec := range doc.Records {
+		got = append(got, fmt.Sprintf("%s %s %s %d", filepath.Base(rec.Dir), rec.Name, rec.Outcome, rec.ExitCode))
+		if rec.RunID != doc.Records[0].RunID {
+			t.Errorf("run_id differs: %+v", rec)
+		}
+	}
+	want := []string{
+		"a terraform init ok 0", "a terraform validate ok 0",
+		"b terraform init failed 1",
+		"c terraform init ok 0", "c terraform validate failed 1",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("records:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if cmd := strings.Join(doc.Records[0].Command, " "); cmd != "terraform init -backend=false -input=false -no-color" {
+		t.Errorf("command: %s", cmd)
+	}
+
+	// All valid, but the record couldn't be written: exit 1.
+	os.WriteFile(rep, []byte("notes"), 0o644)
+	env = clitest.New(t)
+	env.On("terraform", clitest.Reply{})
+	r = env.Run(Command(), "tf", "validate-all", "--report", rep, a)
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "bh terraform validate-all: report "+rep+" isn't a bh report") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
 }
 
 func TestTestAll(t *testing.T) {
@@ -134,6 +236,42 @@ func TestTestAllFailures(t *testing.T) {
 	env.Expect(env.Run(Command(), "terraform", "test-all", "a", "b"), 2)
 }
 
+func TestTestAllReport(t *testing.T) {
+	root := tree(t, "a/main.tf", "a/tests/a.tftest.hcl", "b/main.tf", "b/tests/b.tftest.hcl")
+	env := clitest.New(t)
+	rep := filepath.Join(env.Dir(), "bh.json")
+	env.Set("BH_REPORT", rep)
+	env.On("terraform", clitest.Reply{Script: `case "$(pwd)" in */b) echo "Failure! 1 passed, 1 failed."; exit 1 ;; esac
+echo "Success! 2 passed, 0 failed."`}, "test")
+	env.On("terraform", clitest.Reply{})
+
+	r := env.Run(Command(), "tf", "test-all", root)
+	env.Expect(r, 1)
+	// A failure shows terraform's counts too.
+	if !strings.Contains(r.Stderr, ": FAILED (exit 1) in ") || !strings.Contains(r.Stderr, " (1 passed, 1 failed)\n") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+	data, _ := os.ReadFile(rep)
+	var doc report.Document
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, rec := range doc.Records {
+		got = append(got, fmt.Sprintf("%s %s %s %v", filepath.Base(rec.Dir), rec.Name, rec.Outcome, rec.Summary))
+		if rec.RunID != doc.Records[0].RunID {
+			t.Errorf("run_id differs: %+v", rec)
+		}
+	}
+	want := []string{
+		"a terraform init ok map[]", "a terraform test ok map[failed:0 passed:2]",
+		"b terraform init ok map[]", "b terraform test failed map[failed:1 passed:1]",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("records:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestTestAllOutput(t *testing.T) {
 	root := tree(t, "a/main.tf", "a/tests/a.tftest.hcl", "b/main.tf", "b/tests/b.tftest.hcl")
 	a, b := filepath.Join(root, "a"), filepath.Join(root, "b")
@@ -148,8 +286,10 @@ func TestTestAllOutput(t *testing.T) {
 	r := env.Run(Command(), "tf", "test-all", root)
 	env.Expect(r, 1)
 	for _, want := range []string{
-		"==> " + a + ": ok (2 passed)\n",
-		"==> " + b + ": FAILED\n    + terraform init -backend=false -input=false -no-color\n    Terraform has been successfully initialized!\n    + terraform test -no-color\n    Error: Test assertion failed\n",
+		": ok in ",
+		" (2 passed, 0 failed)\n",
+		"==> " + b + ": FAILED (exit 1) in ",
+		"    + terraform init -backend=false -input=false -no-color\n    Terraform has been successfully initialized!\n    + terraform test -no-color\n    Error: Test assertion failed\n",
 	} {
 		if !strings.Contains(r.Stderr, want) {
 			t.Errorf("quiet stderr lacks %q:\n%s", want, r.Stderr)
@@ -172,17 +312,9 @@ func TestTestAllOutput(t *testing.T) {
 	env.Set("GITHUB_ACTIONS", "true")
 	fake(env)
 	r = env.Run(Command(), "tf", "test-all", root)
-	if !strings.Contains(r.Stderr, "::group::"+a+": ok (2 passed)\n+ terraform init") || !strings.Contains(r.Stderr, "::endgroup::\n==> "+b+": FAILED") {
+	if !strings.Contains(r.Stderr, "::group::"+a+": ok in ") || !strings.Contains(r.Stderr, "(2 passed, 0 failed)\n+ terraform init") ||
+		!strings.Contains(r.Stderr, "::endgroup::\n==> "+b+": FAILED") {
 		t.Errorf("GitHub Actions stderr:\n%s", r.Stderr)
-	}
-}
-
-func TestTestCount(t *testing.T) {
-	if got := TestCount("x\nSuccess! 3 passed, 0 failed.\n"); got != "3 passed" {
-		t.Errorf("TestCount = %q", got)
-	}
-	if got := TestCount("Failure! 1 passed, 1 failed."); got != "" {
-		t.Errorf("TestCount of a failure = %q", got)
 	}
 }
 

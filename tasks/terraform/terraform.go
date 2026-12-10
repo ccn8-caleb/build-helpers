@@ -15,7 +15,8 @@ import (
 
 	"github.com/ccn8-caleb/build-helpers/internal/ci"
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
-	"github.com/ccn8-caleb/build-helpers/internal/execx"
+	"github.com/ccn8-caleb/build-helpers/internal/report"
+	"github.com/ccn8-caleb/build-helpers/internal/runner"
 	"github.com/ccn8-caleb/build-helpers/internal/steps"
 )
 
@@ -44,43 +45,58 @@ func dirArg(args []string) string {
 
 func fmtCheckCmd() *cobra.Command {
 	var verbose bool
+	var reportFile string
 	cmd := &cobra.Command{
 		Use:   "fmt-check [DIR]",
 		Short: "Fail if any .tf file under a directory needs formatting",
 		Long: "Run `terraform fmt -check -recursive -diff` on DIR (default: current directory) and fail with a fix hint.\n\n" +
-			"A pass is one line; a failure shows the diff of what would change. -v prints terraform's\n" +
-			"output as it happens. In GitHub Actions, a pass's output is kept in a collapsed log group.",
+			"A pass is one line with its duration; a failure shows the diff of what would change. -v\n" +
+			"prints terraform's output as it happens. In GitHub Actions, a pass's output is kept in a\n" +
+			"collapsed log group. --report adds a record of the run to a JSON report, as bh run does.\n\n" +
+			"It's a shortcut for bh run with a fixed terraform command line (decision 004).",
+		Example: "  bh tf fmt-check\n" +
+			"  bh tf fmt-check infra --report bh-report.json",
 		Args:              cli.Args(cobra.MaximumNArgs(1)),
 		ValidArgsFunction: completeDirs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, dir := cmd.Context(), dirArg(args)
-			err := reporter(cmd, verbose).Run(dir, nil, func() error {
-				return execx.Run(ctx, dir, "terraform", "fmt", "-check", "-recursive", "-diff")
-			})
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				return cli.Failf("files need formatting; run: terraform fmt -recursive %s (%v)", dir, err)
+			r := stepRunner(cmd, verbose, reportFile)
+			res := r.Step(ctx, dir, dir, runner.Command{Argv: []string{"terraform", "fmt", "-check", "-recursive", "-diff"}})
+			switch {
+			case ctx.Err() != nil:
+				return ctx.Err()
+			case res.Outcome == report.Error:
+				return cli.Failf("%s", res.Error)
+			case !res.Passed():
+				return cli.Failf("files need formatting; run: terraform fmt -recursive %s (exit status %d)", dir, res.ExitCode)
+			case r.ReportErr() != nil:
+				return &cli.ExitError{Code: 1}
 			}
 			return nil
 		},
 	}
 	addVerbose(cmd, &verbose)
+	addReport(cmd, &reportFile)
 	return cmd
 }
 
 func validateAllCmd() *cobra.Command {
 	var verbose bool
+	var reportFile string
 	cmd := &cobra.Command{
 		Use:   "validate-all [ROOT]",
 		Short: "Run init (no backend) + validate in every directory containing .tf files",
 		Long: "Find every directory under ROOT (default: current directory) that contains .tf files,\n" +
 			"skipping hidden directories such as .terraform, and run `terraform init -backend=false`\n" +
 			"and `terraform validate` in each. All directories are checked before failing.\n\n" +
-			"Each directory is one line when it passes, and its full output when it fails;\n" +
-			"-v prints everything as it happens. In GitHub Actions, passing directories' output\n" +
-			"is kept in collapsed log groups.",
+			"Each directory is one line with its duration when it passes, and its full output when\n" +
+			"it fails; -v prints everything as it happens. In GitHub Actions, passing directories'\n" +
+			"output is kept in collapsed log groups. --report adds a record of each init and validate\n" +
+			"to a JSON report, as bh run does.\n\n" +
+			"It's a shortcut for bh run --each over the directories it finds, with a fixed\n" +
+			"terraform command line (decision 004).",
+		Example: "  bh tf validate-all\n" +
+			"  bh tf validate-all infra --report bh-report.json",
 		Args:              cli.Args(cobra.MaximumNArgs(1)),
 		ValidArgsFunction: completeDirs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -93,8 +109,8 @@ func validateAllCmd() *cobra.Command {
 				return cli.Failf("no .tf files found under %s", root)
 			}
 
-			r := reporter(cmd, verbose)
-			failed, err := eachDir(ctx, r, dirs, nil, "validate")
+			r := stepRunner(cmd, verbose, reportFile)
+			failed, err := eachDir(ctx, r, dirs, "validate")
 			if err != nil {
 				return err
 			}
@@ -103,15 +119,20 @@ func validateAllCmd() *cobra.Command {
 					len(failed), len(dirs), strings.Join(failed, "\n  "))
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "all %d directories valid\n", len(dirs))
+			if r.ReportErr() != nil {
+				return &cli.ExitError{Code: 1}
+			}
 			return nil
 		},
 	}
 	addVerbose(cmd, &verbose)
+	addReport(cmd, &reportFile)
 	return cmd
 }
 
 func testAllCmd() *cobra.Command {
 	var verbose bool
+	var reportFile string
 	cmd := &cobra.Command{
 		Use:   "test-all [ROOT]",
 		Short: "Run terraform test in every directory under a root that has Terraform tests",
@@ -121,10 +142,13 @@ func testAllCmd() *cobra.Command {
 			"`terraform init -backend=false` and `terraform test` in each. All directories are run\n" +
 			"before failing. Finding no tests at all is a failure, so a check can't pass by testing\n" +
 			"nothing.\n\n" +
-			"Each directory is one line when its tests pass, with terraform's count, and its full\n" +
-			"output when they fail; -v prints everything as it happens. In GitHub Actions, passing\n" +
-			"directories' output is kept in collapsed log groups.",
-		Example:           "  bh terraform test-all\n  bh tf test-all modules",
+			"Each directory is one line with its duration and terraform's counts when its tests pass,\n" +
+			"and its full output when they fail; -v prints everything as it happens. In GitHub\n" +
+			"Actions, passing directories' output is kept in collapsed log groups. --report adds a\n" +
+			"record of each init and test to a JSON report, as bh run does.\n\n" +
+			"It's a shortcut for bh run --each over the directories it finds, with a fixed\n" +
+			"terraform command line (decision 004).",
+		Example:           "  bh terraform test-all\n  bh tf test-all modules --report bh-report.json",
 		Args:              cli.Args(cobra.MaximumNArgs(1)),
 		ValidArgsFunction: completeDirs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -137,8 +161,8 @@ func testAllCmd() *cobra.Command {
 				return cli.Failf("no Terraform tests (*.tftest.hcl) found under %s", root)
 			}
 
-			r := reporter(cmd, verbose)
-			failed, err := eachDir(ctx, r, dirs, TestCount, "test")
+			r := stepRunner(cmd, verbose, reportFile)
+			failed, err := eachDir(ctx, r, dirs, "test")
 			if err != nil {
 				return err
 			}
@@ -147,23 +171,38 @@ func testAllCmd() *cobra.Command {
 					len(failed), len(dirs), strings.Join(failed, "\n  "))
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "tests passed in all %d directories\n", len(dirs))
+			if r.ReportErr() != nil {
+				return &cli.ExitError{Code: 1}
+			}
 			return nil
 		},
 	}
 	addVerbose(cmd, &verbose)
+	addReport(cmd, &reportFile)
 	return cmd
 }
-
-// TestCount picks the count from terraform test's last summary line,
-// "Success! 3 passed, 0 failed.", as "3 passed"; "" when there's none.
-var TestCount = steps.LastLine("Success!", func(line string) string {
-	passed, _, _ := strings.Cut(strings.TrimPrefix(line, "Success! "), ",")
-	return passed
-})
 
 // addVerbose adds -v/--verbose to a command that reports with steps.
 func addVerbose(cmd *cobra.Command, verbose *bool) {
 	cmd.Flags().BoolVarP(verbose, "verbose", "v", false, "print every tool's output as it happens, not only for failures")
+}
+
+// addReport adds --report (or BH_REPORT) to a command built on
+// [runner.Runner].
+func addReport(cmd *cobra.Command, file *string) {
+	cmd.Flags().StringVar(file, "report", "", "add a JSON record of each terraform command to this report file, as bh run does")
+	cli.FlagEnv(cmd, "report", "BH_REPORT")
+	_ = cmd.MarkFlagFilename("report", "json")
+}
+
+// stepRunner is the runner for a command that runs terraform in many
+// directories: its steps are reported as [reporter]'s, with each command
+// line echoed so a failure shows which one failed.
+func stepRunner(cmd *cobra.Command, verbose bool, reportFile string) *runner.Runner {
+	return &runner.Runner{
+		Reporter: reporter(cmd, verbose), Env: ci.Detect(nil), ReportFile: reportFile, Echo: true,
+		Warn: cmd.ErrOrStderr(), Who: cmd.CommandPath(),
+	}
 }
 
 // reporter is the steps reporter for a command run: -v, GitHub Actions or
@@ -175,19 +214,16 @@ func reporter(cmd *cobra.Command, verbose bool) steps.Reporter {
 // eachDir runs terraform init -backend=false and then terraform <sub> in
 // every directory, one step each, and returns the directories that failed.
 // It stops only when ctx ends.
-func eachDir(ctx context.Context, r steps.Reporter, dirs []string, summary func(string) string, sub string) ([]string, error) {
+func eachDir(ctx context.Context, r *runner.Runner, dirs []string, sub string) ([]string, error) {
 	var failed []string
 	for _, dir := range dirs {
-		err := r.Run(dir, summary, func() error {
-			if err := execx.Run(ctx, dir, "terraform", "init", "-backend=false", "-input=false", "-no-color"); err != nil {
-				return err
-			}
-			return execx.Run(ctx, dir, "terraform", sub, "-no-color")
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
+		res := r.Step(ctx, dir, dir,
+			runner.Command{Argv: []string{"terraform", "init", "-backend=false", "-input=false", "-no-color"}},
+			runner.Command{Argv: []string{"terraform", sub, "-no-color"}})
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !res.Passed() {
 			failed = append(failed, dir)
 		}
 	}

@@ -23,6 +23,8 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/ccn8-caleb/build-helpers/internal/ci"
 	"github.com/ccn8-caleb/build-helpers/internal/execx"
@@ -101,6 +103,173 @@ func (r Reporter) Run(name string, summary func(out string) string, fn func() er
 	fmt.Fprintf(r.W, "==> %s\n", line)
 	return nil
 }
+
+// Result is how a step run with [Reporter.RunTimed] went.
+type Result struct {
+	Duration time.Duration
+	// Output is the step's output: all of it when captured, its last 64
+	// KiB when streamed (Verbose).
+	Output string
+	Err    error
+	// Status is "ok", the word a passing exit code was given (see
+	// [Reporter.RunTimed]), or "FAILED".
+	Status string
+}
+
+// Passed reports whether the step passed: it exited 0, or with a code the
+// caller counts as passing.
+func (r Result) Passed() bool { return r.Status != Failed }
+
+// Failed is a failed step's [Result.Status].
+const Failed = "FAILED"
+
+// ExitCode is the exit code of the step's process: 0 when it succeeded,
+// the process's own code when it exited non-zero, 128 plus the signal's
+// number when a signal ended it (as a shell reports it: 143 for
+// SIGTERM), and 1 for any other error.
+func (r Result) ExitCode() int {
+	var exit *exec.ExitError
+	switch {
+	case r.Err == nil:
+		return 0
+	case !errors.As(r.Err, &exit):
+		return 1
+	}
+	if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	if exit.ExitCode() > 0 {
+		return exit.ExitCode()
+	}
+	return 1
+}
+
+// Signal names the signal that ended the step's process, such as
+// "SIGTERM", or "" when none did.
+func (r Result) Signal() string {
+	var exit *exec.ExitError
+	if !errors.As(r.Err, &exit) {
+		return ""
+	}
+	ws, ok := exit.Sys().(syscall.WaitStatus)
+	if !ok || !ws.Signaled() {
+		return ""
+	}
+	if name, ok := signalNames[ws.Signal()]; ok {
+		return name
+	}
+	return fmt.Sprintf("signal %d", int(ws.Signal()))
+}
+
+// signalNames are the signals a CI job's command usually ends with.
+var signalNames = map[syscall.Signal]string{
+	syscall.SIGHUP: "SIGHUP", syscall.SIGINT: "SIGINT", syscall.SIGQUIT: "SIGQUIT",
+	syscall.SIGABRT: "SIGABRT", syscall.SIGKILL: "SIGKILL", syscall.SIGSEGV: "SIGSEGV",
+	syscall.SIGPIPE: "SIGPIPE", syscall.SIGTERM: "SIGTERM",
+}
+
+// RunTimed is [Reporter.Run] with the step's duration and exit code in its
+// status line, which it prints in every mode (after the output, when
+// Verbose):
+//
+//	==> terraform test: ok in 4.2s (3 passed, 0 failed)
+//	==> terraform plan: changes in 1.1s (1 to add, 0 to change, 0 to destroy)
+//	==> terraform test: FAILED (exit 1) in 0.9s
+//	==> make: FAILED (exit 143, SIGTERM) in 30.0s
+//
+// pass maps exit codes other than 0 that count as passing to the word the
+// line shows instead of "ok" (terraform plan -detailed-exitcode's 2 is
+// "changes"). It gives summary the step's output in Verbose mode too,
+// keeping the last 64 KiB of it while it streams, and returns the
+// duration, output and status along with fn's error.
+func (r Reporter) RunTimed(name string, pass map[int]string, summary func(out string) string, fn func() error) Result {
+	start := time.Now()
+	oldOut, oldErr := execx.Stdout, execx.Stderr
+	var res Result
+	if r.Mode == Verbose {
+		fmt.Fprintf(r.W, "==> %s\n", name)
+		tail := &tailBuffer{max: 64 << 10}
+		execx.Stdout, execx.Stderr = io.MultiWriter(oldOut, tail), io.MultiWriter(oldErr, tail)
+		res.Err = fn()
+		res.Output = tail.String()
+	} else {
+		var buf bytes.Buffer
+		execx.Stdout, execx.Stderr = &buf, &buf
+		res.Err = fn()
+		res.Output = buf.String()
+	}
+	execx.Stdout, execx.Stderr = oldOut, oldErr
+	res.Duration = time.Since(start)
+
+	took := " in " + FormatDuration(res.Duration)
+	if summary != nil {
+		if note := summary(res.Output); note != "" {
+			took += " (" + note + ")"
+		}
+	}
+	var exit *exec.ExitError
+	res.Status = "ok"
+	if res.Err != nil {
+		res.Status = Failed
+		if word, ok := pass[res.ExitCode()]; ok && errors.As(res.Err, &exit) {
+			res.Status = word
+		}
+	}
+	if res.Status == Failed {
+		status := Failed
+		if errors.As(res.Err, &exit) {
+			status = fmt.Sprintf("FAILED (exit %d)", res.ExitCode())
+			if sig := res.Signal(); sig != "" {
+				status = fmt.Sprintf("FAILED (exit %d, %s)", res.ExitCode(), sig)
+			}
+		}
+		fmt.Fprintf(r.W, "==> %s: %s%s\n", name, status, took)
+		if r.Mode != Verbose {
+			fmt.Fprint(r.W, indent(res.Output))
+		}
+		if !errors.As(res.Err, &exit) {
+			fmt.Fprintf(r.W, "    %v\n", res.Err)
+		}
+		return res
+	}
+	line := name + ": " + res.Status + took
+	if r.Mode == GitHub {
+		fmt.Fprintf(r.W, "::group::%s\n%s", line, res.Output)
+		if res.Output != "" && !strings.HasSuffix(res.Output, "\n") {
+			fmt.Fprintln(r.W)
+		}
+		fmt.Fprintln(r.W, "::endgroup::")
+		return res
+	}
+	fmt.Fprintf(r.W, "==> %s\n", line)
+	return res
+}
+
+// FormatDuration prints a step's duration for people: tenths of a second
+// under a minute (4.2s), whole seconds above (2m05s).
+func FormatDuration(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
+	d = d.Round(time.Second)
+	return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
+}
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	buf []byte
+	max int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	if over := len(t.buf) - t.max; over > 0 {
+		t.buf = append(t.buf[:0], t.buf[over:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string { return string(t.buf) }
 
 // LastLine returns a summary func that finds the last line of the output
 // starting with prefix and returns note applied to it; "" when there's no
