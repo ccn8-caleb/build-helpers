@@ -49,7 +49,7 @@ clean:
 NEXUS_REPO ?= https://github.com/ccn8-caleb/infra-nexus.git
 # The infra-nexus commit the e2e environments come from. Move it in a
 # pull request of its own, and run the e2e tests on it.
-NEXUS_REF  ?= cefbdb77e29c67a427a1d6a28d10774e7e511238
+NEXUS_REF  ?= aa7c42a5512070ef9e753f6b4ed72976f467940d
 NEXUS_DIR  := testenv/.nexus
 ENVS       := $(NEXUS_DIR)/environments/bh-e2e
 

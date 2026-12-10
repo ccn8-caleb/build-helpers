@@ -4,8 +4,9 @@
   scenarios, the test bootstraps Flux at the pinned infra-nexus commit, waits for it to install
   Envoy Gateway, cert-manager, external-secrets and podinfo, then checks from outside the cluster
   that HTTP redirects to HTTPS and that podinfo answers over HTTPS, with the certificate checked
-  against the cluster's private CA, with a message read from the cloud's secret store. It skips
-  until `NEXUS_REF` moves to an infra-nexus commit that has the layer.
+  against the cluster's private CA, with a message read from the cloud's secret store. The
+  environments come from infra-nexus as of its external-secrets change (`NEXUS_REF`), which adds
+  the secrets, their stores and the identities that read them; re-apply the bootstraps from it.
 
 ### Changed
 
