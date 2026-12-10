@@ -131,7 +131,7 @@ bh run -- kubectl rollout status deploy/api -n prod
   command run (one per directory with `--each`). If the file already exists, bh adds its records
   to the list, so several steps of a job can share one report. A record holds whatever is relevant
   about the run: start time, duration, exit code, outcome, directory, the command's words and flag
-  names, bh's version, and the CI context bh already reads (platform, pipeline, commit, ref), plus
+  names, bh's version, and the CI context bh already reads (platform, pipeline, job, commit, ref), plus
   a tool's summary when bh recognises one. Flag values are left out, because they can carry
   secrets (`-var`, tokens).
 
@@ -149,7 +149,7 @@ bh run -- kubectl rollout status deploy/api -n prod
         "outcome": "ok",
         "summary": {"passed": 3, "failed": 0},
         "bh_version": "0.1.18",
-        "ci": {"platform": "github", "pipeline": "812", "commit": "1a2b3c4d", "ref": "development"}
+        "ci": {"platform": "github", "pipeline": "812", "job": "test", "commit": "1a2b3c4d", "ref": "development"}
       }
     ]
   }
@@ -176,6 +176,49 @@ bh run -- kubectl rollout status deploy/api -n prod
   that's the target, the image and the previous image, the revision or task definition, the
   outcome and failure reason, and when the failure was detected. Each command's fields are
   designed with that command, under the same `schema` version.
+
+### Chaining
+
+The report is also how bh's steps hand results to each other: a record of the run that later steps
+read, across steps and across jobs.
+
+- **One report per job, set once.** `BH_REPORT` names the file and every bh step adds its records
+  to it. A failed step still stops the job, but its record is already written. So a last step
+  that always runs (`if: always()` on GitHub, `when: always` on GitLab) can report on every step
+  before it.
+
+  ```yaml
+  env:
+    BH_REPORT: bh-report.json
+  steps:
+    - run: bh tf fmt-check
+    - run: bh run --each 'modules/*/*' -- terraform test
+    - run: bh release deploy
+    - if: always()
+      run: bh report summary | bh github summary
+  ```
+
+- **Later steps read earlier results.** The report is plain JSON, so `jq` reads it with nothing
+  from bh (`jq -r '.records[] | select(.deploy) | .deploy.image' bh-report.json`). bh doesn't add
+  a query language of its own, for the same reason it doesn't hide the tools it wraps. Commands
+  that act on an earlier step's result take `--from-report`: a `bh release rollback` would
+  redeploy a failed deploy's `previous_image`, and `bh release cleanup` would know whether the
+  canary was scaled up. Neither has to be worked out again or passed in a file of its own.
+- **Across jobs,** the report travels as a CI artifact and later jobs keep adding to it, so a
+  deploy job's report also holds the records of the tests that gated it. Because records from
+  different jobs can share a file, the CI context (platform, pipeline, job, commit, ref) and bh's
+  version are in every record, not once per document.
+- **bh's report commands do what jq doesn't do well:**
+  - `bh report summary` renders the records as a table of steps, outcomes and durations, as text
+    or markdown, to pipe into `bh github summary` or `bh github comment`;
+  - `bh report merge` combines the reports of parallel jobs (a matrix across clouds, say) into
+    one.
+
+  Gates on report data (a deploy that took too long to detect a failure, say) wait until there's
+  a need for them.
+- **Pipes still carry data.** `bh run -- terraform show -json tfplan | bh tf plan-summary --json -`
+  stays a pipe. The report holds facts about each run, not the tools' own output, which has its
+  own files and streams.
 
 ### Compatibility
 
@@ -219,6 +262,8 @@ The maintainer set the direction in the review of 2026-12-09 and 2026-12-10:
   relearning the wrapped tools.
 - Chose `bh run --` over mirroring the tools' commands, and to keep the current flag names and
   aliases as they are for now.
+- Asked for a way to chain bh commands through the reporting, and for it to be written into this
+  record (2026-12-10).
 - Settled the draft's open questions on 2026-12-10:
   - **Any command:** "any command allows for expanding bh's capability footprint without making
     updates".
