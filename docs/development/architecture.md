@@ -13,6 +13,7 @@ internal/workload/ rules shared by the deploy targets (which container a deploy 
 internal/ci/       which CI system is running: branch, commit and pipeline number on GitLab or GitHub
 internal/steps/    reporting commands that work through many directories: a line per step, output on failure
 internal/report/   JSON run reports: records of commands run, appended to a file
+internal/runner/   running commands as timed, recorded steps: bh run and bh terraform validate-all
 tasks/run/         bh run: any command, timed and reported
 tasks/github/      bh github     (alias gh)
 tasks/terraform/   bh terraform  (alias tf)
@@ -136,6 +137,20 @@ isn't a report of its schema. `report.CommandWords` is the only way a command li
 record: it keeps the program, leading plain words, flag names and the values of flags known to
 be safe for the tools it knows (the `tools` table), and counts what it leaves out.
 A change to the fields that isn't only an addition needs a new `report.Schema`.
+
+## `internal/runner`
+
+What `bh run` does with a command, for any bh command that runs tools in steps
+([decision 004](../decisions/004-wrap-tools-with-bh-run.md)). A `runner.Runner` holds a
+`steps.Reporter`, the CI context, stdin and the report file; `Runner.Step(ctx, name, dir, cmds...)`
+runs one or more commands as one `RunTimed` step, stopping at the first that doesn't pass, and
+records each command that ran, all under one run ID. `Echo` prints each command line first, as
+`execx` does, for steps of several commands (`bh terraform validate-all`'s init and validate).
+`ReportErr` says whether a record was lost, which should fail the command.
+
+The tool knowledge is in `tools.go`: `Summaries` (summary lines), `AutomationEnv` (CI
+environment), `PassCodes` (non-zero exits that pass). Add a tool there, and to `report`'s `tools`
+table for its command lines.
 
 ## Input and output conventions
 

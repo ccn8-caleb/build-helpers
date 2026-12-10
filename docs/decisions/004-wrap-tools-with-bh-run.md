@@ -2,9 +2,9 @@
 
 ## Status
 
-Decided (2026-12-10). The runner and its reports are [`bh run`](../helpers/run.md); rebuilding
-`tf validate-all`, `test-all` and `fmt-check` on it, `bh report` and deploy records are still to
-come.
+Decided (2026-12-10). The runner and its reports are [`bh run`](../helpers/run.md), and
+`tf validate-all` runs on it; rebuilding `test-all` and `fmt-check` on it, `bh report` and deploy
+records are still to come.
 
 ## Context
 
