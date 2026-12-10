@@ -8,7 +8,7 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
-## [0.1.18] — 2026-12-10 — Bh run, with reports, under the terraform shortcuts
+## [0.1.18] — 2026-12-10 — `bh run`, with reports, under the terraform shortcuts
 
 `bh run -- COMMAND` runs any command unchanged and adds a status line with its duration, the same command across many directories, and JSON report records that later steps and jobs can read (decision 004). `bh terraform fmt-check`, `validate-all` and `test-all` now run on it, so they show durations and take `--report` too.
 
