@@ -59,10 +59,12 @@ type Command struct {
 }
 
 // Result is how a step went: the outcome (report.OK, Changes, Failed or
-// Error) and exit code of the last command that ran.
+// Error) and exit code of the last command that ran, and with Error, why
+// it couldn't start.
 type Result struct {
 	Outcome  string
 	ExitCode int
+	Error    string
 }
 
 // Passed reports whether the step passed: every command exited 0 or with
@@ -108,7 +110,7 @@ func (r *Runner) Step(ctx context.Context, name, dir string, cmds ...Command) Re
 		// After the step's line, which says how the command went.
 		fmt.Fprintf(r.Warn, "%s: %v\n", r.Who, r.reportErr)
 	}
-	return Result{Outcome: last.Outcome, ExitCode: last.ExitCode}
+	return Result{Outcome: last.Outcome, ExitCode: last.ExitCode, Error: last.Error}
 }
 
 // ReportErr is the first error writing the report, or nil. A command that

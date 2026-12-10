@@ -3,8 +3,8 @@
 ## Status
 
 Decided (2026-12-10). The runner and its reports are [`bh run`](../helpers/run.md), and
-`tf validate-all` and `test-all` run on it; rebuilding `fmt-check` on it, `bh report` and deploy
-records are still to come.
+`tf fmt-check`, `validate-all` and `test-all` run on it; `bh report` and deploy records are still
+to come.
 
 ## Context
 
