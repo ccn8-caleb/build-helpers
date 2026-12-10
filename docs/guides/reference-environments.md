@@ -42,6 +42,26 @@ pipeline variables taken from `terraform output`:
 The test images are in `testenv/e2e/images/`. Targets you've turned off are skipped, as is a
 whole cloud whose environment isn't up.
 
+### The GitOps check
+
+On each cluster, after the release scenarios, the test also bootstraps infra-nexus's GitOps layer
+the way its `kubernetes/README.md` does, at the pinned commit (`eks_gitops`, `aks_gitops`):
+
+1. It installs Flux, creates the `cluster-settings` ConfigMap from the environment's
+   `flux_cluster_settings` output, and applies `kubernetes/clusters/<cluster>` with Flux's
+   source pinned to the `NEXUS_REF` commit instead of the newest release. Flux installs Envoy
+   Gateway, cert-manager and external-secrets, then podinfo, and every Kustomization must get
+   Ready within 20 minutes. If one doesn't, the log shows Flux's objects and events.
+2. Through the Gateway's load balancer, plain HTTP must answer with a redirect to HTTPS.
+3. Over HTTPS, with the certificate checked against the cluster's private CA, podinfo must answer
+   with the message external-secrets read from the cloud's secret store (SSM Parameter Store on
+   AWS, Key Vault on Azure).
+
+It skips when infra-nexus at `NEXUS_REF` has no GitOps infrastructure for the cluster, or the
+environment has no `flux_cluster_settings` output. The environments' identities and the secrets'
+stores come from infra-nexus too, so with the [bootstrap identities](#running-from-github-actions),
+apply the bootstraps again from the new pin before the first run with them.
+
 ## Cost
 
 These create billed resources. Each environment is meant to exist only for a test run, from about
@@ -52,18 +72,27 @@ Rough figures, at list prices when this was written (check current pricing):
 | Resource | Roughly |
 | --- | --- |
 | EKS control plane | $0.10 an hour |
-| EKS node (`t3.medium`) | $0.04 an hour |
+| EKS node (`t3.large`) | $0.08 an hour |
 | AKS control plane (free tier) | $0 |
 | AKS node (`Standard_D2s_v4`) | $0.10 an hour |
-| ECS Fargate tasks, Container Apps, registries, public IPs | Cents a run |
+| The Gateway's load balancer (an NLB on AWS, a standard load balancer on Azure) | $0.03 an hour |
+| ECS Fargate tasks, Container Apps, registries, public IPs, the secret stores | Cents a run |
+
+The EKS node is a `t3.large` (`TF_VAR_eks_node_instance_type` in the Makefile): the GitOps layer
+needs more pods than a `t3.medium` takes (17, a limit of its network interfaces), and a
+`t3.large` takes 35.
 
 A run of both clouds should cost a few dollars. An environment left running costs about
-**$100 a month** on AWS and **$75 a month** on Azure, so always destroy it. To skip the
+**$150 a month** on AWS and **$95 a month** on Azure, so always destroy it. To skip the
 Kubernetes clusters, set `enable_eks = false` or `enable_aks = false` (for example
 `TF_VAR_enable_eks=false make e2e-aws`).
 
-No NAT gateways or load balancers are created. Tasks and nodes get public IP addresses to reach
-their registries, and security groups allow no inbound traffic.
+No NAT gateways are created: tasks and nodes get public IP addresses to reach their registries.
+Terraform creates no load balancers, and its security groups allow no inbound traffic. The
+[GitOps check](#the-gitops-check) is the exception: Kubernetes creates a load balancer for the
+Gateway, and opens the nodes to it. On AKS it goes with the cluster. On EKS, Terraform doesn't
+know about it, so `make testenv-aws-down` deletes it first (see
+[If an environment is left behind](#if-an-environment-is-left-behind)).
 
 ## Running from your machine
 
@@ -169,7 +198,9 @@ revision `ActivationFailed`, about 10.5 minutes per failed canary, and a run too
 timeouts ([#15](https://github.com/ccn8-caleb/build-helpers/issues/15)).
 
 A run with both targets of a cloud takes about the two added together, minus a few minutes of
-shared set-up.
+shared set-up. The [GitOps check](#the-gitops-check) hasn't run on a cloud yet; expect it to add
+15 to 20 minutes per cluster (installing the add-ons, then the load balancer's DNS name and health
+checks), and on AWS a few minutes of destroy for the load balancer.
 
 ### Keeping a record of a run
 
@@ -388,6 +419,20 @@ az group delete --name bh-e2e-rg --yes
 
 On AWS, delete the EKS node group before the cluster, and the ECS services before the cluster. If
 the state file still exists (a local run), `make testenv-aws-down` is easier.
+
+**EKS's load balancer:** the [GitOps check](#the-gitops-check)'s Gateway gets a Network Load
+Balancer that Kubernetes creates, not Terraform. Left behind, it keeps costing money, and its
+network interfaces stop Terraform deleting the VPC. `make testenv-aws-down` deletes it before the
+destroy (`testenv/delete-load-balancers.sh`: it suspends Flux, so nothing puts it back, and deletes
+the Gateways and every `LoadBalancer` Service). After a lost run, while the cluster still exists,
+run it yourself:
+
+```sh
+testenv/delete-load-balancers.sh us-east-1 bh-e2e   # region and cluster name
+```
+
+If the cluster is already gone, find the load balancer by its `kubernetes.io/cluster/<cluster>`
+tag (`aws elbv2 describe-load-balancers`, then `describe-tags`) and delete it.
 
 **Task definitions:** every ECS deploy registers a new task definition revision, which Terraform
 doesn't know about. `make testenv-aws-down` deletes them all after destroying, but after a lost
