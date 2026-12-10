@@ -3,7 +3,9 @@
 [`bh run [flags] -- COMMAND [ARG...]`](/reference/bh/run/) runs a command exactly as you typed it,
 and adds what bh gives a wrapped tool: a status line with its duration, a JSON record of how it
 went, the same command in many directories, and automation defaults in CI. Why it works this way:
-[decision 004](../decisions/004-wrap-tools-with-bh-run.md). Source: `tasks/run/`.
+[decision 004](../decisions/004-wrap-tools-with-bh-run.md). Source: `tasks/run/`, on
+`internal/runner/`, which [`bh terraform validate-all`](terraform.md#validate-every-module) also
+runs on.
 
 ```sh
 bh run -- terraform test -filter=tests/eks.tftest.hcl -verbose

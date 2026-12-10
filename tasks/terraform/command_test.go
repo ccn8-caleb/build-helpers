@@ -1,12 +1,16 @@
 package terraform
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/ccn8-caleb/build-helpers/internal/clitest"
+	"github.com/ccn8-caleb/build-helpers/internal/report"
 )
 
 // These tests run the bh terraform commands end to end against a fake
@@ -89,6 +93,75 @@ func TestValidateAllFailures(t *testing.T) {
 
 	env.Expect(env.Run(Command(), "terraform", "validate-all", tree(t, "README.md")), 1)
 	env.Expect(env.Run(Command(), "terraform", "validate-all", filepath.Join(root, "missing")), 1)
+}
+
+func TestValidateAllReport(t *testing.T) {
+	root := tree(t, "a/main.tf", "b/main.tf", "c/main.tf")
+	env := clitest.New(t)
+	rep := filepath.Join(env.Dir(), "bh.json")
+	env.Set("BH_REPORT", rep)
+	// b can't init, c doesn't validate.
+	env.On("terraform", clitest.Reply{Script: `
+case "$1 $(pwd)" in
+"init "*/b) echo "Error: Failed to query provider"; exit 1 ;;
+"validate "*/c) echo "Error: Invalid reference"; exit 1 ;;
+esac
+echo "Success! The configuration is valid."`})
+
+	r := env.Run(Command(), "tf", "validate-all", root)
+	env.Expect(r, 1)
+	a, b, c := filepath.Join(root, "a"), filepath.Join(root, "b"), filepath.Join(root, "c")
+	for _, want := range []string{
+		"==> " + a + ": ok in ",
+		// A failure shows each command line, so which one failed.
+		"==> " + b + ": FAILED (exit 1) in ",
+		"    + terraform init -backend=false -input=false -no-color\n    Error: Failed to query provider\n",
+		"==> " + c + ": FAILED (exit 1) in ",
+		"    + terraform validate -no-color\n    Error: Invalid reference\n",
+		"2 of 3 directories failed validation:\n  " + b + "\n  " + c + "\n",
+	} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+		}
+	}
+	// b's validate never ran.
+	if got := dirs(t, env); got != "" {
+		t.Errorf("unexpected record of dirs: %q", got)
+	}
+
+	data, _ := os.ReadFile(rep)
+	var doc report.Document
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, rec := range doc.Records {
+		got = append(got, fmt.Sprintf("%s %s %s %d", filepath.Base(rec.Dir), rec.Name, rec.Outcome, rec.ExitCode))
+		if rec.RunID != doc.Records[0].RunID {
+			t.Errorf("run_id differs: %+v", rec)
+		}
+	}
+	want := []string{
+		"a terraform init ok 0", "a terraform validate ok 0",
+		"b terraform init failed 1",
+		"c terraform init ok 0", "c terraform validate failed 1",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("records:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if cmd := strings.Join(doc.Records[0].Command, " "); cmd != "terraform init -backend=false -input=false -no-color" {
+		t.Errorf("command: %s", cmd)
+	}
+
+	// All valid, but the record couldn't be written: exit 1.
+	os.WriteFile(rep, []byte("notes"), 0o644)
+	env = clitest.New(t)
+	env.On("terraform", clitest.Reply{})
+	r = env.Run(Command(), "tf", "validate-all", "--report", rep, a)
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "bh terraform validate-all: report "+rep+" isn't a bh report") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
 }
 
 func TestTestAll(t *testing.T) {

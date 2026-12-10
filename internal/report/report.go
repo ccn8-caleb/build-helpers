@@ -207,7 +207,8 @@ type tool struct {
 var terraform = tool{
 	longFlags: true, subcommand: true,
 	nested: set("state", "workspace", "providers", "metadata"),
-	safe:   set("-chdir", "-filter", "-target", "-replace", "-var-file", "-out", "-test-directory", "-parallelism"),
+	safe: set("-chdir", "-filter", "-target", "-replace", "-var-file", "-out", "-test-directory", "-parallelism",
+		"-backend", "-input", "-lock"),
 }
 
 // tools are the programs bh knows the command lines of.

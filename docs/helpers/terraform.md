@@ -26,7 +26,9 @@ kept in a collapsed log group.
 ## Validate every module
 
 [`bh terraform validate-all [ROOT]`](/reference/bh/terraform/validate-all/) validates every
-Terraform configuration under `ROOT`, not only the root module.
+Terraform configuration under `ROOT`, not only the root module. It's a shortcut for
+[`bh run --each`](run.md) over the directories it finds, with a fixed terraform command line, so it
+reports durations and [records](run.md#reports) the same way.
 
 **How it works**
 
@@ -48,18 +50,19 @@ bh terraform validate-all: 2 of 7 directories failed validation:
 Directories run one at a time on purpose: parallel `init` runs can trip over each other when
 they share a provider plugin cache.
 
-**Output.** Each directory is one line when it passes. A directory that fails gets its full
-output, `init` included, indented under it:
+**Output.** Each directory is one line with its duration when it passes. A directory that fails
+gets its full output, `init` included, indented under it, with the exit code of the command that
+failed:
 
 ```text
-==> modules/aws/ecs-fargate: ok
-==> modules/aws/eks: FAILED
+==> modules/aws/ecs-fargate: ok in 1.7s
+==> modules/aws/eks: FAILED (exit 1) in 1.9s
     + terraform init -backend=false -input=false -no-color
     ...
     + terraform validate -no-color
     Error: Unsupported argument
     ...
-==> modules/aws/network-public: ok
+==> modules/aws/network-public: ok in 1.8s
 bh terraform validate-all: 1 of 3 directories failed validation:
   modules/aws/eks
 ```
@@ -67,6 +70,12 @@ bh terraform validate-all: 1 of 3 directories failed validation:
 `-v` (`--verbose`) prints every tool's output as it happens instead. In GitHub Actions, each
 passing directory's output is kept in a collapsed log group, so the job log has all of it without
 showing it; failures are printed in the open as above.
+
+**Report.** `--report FILE` (or `BH_REPORT`) adds a record of each command to a JSON report, in
+[`bh run`'s format](run.md#reports): an `init` and a `validate` record per directory, or only the
+`init` when it fails. They share one `run_id`, and the `init` record shows how long the provider
+downloads took. If every directory is valid but a record couldn't be written, bh says why and exits
+`1`. In CI, terraform also gets `TF_IN_AUTOMATION=1` and `TF_INPUT=0`, as under `bh run`.
 
 ## Run every directory's tests
 
@@ -99,8 +108,9 @@ bh terraform test-all: tests failed in 1 of 6 directories:
 4. **No tests found is a failure,** not a pass: a pipeline step that tests nothing because the
    tests moved or the root was mistyped should say so.
 
-**Output** is as for [validate-all](#validate-every-module), with terraform's count on each
-passing line: `==> modules/aws/eks: ok (3 passed)`. `-v` prints everything as it happens.
+**Output** is as for [validate-all](#validate-every-module), without durations for now, and with
+terraform's count on each passing line: `==> modules/aws/eks: ok (3 passed)`. `-v` prints
+everything as it happens.
 
 It exits `0` when every directory's tests pass, `1` when any fail or none are found, and `2` on
 bad usage. A directory without tests is skipped here: [coverage](#measure-test-coverage) is the
