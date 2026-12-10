@@ -16,10 +16,33 @@ const Stage = "alpha"
 ```
 
 - **Every release bumps the patch number:** 0.1.0, 0.1.1, 0.1.2, …
-- **The minor number only moves for a milestone** that's called out on purpose (0.2.0).
+- **The minor number only moves for a [milestone](#milestones)** that's called out on purpose.
 - **The 0.x series is alpha** (`Stage`): commands, flags and output may still change between
   releases. At 1.0, `Stage` is cleared and the usual semver promise applies: breaking changes
   need a major bump.
+
+### Milestones
+
+A release is a milestone, and bumps the minor number (0.1.19 → 0.2.0), when it changes what `bh`
+is or does for the people using it. Size doesn't count: ten releases of new commands in an area
+`bh` already covers stay patches. A release is a milestone when it:
+
+- **Completes a decision record's change.** 0.2.0 completed
+  [decision 004](../decisions/004-wrap-tools-with-bh-run.md): `bh run` made `bh` the wrapper every
+  CI step runs through, with a report of each step.
+- **Opens a new area,** something `bh` couldn't do at all before, such as its first support for a
+  new platform. Another command in an area it already covers isn't one.
+- **Reaches a milestone named in advance,** in a roadmap or plan.
+- **Breaks something people pin or script against** (a flag, an output format, a report field)
+  while `bh` is 0.x. Patches may break things in alpha too, but a minor bump makes a break hard to
+  miss. From 1.0, a break needs a major bump instead.
+
+Before the release pull request opens, check its change files against this list. If one fits, the
+pull request gets the `minor` label and a title that names the milestone, not just the last change.
+
+A missed milestone isn't renumbered: released versions are tagged, pinned and installed. The next
+release takes the minor bump instead, and its entry says where the milestone began. 0.2.0 carries
+the one missed at 0.1.18, where `bh run` shipped.
 
 Every version needs an entry at the top of [`CHANGELOG.md`](/changelog/):
 
@@ -99,7 +122,7 @@ feature/<topic>  →  development  →  master
 
 1. Open a pull request from `development` into `master`. Its **title** becomes the changelog
    entry's title (a leading `Release:` is dropped) and the first paragraph of its **description**
-   the entry's summary. Add the `minor` label for a milestone. If only changes without change
+   the entry's summary. Add the `minor` label for a [milestone](#milestones). If only changes without change
    files are waiting (CI, upkeep), add the `maintenance` label: the release gets a stock "no
    user-facing changes" entry instead of failing with "nothing to release".
 2. The **Prepare release** workflow (`.github/workflows/release.yml`) runs
