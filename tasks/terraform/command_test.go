@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -49,19 +50,47 @@ func TestFmtCheck(t *testing.T) {
 	if got := dirs(t, env); got != "fmt "+root+"\n" {
 		t.Errorf("ran in %q", got)
 	}
-	if r.Stderr != "==> "+root+": ok\n" {
+	if !regexp.MustCompile(`^==> ` + regexp.QuoteMeta(root) + `: ok in [0-9.]+s\n$`).MatchString(r.Stderr) {
 		t.Errorf("passing stderr: %q", r.Stderr)
 	}
 
 	env = clitest.New(t)
+	rep := filepath.Join(env.Dir(), "bh.json")
 	env.On("terraform", clitest.Reply{Exit: 3, Stdout: "main.tf\n"})
-	r = env.Run(Command(), "tf", "fmt-check", root)
+	r = env.Run(Command(), "tf", "fmt-check", "--report", rep, root)
 	env.Expect(r, 1)
-	for _, want := range []string{"==> " + root + ": FAILED\n", "    main.tf\n", "run: terraform fmt -recursive " + root} {
+	for _, want := range []string{
+		"==> " + root + ": FAILED (exit 3) in ",
+		"    + terraform fmt -check -recursive -diff\n    main.tf\n",
+		"files need formatting; run: terraform fmt -recursive " + root + " (exit status 3)",
+	} {
 		if !strings.Contains(r.Stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
 		}
 	}
+	data, _ := os.ReadFile(rep)
+	var doc report.Document
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Records) != 1 || doc.Records[0].Name != "terraform fmt" || doc.Records[0].ExitCode != 3 ||
+		strings.Join(doc.Records[0].Command, " ") != "terraform fmt -check -recursive -diff" {
+		t.Errorf("records: %+v", doc.Records)
+	}
+
+	// No terraform: says so, rather than that files need formatting.
+	env = clitest.New(t)
+	r = env.Run(Command(), "tf", "fmt-check", root)
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "bh terraform fmt-check: terraform: not found on PATH") || strings.Contains(r.Stderr, "need formatting") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+
+	// Formatted, but the record was lost.
+	os.WriteFile(rep, []byte("notes"), 0o644)
+	env = clitest.New(t)
+	env.On("terraform", clitest.Reply{})
+	env.Expect(env.Run(Command(), "tf", "fmt-check", "--report", rep, root), 1)
 }
 
 func TestValidateAll(t *testing.T) {

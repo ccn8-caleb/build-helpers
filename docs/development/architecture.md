@@ -13,7 +13,7 @@ internal/workload/ rules shared by the deploy targets (which container a deploy 
 internal/ci/       which CI system is running: branch, commit and pipeline number on GitLab or GitHub
 internal/steps/    reporting commands that work through many directories: a line per step, output on failure
 internal/report/   JSON run reports: records of commands run, appended to a file
-internal/runner/   running commands as timed, recorded steps: bh run, bh terraform validate-all and test-all
+internal/runner/   running commands as timed, recorded steps: bh run, bh terraform fmt-check, validate-all and test-all
 tasks/run/         bh run: any command, timed and reported
 tasks/github/      bh github     (alias gh)
 tasks/terraform/   bh terraform  (alias tf)
@@ -100,7 +100,8 @@ context.
 
 Commands that run tools in many directories one at a time (`bh terraform validate-all` and
 `test-all` through [`internal/runner`](#internalrunner), `bh kubernetes validate`) report, as does
-`bh terraform fmt-check` (one step), through a `steps.Reporter`, so a passing run reads as
+`bh terraform fmt-check` (one step, also through the runner), through a `steps.Reporter`, so a
+passing run reads as
 a line per directory instead of every tool's full output:
 
 - `Reporter.Run(name, summary, fn)` runs one step. Unless the mode is `Verbose`, it captures what

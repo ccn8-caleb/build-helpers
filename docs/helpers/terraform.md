@@ -7,21 +7,24 @@ Source: `tasks/terraform/`.
 ## Formatting check
 
 [`bh terraform fmt-check [DIR]`](/reference/bh/terraform/fmt-check/) runs
-`terraform fmt -check -recursive -diff` in `DIR` (default `.`). A pass is one line:
+`terraform fmt -check -recursive -diff` in `DIR` (default `.`), as a shortcut for
+[`bh run`](run.md) with that command line. A pass is one line with its duration:
 
 ```text
-==> infra: ok
+==> infra: ok in 0.1s
 ```
 
 If anything needs formatting, the command shows terraform's diff of what would change, indented
-under `==> infra: FAILED`, and fails with exit `1` and the fix:
+under `==> infra: FAILED (exit 3) in 0.1s`, and fails with exit `1` and the fix:
 
 ```text
 bh terraform fmt-check: files need formatting; run: terraform fmt -recursive infra (exit status 3)
 ```
 
-`-v` (`--verbose`) prints terraform's output as it happens. In GitHub Actions, a pass's output is
-kept in a collapsed log group.
+If terraform isn't on the `PATH`, it says so instead. `-v` (`--verbose`) prints terraform's output
+as it happens. In GitHub Actions, a pass's output is kept in a collapsed log group.
+`--report FILE` (or `BH_REPORT`) adds a `terraform fmt` record of the run to a JSON report, in
+[`bh run`'s format](run.md#reports).
 
 ## Validate every module
 

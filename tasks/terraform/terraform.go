@@ -15,7 +15,7 @@ import (
 
 	"github.com/ccn8-caleb/build-helpers/internal/ci"
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
-	"github.com/ccn8-caleb/build-helpers/internal/execx"
+	"github.com/ccn8-caleb/build-helpers/internal/report"
 	"github.com/ccn8-caleb/build-helpers/internal/runner"
 	"github.com/ccn8-caleb/build-helpers/internal/steps"
 )
@@ -45,29 +45,38 @@ func dirArg(args []string) string {
 
 func fmtCheckCmd() *cobra.Command {
 	var verbose bool
+	var reportFile string
 	cmd := &cobra.Command{
 		Use:   "fmt-check [DIR]",
 		Short: "Fail if any .tf file under a directory needs formatting",
 		Long: "Run `terraform fmt -check -recursive -diff` on DIR (default: current directory) and fail with a fix hint.\n\n" +
-			"A pass is one line; a failure shows the diff of what would change. -v prints terraform's\n" +
-			"output as it happens. In GitHub Actions, a pass's output is kept in a collapsed log group.",
+			"A pass is one line with its duration; a failure shows the diff of what would change. -v\n" +
+			"prints terraform's output as it happens. In GitHub Actions, a pass's output is kept in a\n" +
+			"collapsed log group. --report adds a record of the run to a JSON report, as bh run does.\n\n" +
+			"It's a shortcut for bh run with a fixed terraform command line (decision 004).",
+		Example: "  bh tf fmt-check\n" +
+			"  bh tf fmt-check infra --report bh-report.json",
 		Args:              cli.Args(cobra.MaximumNArgs(1)),
 		ValidArgsFunction: completeDirs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, dir := cmd.Context(), dirArg(args)
-			err := reporter(cmd, verbose).Run(dir, nil, func() error {
-				return execx.Run(ctx, dir, "terraform", "fmt", "-check", "-recursive", "-diff")
-			})
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				return cli.Failf("files need formatting; run: terraform fmt -recursive %s (%v)", dir, err)
+			r := stepRunner(cmd, verbose, reportFile)
+			res := r.Step(ctx, dir, dir, runner.Command{Argv: []string{"terraform", "fmt", "-check", "-recursive", "-diff"}})
+			switch {
+			case ctx.Err() != nil:
+				return ctx.Err()
+			case res.Outcome == report.Error:
+				return cli.Failf("%s", res.Error)
+			case !res.Passed():
+				return cli.Failf("files need formatting; run: terraform fmt -recursive %s (exit status %d)", dir, res.ExitCode)
+			case r.ReportErr() != nil:
+				return &cli.ExitError{Code: 1}
 			}
 			return nil
 		},
 	}
 	addVerbose(cmd, &verbose)
+	addReport(cmd, &reportFile)
 	return cmd
 }
 
