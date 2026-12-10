@@ -115,7 +115,7 @@ administrator of an account or subscription kept for testing:
   `az provider show -n Microsoft.App --query registrationState` shows when it's done):
 
   ```sh
-  for ns in Microsoft.App Microsoft.ContainerService Microsoft.ContainerRegistry \
+  for ns in Microsoft.App Microsoft.ContainerService Microsoft.ContainerRegistry Microsoft.KeyVault \
             Microsoft.ManagedIdentity Microsoft.OperationalInsights Microsoft.Network Microsoft.Compute; do
     az provider register --namespace "$ns"
   done
