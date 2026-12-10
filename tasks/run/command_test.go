@@ -11,6 +11,7 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/ci"
 	"github.com/ccn8-caleb/build-helpers/internal/clitest"
 	"github.com/ccn8-caleb/build-helpers/internal/report"
+	"github.com/ccn8-caleb/build-helpers/internal/version"
 )
 
 // These tests run bh run end to end against fake tools. The fakes' Script
@@ -90,8 +91,8 @@ func TestRun(t *testing.T) {
 		t.Fatalf("records: %+v", recs)
 	}
 	got := recs[0]
-	if got.Name != "terraform test" || strings.Join(got.Command, " ") != "terraform test -filter -verbose" ||
-		got.OmittedArgs != 1 || got.Dir != filepath.Join(work, "infra") || got.Outcome != report.OK ||
+	if got.Name != "terraform test" || strings.Join(got.Command, " ") != "terraform test -filter=tests/a.tftest.hcl -verbose" ||
+		got.OmittedArgs != 0 || len(got.RunID) != 16 || got.Dir != filepath.Join(work, "infra") || got.Outcome != report.OK ||
 		got.ExitCode != 0 || got.CI != nil || got.BhVersion == "" || got.Started.IsZero() ||
 		!reflect.DeepEqual(got.Summary, map[string]int{"passed": 2, "failed": 0}) {
 		t.Errorf("record: %+v", got)
@@ -112,7 +113,7 @@ func TestRunExitCode(t *testing.T) {
 	}
 	recs := readReport(t, rep)
 	if len(recs) != 1 || recs[0].Name != "rollout" || recs[0].Outcome != report.Failed || recs[0].ExitCode != 3 ||
-		strings.Join(recs[0].Command, " ") != "kubectl rollout status deploy/api -n" || recs[0].OmittedArgs != 1 {
+		strings.Join(recs[0].Command, " ") != "kubectl rollout status deploy/api -n=prod" || recs[0].OmittedArgs != 0 {
 		t.Errorf("records: %+v", recs)
 	}
 
@@ -167,6 +168,9 @@ echo "Success! 2 passed, 0 failed."`})
 	if len(recs) != 3 {
 		t.Fatalf("records: %+v", recs)
 	}
+	if recs[0].RunID == "" || recs[1].RunID != recs[0].RunID || recs[2].RunID != recs[0].RunID {
+		t.Errorf("an --each run's records don't share a run_id: %q %q %q", recs[0].RunID, recs[1].RunID, recs[2].RunID)
+	}
 	for i, want := range []struct {
 		dir     string
 		outcome string
@@ -194,6 +198,63 @@ echo "Success! 2 passed, 0 failed."`})
 		t.Errorf("stderr:\n%s", r.Stderr)
 	}
 	env.Expect(env.Run(Command(), "run", "--each", "[", "--", "make"), 2)
+}
+
+func TestRunPlanChanges(t *testing.T) {
+	root := dirs(t, "a/", "b/", "c/")
+	env := clitest.New(t)
+	rep := filepath.Join(env.Dir(), "bh.json")
+	// a has changes, b none, c fails.
+	env.On("terraform", clitest.Reply{Script: `
+case "$(pwd)" in
+*/a) echo "Plan: 1 to add, 0 to change, 0 to destroy."; exit 2 ;;
+*/b) echo "No changes."; exit 0 ;;
+*/c) echo "Error: Invalid reference"; exit 1 ;;
+esac`})
+
+	// -detailed-exitcode's 2 is "changes", not a failure, and bh exits 2
+	// as terraform does.
+	r := env.Run(Command(), "run", "--report", rep, "-C", filepath.Join(root, "a"), "--", "terraform", "plan", "-detailed-exitcode")
+	env.Expect(r, 2)
+	if !strings.Contains(r.Stderr, "==> terraform plan: changes in ") || !strings.Contains(r.Stderr, "(1 to add, 0 to change, 0 to destroy)") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+	recs := readReport(t, rep)
+	if recs[0].Outcome != report.Changes || recs[0].ExitCode != 2 || recs[0].Summary["add"] != 1 {
+		t.Errorf("record: %+v", recs[0])
+	}
+	// Without the flag, 2 is a failure like any other code.
+	env.Expect(env.Run(Command(), "run", "--report", rep, "-C", filepath.Join(root, "a"), "--", "terraform", "plan"), 2)
+	if recs = readReport(t, rep); recs[1].Outcome != report.Failed || recs[1].RunID == recs[0].RunID {
+		t.Errorf("record: %+v", recs[1])
+	}
+
+	// Across directories: 2 when some have changes and none failed, with
+	// the list; 1 when any failed.
+	r = env.Run(Command(), "run", "-q", "-C", root, "--each", "[ab]", "--", "terraform", "plan", "-detailed-exitcode")
+	env.Expect(r, 2)
+	if !strings.Contains(r.Stderr, "==> terraform plan: changes in 1 of 2 directories:\n  "+filepath.Join(root, "a")+"\n") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+	r = env.Run(Command(), "run", "-q", "-C", root, "--each", "*", "--", "terraform", "plan", "-detailed-exitcode")
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "terraform plan failed in 1 of 3 directories:\n  "+filepath.Join(root, "c")+"\n") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+}
+
+func TestRunSignal(t *testing.T) {
+	env := clitest.New(t)
+	rep := filepath.Join(env.Dir(), "bh.json")
+	env.On("make", clitest.Reply{Script: `kill -TERM $$`})
+	r := env.Run(Command(), "run", "--report", rep, "--", "make")
+	env.Expect(r, 143)
+	if !strings.Contains(r.Stderr, "==> make: FAILED (exit 143, SIGTERM) in ") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+	if recs := readReport(t, rep); recs[0].ExitCode != 143 || recs[0].Signal != "SIGTERM" || recs[0].Outcome != report.Failed {
+		t.Errorf("record: %+v", recs[0])
+	}
 }
 
 func TestRunReportError(t *testing.T) {
@@ -266,6 +327,38 @@ func TestFormatSummary(t *testing.T) {
 	} {
 		if got := FormatSummary(tt.counts); got != tt.want {
 			t.Errorf("FormatSummary(%v) = %q, want %q", tt.counts, got, tt.want)
+		}
+	}
+}
+
+func TestPassCodes(t *testing.T) {
+	changes := map[int]string{2: report.Changes}
+	for argv, want := range map[string]map[int]string{
+		"terraform plan -detailed-exitcode":                      changes,
+		"tofu -chdir=infra plan -out=tf.plan -detailed-exitcode": changes,
+		"terraform plan":                     nil,
+		"terraform apply -detailed-exitcode": nil,
+		"kubectl diff -detailed-exitcode":    nil,
+	} {
+		if got := PassCodes(strings.Fields(argv)); !reflect.DeepEqual(got, want) {
+			t.Errorf("PassCodes(%s) = %v, want %v", argv, got, want)
+		}
+	}
+}
+
+func TestBuildID(t *testing.T) {
+	for _, tt := range []struct {
+		b    version.BuildInfo
+		want string
+	}{
+		{version.BuildInfo{Revision: "1043b47c2a1e9f00aa11bb22cc33dd44ee55ff66"}, "1043b47c2a1e"},
+		{version.BuildInfo{Revision: "1043b47c2a1e9f00", Modified: true}, "1043b47c2a1e-modified"},
+		{version.BuildInfo{Revision: "1043b47"}, "1043b47"},
+		{version.BuildInfo{Release: "v0.1.18"}, "v0.1.18"},
+		{version.BuildInfo{}, ""},
+	} {
+		if got := buildID(tt.b); got != tt.want {
+			t.Errorf("buildID(%+v) = %q, want %q", tt.b, got, tt.want)
 		}
 	}
 }

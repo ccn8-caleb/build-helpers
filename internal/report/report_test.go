@@ -19,15 +19,26 @@ func TestCommandWords(t *testing.T) {
 		omitted int
 		name    string
 	}{
-		{"terraform test -filter=tests/a.tftest.hcl -verbose", "terraform test -filter -verbose", 1, "terraform test"},
-		{"/usr/bin/kubectl rollout status deploy/api -n prod", "kubectl rollout status deploy/api -n", 1, "kubectl rollout status deploy/api"},
-		// A value that may be a secret ends the leading words.
+		{"terraform test -filter=tests/a.tftest.hcl -verbose", "terraform test -filter=tests/a.tftest.hcl -verbose", 0, "terraform test"},
+		// A safe flag's value is kept; any other value isn't.
+		{"terraform plan -var token=s3cret -var-file prod.tfvars", "terraform plan -var -var-file=prod.tfvars", 1, "terraform plan"},
+		// terraform's name is the subcommand, whatever comes before or after.
+		{"terraform -chdir=infra plan -out tf.plan", "terraform -chdir=infra plan -out=tf.plan", 0, "terraform plan"},
+		{"tofu apply tf.plan", "tofu apply", 1, "tofu apply"},
+		{"terraform state list module.eks", "terraform state list", 1, "terraform state list"},
+		{"terraform -chdir=/a:b plan", "terraform -chdir plan", 1, "terraform plan"},
+		{"/usr/bin/kubectl rollout status deploy/api -n prod", "kubectl rollout status deploy/api -n=prod", 0, "kubectl rollout status deploy/api"},
+		{"kubectl -n prod --context=eks get pods -l app=api", "kubectl -n=prod --context=eks get pods -l=app=api", 0, "kubectl get pods"},
+		// A URL as a safe flag's value can hold credentials.
+		{"kubectl apply -f https://user:pass@example.com/x.yaml", "kubectl apply -f", 1, "kubectl apply"},
+		// A one-dash flag of more than one letter may have its value attached.
+		{"mysql -pS3cret -h db", "mysql -h", 2, "mysql"},
+		{"kubectl -nprod get pods", "kubectl", 3, "kubectl"},
 		{"curl https://user:pass@example.com/x -o out", "curl -o", 2, "curl"},
-		// A path starting with "." isn't a plain word either.
-		{"helm upgrade api ./chart --set image.tag=1.2", "helm upgrade api --set", 2, "helm upgrade api"},
-		{"terraform plan -var token=s3cret", "terraform plan -var", 1, "terraform plan"},
+		{"helm upgrade api ./chart --set image.tag=1.2 --version 1.4.0", "helm upgrade api --set --version=1.4.0", 2, "helm upgrade api"},
 		{"sh -c echo hi", "sh -c", 2, "sh"},
-		{"go test -- -run X", "go test -- -run", 1, "go test"},
+		// After --, the flags may be another program's.
+		{"go test -run TestA -- -run X", "go test -run=TestA --", 2, "go test"},
 		{"make", "make", 0, "make"},
 	} {
 		words, omitted := CommandWords(strings.Fields(tt.argv))
@@ -49,7 +60,8 @@ func TestAppend(t *testing.T) {
 	a := Record{Name: "terraform test", Command: []string{"terraform", "test"}, Dir: ".", Started: at,
 		DurationMS: 1500, Outcome: OK, Summary: map[string]int{"passed": 3, "failed": 0}, BhVersion: "0.1.18"}
 	b := Record{Name: "smoke", Command: []string{"sh", "-c"}, OmittedArgs: 1, Dir: ".", Started: at,
-		ExitCode: 4, Outcome: Failed, BhVersion: "0.1.18", CI: &CI{Platform: "github", Job: "check"}}
+		RunID: "5f0c9a2e7d41b388", ExitCode: 143, Outcome: Failed, Signal: "SIGTERM", BhVersion: "0.1.18",
+		BhBuild: "1043b47c2a1e", CI: &CI{Platform: "github", Job: "check"}}
 	if err := Append(path, a); err != nil {
 		t.Fatal(err)
 	}
@@ -68,12 +80,12 @@ func TestAppend(t *testing.T) {
 		t.Errorf("report:\n%s", data)
 	}
 	// The field names are the format's contract.
-	for _, want := range []string{`"schema": 1`, `"duration_ms": 1500`, `"exit_code": 4`, `"omitted_args": 1`, `"bh_version"`, `"started": "2026-12-10T09:30:00Z"`} {
+	for _, want := range []string{`"schema": 1`, `"duration_ms": 1500`, `"exit_code": 143`, `"run_id": "5f0c9a2e7d41b388"`, `"signal": "SIGTERM"`, `"bh_build": "1043b47c2a1e"`, `"omitted_args": 1`, `"bh_version"`, `"started": "2026-12-10T09:30:00Z"`} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("report lacks %s:\n%s", want, data)
 		}
 	}
-	if strings.Contains(string(data), `"error"`) || strings.Count(string(data), `"ci"`) != 1 {
+	if strings.Contains(string(data), `"error"`) || strings.Count(string(data), `"signal"`) != 1 || strings.Count(string(data), `"ci"`) != 1 {
 		t.Errorf("empty fields aren't left out:\n%s", data)
 	}
 	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".bh-report-*")); len(left) > 0 {

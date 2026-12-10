@@ -121,7 +121,7 @@ func TestLastLine(t *testing.T) {
 // by "T", so the lines can be compared exactly.
 func timed(mode Mode, name, out string, err error, summary func(string) string) (string, Result) {
 	var w bytes.Buffer
-	res := Reporter{W: &w, Mode: mode}.RunTimed(name, summary, tool(out, err))
+	res := Reporter{W: &w, Mode: mode}.RunTimed(name, nil, summary, tool(out, err))
 	return durations.ReplaceAllString(w.String(), " in T"), res
 }
 
@@ -149,6 +149,33 @@ func TestRunTimed(t *testing.T) {
 	got, res = timed(Quiet, "x", "", errors.New("x: not found on PATH"), nil)
 	if got != "==> x: FAILED in T\n    x: not found on PATH\n" || res.ExitCode() != 1 {
 		t.Errorf("start failure: %q, exit %d", got, res.ExitCode())
+	}
+
+	// An exit code the caller counts as passing gets its own word.
+	var w bytes.Buffer
+	planErr := exec.Command("sh", "-c", "exit 2").Run()
+	res = Reporter{W: &w, Mode: Quiet}.RunTimed("plan", map[int]string{2: "changes"}, nil, tool("", planErr))
+	if got := durations.ReplaceAllString(w.String(), " in T"); got != "==> plan: changes in T\n" || !res.Passed() || res.ExitCode() != 2 || res.Status != "changes" {
+		t.Errorf("pass code: %q, %+v", got, res)
+	}
+	w.Reset()
+	res = Reporter{W: &w, Mode: Quiet}.RunTimed("plan", map[int]string{2: "changes"}, nil, tool("", exitErr(t)))
+	if res.Passed() || res.Status != Failed {
+		t.Errorf("exit 1 with pass codes: %+v", res)
+	}
+
+	// A signal: the exit code a shell reports, and the signal's name.
+	killed := exec.Command("sh", "-c", "kill -TERM $$").Run()
+	got, res = timed(Quiet, "make", "", killed, nil)
+	if got != "==> make: FAILED (exit 143, SIGTERM) in T\n" || res.ExitCode() != 143 || res.Signal() != "SIGTERM" {
+		t.Errorf("signal: %q, exit %d, %q", got, res.ExitCode(), res.Signal())
+	}
+	if (Result{Err: exitErr(t)}).Signal() != "" || (Result{}).Signal() != "" || (Result{Err: errors.New("x")}).Signal() != "" {
+		t.Error("Signal without one")
+	}
+	killed = exec.Command("sh", "-c", "kill -USR1 $$").Run()
+	if sig := (Result{Err: killed}).Signal(); sig != "signal 10" && sig != "signal 30" {
+		t.Errorf("unnamed signal: %q", sig)
 	}
 
 	// Verbose streams the output between a header and the result line,

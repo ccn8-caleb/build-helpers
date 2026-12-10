@@ -23,6 +23,7 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ccn8-caleb/build-helpers/internal/ci"
@@ -110,20 +111,61 @@ type Result struct {
 	// KiB when streamed (Verbose).
 	Output string
 	Err    error
+	// Status is "ok", the word a passing exit code was given (see
+	// [Reporter.RunTimed]), or "FAILED".
+	Status string
 }
 
+// Passed reports whether the step passed: it exited 0, or with a code the
+// caller counts as passing.
+func (r Result) Passed() bool { return r.Status != Failed }
+
+// Failed is a failed step's [Result.Status].
+const Failed = "FAILED"
+
 // ExitCode is the exit code of the step's process: 0 when it succeeded,
-// the process's own code when it exited non-zero, and 1 for any other
-// error (one that ended it with a signal, say).
+// the process's own code when it exited non-zero, 128 plus the signal's
+// number when a signal ended it (as a shell reports it: 143 for
+// SIGTERM), and 1 for any other error.
 func (r Result) ExitCode() int {
 	var exit *exec.ExitError
 	switch {
 	case r.Err == nil:
 		return 0
-	case errors.As(r.Err, &exit) && exit.ExitCode() > 0:
+	case !errors.As(r.Err, &exit):
+		return 1
+	}
+	if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	if exit.ExitCode() > 0 {
 		return exit.ExitCode()
 	}
 	return 1
+}
+
+// Signal names the signal that ended the step's process, such as
+// "SIGTERM", or "" when none did.
+func (r Result) Signal() string {
+	var exit *exec.ExitError
+	if !errors.As(r.Err, &exit) {
+		return ""
+	}
+	ws, ok := exit.Sys().(syscall.WaitStatus)
+	if !ok || !ws.Signaled() {
+		return ""
+	}
+	if name, ok := signalNames[ws.Signal()]; ok {
+		return name
+	}
+	return fmt.Sprintf("signal %d", int(ws.Signal()))
+}
+
+// signalNames are the signals a CI job's command usually ends with.
+var signalNames = map[syscall.Signal]string{
+	syscall.SIGHUP: "SIGHUP", syscall.SIGINT: "SIGINT", syscall.SIGQUIT: "SIGQUIT",
+	syscall.SIGABRT: "SIGABRT", syscall.SIGKILL: "SIGKILL", syscall.SIGSEGV: "SIGSEGV",
+	syscall.SIGPIPE: "SIGPIPE", syscall.SIGTERM: "SIGTERM",
 }
 
 // RunTimed is [Reporter.Run] with the step's duration and exit code in its
@@ -131,12 +173,16 @@ func (r Result) ExitCode() int {
 // Verbose):
 //
 //	==> terraform test: ok in 4.2s (3 passed, 0 failed)
+//	==> terraform plan: changes in 1.1s (1 to add, 0 to change, 0 to destroy)
 //	==> terraform test: FAILED (exit 1) in 0.9s
+//	==> make: FAILED (exit 143, SIGTERM) in 30.0s
 //
-// It gives summary the step's output in Verbose mode too, keeping the last
-// 64 KiB of it while it streams, and returns the duration and output
-// along with fn's error.
-func (r Reporter) RunTimed(name string, summary func(out string) string, fn func() error) Result {
+// pass maps exit codes other than 0 that count as passing to the word the
+// line shows instead of "ok" (terraform plan -detailed-exitcode's 2 is
+// "changes"). It gives summary the step's output in Verbose mode too,
+// keeping the last 64 KiB of it while it streams, and returns the
+// duration, output and status along with fn's error.
+func (r Reporter) RunTimed(name string, pass map[int]string, summary func(out string) string, fn func() error) Result {
 	start := time.Now()
 	oldOut, oldErr := execx.Stdout, execx.Stderr
 	var res Result
@@ -161,11 +207,21 @@ func (r Reporter) RunTimed(name string, summary func(out string) string, fn func
 			took += " (" + note + ")"
 		}
 	}
+	var exit *exec.ExitError
+	res.Status = "ok"
 	if res.Err != nil {
-		status := "FAILED"
-		var exit *exec.ExitError
+		res.Status = Failed
+		if word, ok := pass[res.ExitCode()]; ok && errors.As(res.Err, &exit) {
+			res.Status = word
+		}
+	}
+	if res.Status == Failed {
+		status := Failed
 		if errors.As(res.Err, &exit) {
 			status = fmt.Sprintf("FAILED (exit %d)", res.ExitCode())
+			if sig := res.Signal(); sig != "" {
+				status = fmt.Sprintf("FAILED (exit %d, %s)", res.ExitCode(), sig)
+			}
 		}
 		fmt.Fprintf(r.W, "==> %s: %s%s\n", name, status, took)
 		if r.Mode != Verbose {
@@ -176,7 +232,7 @@ func (r Reporter) RunTimed(name string, summary func(out string) string, fn func
 		}
 		return res
 	}
-	line := name + ": ok" + took
+	line := name + ": " + res.Status + took
 	if r.Mode == GitHub {
 		fmt.Fprintf(r.W, "::group::%s\n%s", line, res.Output)
 		if res.Output != "" && !strings.HasSuffix(res.Output, "\n") {
