@@ -15,6 +15,7 @@ import (
 	"github.com/ccn8-caleb/build-helpers/tasks/github"
 	"github.com/ccn8-caleb/build-helpers/tasks/kubernetes"
 	"github.com/ccn8-caleb/build-helpers/tasks/release"
+	"github.com/ccn8-caleb/build-helpers/tasks/run"
 	"github.com/ccn8-caleb/build-helpers/tasks/static"
 	"github.com/ccn8-caleb/build-helpers/tasks/terraform"
 )
@@ -23,6 +24,7 @@ import (
 // To add a group, create tasks/<name>/ and add its Command() here.
 func NewRoot() *cobra.Command {
 	root := cli.Group("bh", "CI/CD helper tasks", nil,
+		run.Command(),
 		github.Command(),
 		terraform.Command(),
 		kubernetes.Command(),
