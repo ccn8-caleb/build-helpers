@@ -21,6 +21,7 @@ func validateCmd() *cobra.Command {
 	var (
 		version         string
 		schemaLocations []string
+		crds            []string
 		ignoreMissing   bool
 		verbose         bool
 	)
@@ -36,13 +37,17 @@ func validateCmd() *cobra.Command {
 			"Every other .yaml/.yml file is validated as it is. Hidden directories are skipped. All of them are checked before\n" +
 			"failing, and finding no manifests is a failure.\n\n" +
 			"Pin --kubernetes-version to your clusters' version: the default is kubeconform's, the\n" +
-			"newest schemas. Custom resources need their schemas: add --schema-location (kubeconform's\n" +
-			"syntax), or skip them with --ignore-missing-schemas. Needs kubectl and kubeconform.\n\n" +
+			"newest schemas. Custom resources need their schemas: --crd reads them from the\n" +
+			"CustomResourceDefinitions in a file or directory (the CRDs a chart or release ships),\n" +
+			"--schema-location adds a location in kubeconform's syntax, and --ignore-missing-schemas\n" +
+			"skips them. Schemas from --crd are strict too: a field the CRD doesn't define fails,\n" +
+			"unless it keeps unknown fields. Needs kubectl and kubeconform.\n\n" +
 			"Each check is one line when it passes, with kubeconform's count, and its full output\n" +
 			"when it fails; -v prints everything as it happens. In GitHub Actions, passing checks'\n" +
 			"output is kept in collapsed log groups.",
 		Example: "  bh k8s validate --kubernetes-version 1.35.0 k8s/\n" +
 			"  bh k8s validate overlays/prod tests/smoke.yaml\n" +
+			"  bh k8s validate --crd vendor/gateway-api/standard-install.yaml k8s/\n" +
 			"  bh k8s validate --schema-location 'https://example.com/{{.ResourceKind}}.json' crds/",
 		Args: cli.Args(cobra.ArbitraryArgs),
 		ValidArgsFunction: func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
@@ -58,6 +63,21 @@ func validateCmd() *cobra.Command {
 			}
 			if len(found.Kustomizations) == 0 && len(found.Files) == 0 {
 				return cli.Failf("no Kubernetes manifests (.yaml, .yml) found in %s", strings.Join(args, ", "))
+			}
+			if len(crds) > 0 {
+				dir, err := os.MkdirTemp("", "bh-crd-schemas-")
+				if err != nil {
+					return err
+				}
+				defer os.RemoveAll(dir)
+				n, err := CRDSchemas(crds, dir)
+				if err != nil {
+					return cli.Failf("reading --crd: %v", err)
+				}
+				if n == 0 {
+					return cli.Failf("no CustomResourceDefinitions in --crd %s", strings.Join(crds, ", "))
+				}
+				schemaLocations = append(schemaLocations, CRDSchemaLocation(dir))
 			}
 			check := kubeconformArgs(version, schemaLocations, ignoreMissing)
 			ctx, stderr := cmd.Context(), cmd.ErrOrStderr()
@@ -108,6 +128,10 @@ func validateCmd() *cobra.Command {
 	_ = cmd.RegisterFlagCompletionFunc("kubernetes-version", cobra.NoFileCompletions)
 	cmd.Flags().StringArrayVar(&schemaLocations, "schema-location", nil, "extra schema location for custom resources, in kubeconform's syntax (repeatable); the default location is kept")
 	_ = cmd.RegisterFlagCompletionFunc("schema-location", cobra.NoFileCompletions)
+	cmd.Flags().StringArrayVar(&crds, "crd", nil, "file or directory of CustomResourceDefinitions to validate their custom resources against (repeatable)")
+	_ = cmd.RegisterFlagCompletionFunc("crd", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+		return []string{"yaml", "yml"}, cobra.ShellCompDirectiveFilterFileExt
+	})
 	cmd.Flags().BoolVar(&ignoreMissing, "ignore-missing-schemas", false, "skip resources with no schema (custom resources) instead of failing")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "print every tool's output as it happens, not only for failures")
 	return cmd

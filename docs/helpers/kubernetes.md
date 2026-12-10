@@ -268,9 +268,30 @@ bh k8s validate overlays/prod tests/smoke.yaml
 - **Strict:** `kubeconform -strict`, so unknown fields are errors, not ignored.
 - **Version:** `--kubernetes-version` picks the schemas. Pin it to your clusters' version: without
   it, kubeconform uses the newest schemas, which may accept fields your clusters don't have.
-- **Custom resources** have no schema in the default location. Add theirs with
-  `--schema-location` (repeatable, in kubeconform's syntax; the default location is kept), or
-  skip them with `--ignore-missing-schemas`.
+- **Custom resources** have no schema in the default location. Three ways to handle them:
+  - `--crd PATH` (repeatable; a file, or a directory searched for `.yaml`/`.yml`) reads the
+    CustomResourceDefinitions themselves, for instance the ones a Helm chart ships, and validates
+    custom resources against their schemas. Other documents in those files are skipped; finding
+    no CRD at all is an error. The schemas are as strict as the built-in ones: an object that
+    lists its fields rejects any other, unless the CRD keeps unknown fields
+    (`x-kubernetes-preserve-unknown-fields`) or declares `additionalProperties`. `int-or-string`
+    fields take a string or an integer, `nullable` ones `null` too. Branches of `allOf`,
+    `anyOf`, `oneOf` and `not` are kept as the CRD has them. Each resource also accepts
+    `apiVersion`, `kind` and `metadata`, as the API server does. The schemas go into a
+    temporary directory, removed afterwards.
+  - `--schema-location` (repeatable, in kubeconform's syntax; the default location is kept)
+    points at schemas you already have, such as the community CRD catalog.
+  - `--ignore-missing-schemas` skips resources without a schema.
+
+  ```sh
+  bh k8s validate --crd vendor/gateway-api/standard-install.yaml k8s/
+  ```
+
+  A misspelt field in a custom resource then fails like one in a Deployment:
+
+  ```text
+  … HTTPRoute podinfo is invalid: … at '/spec/rules/0': additional properties 'backendRef' not allowed
+  ```
 - **Keeps going after failures,** then lists them. A Kustomize directory that doesn't render
   counts as a failure. Finding no manifests at all is a failure too:
 

@@ -8,6 +8,17 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.2.0] — 2026-12-10 — `bh run`, every CI step wrapped, reported and checked
+
+The 0.2.0 milestone: bh is now the wrapper every CI step runs through, not just a set of deploy helpers. `bh run` (decision 004, from 0.1.18) records each step as a report, the terraform shortcuts run on it, `bh report summary` (0.1.19) turns a job's report into a table, and `bh k8s validate --crd` checks custom resources against their CRDs as strictly as built-in kinds.
+
+### Added
+
+- **`bh k8s validate --crd PATH`.** Validates custom resources against the schemas of the
+  CustomResourceDefinitions you give it (a file, or a directory of them, such as a Helm chart's
+  `crds/`), as strictly as built-in kinds: a misspelt or misplaced field fails instead of being
+  skipped for lack of a schema. Repeatable; no network access or schema catalog needed.
+
 ## [0.1.19] — 2026-12-10 — `bh report summary`, a job's report as a table
 
 `bh report summary` prints a job's report (from `bh run`, `bh tf fmt-check`, `validate-all` and `test-all`) as a table of steps, outcomes and durations, as text or as markdown for the job summary. Run it last with `if: always()` to see every step that ran.
