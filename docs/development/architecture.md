@@ -15,6 +15,7 @@ internal/steps/    reporting commands that work through many directories: a line
 internal/report/   JSON run reports: records of commands run, appended to a file
 internal/runner/   running commands as timed, recorded steps: bh run, bh terraform fmt-check, validate-all and test-all
 tasks/run/         bh run: any command, timed and reported
+tasks/report/      bh report: reading reports (summary)
 tasks/github/      bh github     (alias gh)
 tasks/terraform/   bh terraform  (alias tf)
 tasks/kubernetes/  bh kubernetes (alias k8s)

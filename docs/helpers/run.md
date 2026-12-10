@@ -181,7 +181,8 @@ So `command` keeps:
 `terraform plan -var token=s3cret` records `terraform plan -var`, with one omitted argument. Output
 isn't recorded either; the tool's own files and pipes carry it, as they did before.
 
-Read reports with `jq`:
+[`bh report summary`](report.md#summary) prints a report as a table, or as markdown for the job
+summary. Read reports with `jq` for anything else:
 
 ```sh
 jq -r '.records[] | select(.outcome == "failed" or .outcome == "error") | "\(.dir): \(.name) exit \(.exit_code)"' bh-report.json
