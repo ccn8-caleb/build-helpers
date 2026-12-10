@@ -8,7 +8,19 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
-## [0.1.18] — 2026-12-10 — Bh run, with reports, under the terraform shortcuts
+## [0.1.19] — 2026-12-10 — `bh report summary`, a job's report as a table
+
+`bh report summary` prints a job's report (from `bh run`, `bh tf fmt-check`, `validate-all` and `test-all`) as a table of steps, outcomes and durations, as text or as markdown for the job summary. Run it last with `if: always()` to see every step that ran.
+
+### Added
+
+- **`bh report summary [FILE]`.** Prints the commands a report records (from `bh run`, `bh tf
+  fmt-check`, `validate-all` and `test-all`) as a table of steps, directories, outcomes,
+  durations, exit codes and tool summaries, with totals. `--format markdown` gives a heading and
+  table for `bh github summary`; FILE defaults to `BH_REPORT`, and a JOB column appears when the
+  records come from more than one CI job. Run it last with `if: always()` to summarise every step.
+
+## [0.1.18] — 2026-12-10 — `bh run`, with reports, under the terraform shortcuts
 
 `bh run -- COMMAND` runs any command unchanged and adds a status line with its duration, the same command across many directories, and JSON report records that later steps and jobs can read (decision 004). `bh terraform fmt-check`, `validate-all` and `test-all` now run on it, so they show durations and take `--report` too.
 

@@ -97,6 +97,7 @@ code reference of every Go package. The same pages are readable as Markdown in [
 | Group | What it's for |
 | --- | --- |
 | [`bh run`](docs/helpers/run.md) | Any command unchanged (`bh run -- terraform test`), with a status line, a JSON record of each run, and the same command across many directories |
+| [`bh report`](docs/helpers/report.md) | A job's report as a table of steps, outcomes and durations, as text or markdown for the job summary |
 | [`bh terraform`](docs/helpers/terraform.md) (`tf`) | Formatting and validation checks and every directory's tests across a repository, test coverage (tested directories and validation rules), plan summaries for pull requests, a "no destroys" gate |
 | [`bh github`](docs/helpers/github.md) (`gh`) | Step outputs, env vars, job summaries, and pull request comments that update in place |
 | [`bh kubernetes`](docs/helpers/kubernetes.md) (`k8s`) | Deploys that fail fast on stuck pods, scaling, parallel rollout waits, Jobs run to completion with their logs, AKS and EKS credentials, flagging `:latest` and unpinned images, schema validation of manifests and Kustomize output |

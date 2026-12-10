@@ -38,8 +38,8 @@ gains commands or flags. Regenerate only after upgrading Cobra, the CLI library.
 | `bh <Tab>`, `bh tf <Tab>` | Groups and commands, with their descriptions |
 | `--<Tab>` | The command's flags |
 | `bh tf fmt-check`, `validate-all`, `plan-summary --dir` | Directories only |
-| `bh tf plan-summary --format` | `text`, `markdown` |
-| `bh tf plan-summary --json`, `bh gh comment --body-file` | Files (`.json`; `.md`/`.txt`) |
+| `bh tf plan-summary --format`, `bh report summary --format` | `text`, `markdown` |
+| `bh tf plan-summary --json`, `bh report summary`, `bh gh comment --body-file` | Files (`.json`; `.md`/`.txt`) |
 | `bh k8s image-lint` | `.yaml` / `.yml` files and directories |
 | `bh k8s rollout-wait <Tab>` | Live workloads from the cluster: `deployment/api`, `statefulset/db`, ... |
 | `bh k8s rollout-wait -n <Tab>` | Namespaces from the cluster |
