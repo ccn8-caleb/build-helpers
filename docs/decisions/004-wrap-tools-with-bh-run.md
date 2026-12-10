@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft (2026-12-10). The open questions at the end are settled before it's marked Decided.
+Decided (2026-12-10).
 
 ## Context
 
@@ -108,10 +108,16 @@ bh run -- kubectl rollout status deploy/api -n prod
 
 - **Everything after `--` runs unchanged**, with the same arguments, environment, stdin and exit
   code. `--` is required, so nothing a tool accepts can be mistaken for a bh option.
+- **Any command, not only the tools bh knows.** A new tool can be run, timed and reported the day
+  it's needed, without a bh release. Knowing a tool only adds extras on top (below).
 - **bh's options come before `--`:**
   - `--each PATTERN…` runs the command in each matching directory (Terragrunt's `run --all`,
-    Terramate's stacks). It runs all of them, then fails if any failed.
-  - `--report FILE` appends one JSON record per run.
+    Terramate's stacks). It runs all of them even when one fails. Each directory gets its own step
+    line and report record, with its outcome, exit code and duration. bh then exits `1` if any
+    directory failed and `0` if none did, because directories can fail with different codes and
+    no single one of them stands for the whole run. Without `--each`, the command's own code
+    passes through.
+  - `--report FILE` writes a JSON report of the run (below).
   - `-C/--chdir DIR` runs it in another directory (terraform's own flag name).
   - `--name` sets the step name in logs and reports.
 
@@ -121,10 +127,33 @@ bh run -- kubectl rollout status deploy/api -n prod
   duration (`==> terraform test: ok in 4.2s`), with the output folded into a group on GitHub, or
   shown in full when it fails. `--quiet` and `-v` choose otherwise, as the `bh tf` commands do
   today.
-- **The report record:** start time, duration, exit code, outcome, directory, the command's words
-  and flag names, bh's version, and the CI context bh already reads (platform, pipeline, commit,
-  ref). Flag values are left out, because they can carry secrets (`-var`, tokens). It's JSON Lines,
-  so runs and jobs can append to one file.
+- **The report** is a JSON document with a `schema` version and a list of records, one per
+  command run (one per directory with `--each`). If the file already exists, bh adds its records
+  to the list, so several steps of a job can share one report. A record holds whatever is relevant
+  about the run: start time, duration, exit code, outcome, directory, the command's words and flag
+  names, bh's version, and the CI context bh already reads (platform, pipeline, commit, ref), plus
+  a tool's summary when bh recognises one. Flag values are left out, because they can carry
+  secrets (`-var`, tokens).
+
+  ```json
+  {
+    "schema": 1,
+    "records": [
+      {
+        "name": "terraform test",
+        "command": ["terraform", "test", "-filter", "-verbose"],
+        "dir": "modules/aws/eks",
+        "started": "2026-12-10T09:14:02Z",
+        "duration_ms": 4210,
+        "exit_code": 0,
+        "outcome": "ok",
+        "summary": {"passed": 3, "failed": 0},
+        "bh_version": "0.1.18",
+        "ci": {"platform": "github", "pipeline": "812", "commit": "1a2b3c4d", "ref": "development"}
+      }
+    ]
+  }
+  ```
 - **Known tools get automation defaults through the environment, never by changing the command.**
   For terraform in CI that's `TF_IN_AUTOMATION=1` and `TF_INPUT=0`. When a tool's own summary is
   recognisable (terraform test's "3 passed, 0 failed"), it's added to the step line and the record.
@@ -142,9 +171,11 @@ bh run -- kubectl rollout status deploy/api -n prod
   If a tool command plus `bh run` options does the job, it doesn't get a bh command.
 - **Their flags take the tool's names where the meaning is the same**, for new commands from now
   on. bh's own names are for bh's own ideas (`--canary-count`, `--fail-fast`, `--mode`).
-- **They report the same way as `bh run`:** the same step lines with durations, and the same
-  `--report` records. Deploys add their own fields: target, image, previous image, revision or
-  task definition, failure reason, time to detect.
+- **They report the same way as `bh run`:** the same step lines with durations, and records in
+  the same `--report` document, holding whatever is relevant about what they did. For a deploy
+  that's the target, the image and the previous image, the revision or task definition, the
+  outcome and failure reason, and when the failure was detected. Each command's fields are
+  designed with that command, under the same `schema` version.
 
 ### Compatibility
 
@@ -165,29 +196,15 @@ bh run -- kubectl rollout status deploy/api -n prod
   run option or the report is wanted. Two ways to do some things exist side by side
   (`bh tf test-all` and `bh run --each … -- terraform test`), so the docs must say the first is a
   shortcut for the second.
-- bh now passes a command's exit code through unchanged. Today its commands turn any failure into
-  exit 1. Tools that use other codes (`terraform plan -detailed-exitcode` returns 2 for "changes
-  present") need that.
+- `bh run` passes a command's exit code through unchanged, while bh's own commands turn any
+  failure into exit `1`. Tools that use other codes need the first (`terraform plan
+  -detailed-exitcode` returns `2` for "changes present"). With `--each` the run exits `1` on any
+  failure, and each directory's own code is in its step line and report record.
 - New commands must justify themselves: the review question for a new bh command is "why isn't
   this `bh run` plus an option?".
 - **Revisit if:** users keep typing the same `bh run -- <tool> <subcommand>` lines, so that
   Terragrunt-style shortcuts (`bh terraform test`) earn their keep; or a tool gains a plugin
   mechanism that would let bh's additions live inside it.
-
-## Open questions
-
-To settle before this is marked Decided:
-
-1. **Any command, or a fixed list of tools?** `bh run` could run any command (as `datadog-ci
-   trace` does), with automation defaults only for the known tools; or refuse commands outside a
-   list. Recommended: any command, since the runner adds nothing tool-specific unless it knows the
-   tool.
-2. **`--each`'s exit code when several directories fail with different codes.** Recommended: the
-   first failing directory's code, with every failure listed in the step lines and the report.
-3. **Report format.** JSON Lines in bh's own shape now, with a stable `"schema": 1` field.
-   OpenTelemetry spans or JUnit output could be added later, reading the same records.
-4. **The step names and report fields for the deploy commands,** designed with the first command
-   that adopts them.
 
 ## Input
 
@@ -202,3 +219,10 @@ The maintainer set the direction in the review of 2026-12-09 and 2026-12-10:
   relearning the wrapped tools.
 - Chose `bh run --` over mirroring the tools' commands, and to keep the current flag names and
   aliases as they are for now.
+- Settled the draft's open questions on 2026-12-10:
+  - **Any command:** "any command allows for expanding bh's capability footprint without making
+    updates".
+  - **`--each`:** "bh should return an exit code indicating failure and also be able to tell each
+    directory's results".
+  - **Report format:** JSON.
+  - **Deploy commands:** "JSON format records with any relevant data about the executed command".
