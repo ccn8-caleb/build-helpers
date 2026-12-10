@@ -69,19 +69,33 @@ testenv-check: testenv-fetch
 	$(GO) run ./cmd/bh tf validate-all $(ENVS)
 	$(GO) vet -tags e2e ./testenv/e2e
 
+# EKS's node: infra-nexus's GitOps layer (Flux, Envoy Gateway, cert-manager,
+# external-secrets, podinfo) needs more pods than a t3.medium takes (17, an
+# ENI limit); a t3.large takes 35, for about the price of two t3.mediums.
+export TF_VAR_eks_node_instance_type ?= t3.large
+
 # make testenv-aws-up / testenv-azure-up: create an environment.
 testenv-%-up: testenv-fetch
 	$(TF) -chdir=$(ENVS)/$* init -input=false
 	$(TF) -chdir=$(ENVS)/$* apply -input=false -auto-approve
 
 # make testenv-aws-down / testenv-azure-down: destroy it.
-# On AWS, also delete the task definition revisions bh registered, which
-# terraform doesn't know about. The family and region are read before the
-# destroy removes the outputs.
+# On AWS, also clean up what terraform doesn't know about. Before the
+# destroy: the load balancers Kubernetes created for EKS (the GitOps test's
+# Gateway), which would block deleting the VPC and stay billed
+# (testenv/delete-load-balancers.sh); if that fails the destroy still runs.
+# After it: the task definition revisions bh registered. The names are read
+# before the destroy removes the outputs. AKS needs neither: its load
+# balancer lives in the node resource group, which goes with the cluster.
 testenv-aws-down: testenv-fetch
 	$(TF) -chdir=$(ENVS)/aws init -input=false
 	@family=$$($(TF) -chdir=$(ENVS)/aws output -raw ecs_task_family 2>/dev/null || true); \
 	region=$$($(TF) -chdir=$(ENVS)/aws output -raw region 2>/dev/null || true); \
+	cluster=$$($(TF) -chdir=$(ENVS)/aws output -raw eks_cluster 2>/dev/null || true); \
+	if [ -n "$$cluster" ] && [ -n "$$region" ]; then \
+	  testenv/delete-load-balancers.sh "$$region" "$$cluster" || \
+	  echo "Couldn't delete EKS's load balancers: the destroy may fail on the VPC, or leave an NLB behind"; \
+	fi; \
 	$(TF) -chdir=$(ENVS)/aws destroy -input=false -auto-approve || exit 1; \
 	if [ -n "$$family" ] && [ -n "$$region" ]; then \
 	  testenv/delete-task-definitions.sh "$$region" "$$family" || \

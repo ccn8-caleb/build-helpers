@@ -208,16 +208,20 @@ func notTimedOut(t *testing.T, r result) {
 	}
 }
 
-// applyManifest fetches the cluster's credentials with bh and applies the
-// shared Kubernetes manifest.
-func applyManifest(t *testing.T, kubeconfigArgs ...string) {
+// kubeconfig fetches the cluster's credentials with bh and returns the
+// kubeconfig's path.
+func kubeconfig(t *testing.T, kubeconfigArgs ...string) string {
 	t.Helper()
-	dir := t.TempDir()
-	r := run(t, nil, bh, append([]string{"k8s", "kubeconfig", "--dir", dir}, kubeconfigArgs...)...)
+	r := run(t, nil, bh, append([]string{"k8s", "kubeconfig", "--dir", t.TempDir()}, kubeconfigArgs...)...)
 	if r.code != 0 {
 		t.Fatal("fetching cluster credentials failed")
 	}
-	kc := strings.TrimSpace(r.stdout)
+	return strings.TrimSpace(r.stdout)
+}
+
+// applyManifest applies the shared Kubernetes manifest.
+func applyManifest(t *testing.T, kc string) {
+	t.Helper()
 	if r := run(t, nil, "kubectl", "--kubeconfig", kc, "apply", "-f", "../k8s/app.yaml"); r.code != 0 {
 		t.Fatal("applying testenv/k8s/app.yaml failed")
 	}
@@ -261,7 +265,7 @@ func TestAWS(t *testing.T) {
 		if out["eks_cluster"] == "" {
 			t.Skip("EKS is disabled (enable_eks = false)")
 		}
-		applyManifest(t, "-p", "aws", "--cluster", out["eks_cluster"], "--region", out["region"])
+		applyManifest(t, kubeconfig(t, "-p", "aws", "--cluster", out["eks_cluster"], "--region", out["region"]))
 		scenarios(t, target{
 			name: "eks", env: with(base, map[string]string{
 				"DEPLOY_TARGET": "k8s", "CONTAINER_CLUSTER": out["eks_cluster"], "KUBE_NAMESPACE": "bh-e2e",
@@ -269,6 +273,13 @@ func TestAWS(t *testing.T) {
 			main: "bh-e2e-app", pre: "bh-e2e-app-pre",
 			crashSays: "FATAL: bh e2e crash test",
 		}, tag)
+	})
+	t.Run("eks_gitops", func(t *testing.T) {
+		if out["eks_cluster"] == "" {
+			t.Skip("EKS is disabled (enable_eks = false)")
+		}
+		kc := kubeconfig(t, "-p", "aws", "--cluster", out["eks_cluster"], "--region", out["region"])
+		gitops(t, kc, "eks", "aws", "Parameter Store")
 	})
 }
 
@@ -296,7 +307,7 @@ func TestAzure(t *testing.T) {
 		if out["aks_cluster"] == "" {
 			t.Skip("AKS is disabled (enable_aks = false)")
 		}
-		applyManifest(t, "-p", "azure", "-g", out["CONTAINER_GROUP"], "--cluster", out["aks_cluster"])
+		applyManifest(t, kubeconfig(t, "-p", "azure", "-g", out["CONTAINER_GROUP"], "--cluster", out["aks_cluster"]))
 		// An Azure registry with a cluster means AKS.
 		scenarios(t, target{
 			name: "aks", env: with(base, map[string]string{
@@ -305,5 +316,12 @@ func TestAzure(t *testing.T) {
 			main: "bh-e2e-app", pre: "bh-e2e-app-pre",
 			crashSays: "FATAL: bh e2e crash test",
 		}, tag)
+	})
+	t.Run("aks_gitops", func(t *testing.T) {
+		if out["aks_cluster"] == "" {
+			t.Skip("AKS is disabled (enable_aks = false)")
+		}
+		kc := kubeconfig(t, "-p", "azure", "-g", out["CONTAINER_GROUP"], "--cluster", out["aks_cluster"])
+		gitops(t, kc, "aks", "azure", "Key Vault")
 	})
 }
