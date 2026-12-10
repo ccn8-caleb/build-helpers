@@ -36,6 +36,8 @@ elsewhere it's left out. A failure always shows the output, indented under its l
     ...terraform's output...
 ```
 
+A command ended by a signal says which one: `==> make: FAILED (exit 143, SIGTERM) in 30.0s`.
+
 `-v` (`--verbose`) streams the output in CI too, and `-q` (`--quiet`) keeps only the status lines
 and failures on a terminal.
 
@@ -51,10 +53,19 @@ bh reads them from the human-readable output, colours included, so a run with `-
 
 ## Exit codes
 
-Without `--each`, bh exits with the command's own code: `bh run -- terraform plan
--detailed-exitcode` exits `2` when there are changes, as terraform does. A command that isn't on
-the `PATH` exits `127`, as in a shell. If the command passed but its record couldn't be written to
-the report, bh says why and exits `1`.
+Without `--each`, bh exits with the command's own code. A command that a signal ended exits
+`128` plus the signal's number (`143` for SIGTERM), and one that isn't on the `PATH` exits `127`,
+as in a shell. If the command passed but its record couldn't be written to the report, bh says why
+and exits `1`.
+
+`terraform plan -detailed-exitcode` (and tofu's) exits `2` when the plan has changes and `1` when it
+fails. bh counts the `2` as a pass with changes, not a failure: the status line says `changes`
+instead of `ok`, the record's outcome is `changes`, and bh exits `2` too, so a pipeline can still
+branch on it:
+
+```text
+==> terraform plan: changes in 3.1s (1 to add, 0 to change, 0 to destroy)
+```
 
 ## Many directories
 
@@ -72,7 +83,16 @@ bh run: terraform test failed in 1 of 3 directories:
 ```
 
 Every directory runs, even after one fails, and gets its own status line and record. bh exits `1`
-if any failed, and `0` with `==> terraform test: ok in all 3 directories` if none did. A pattern
+if any failed, and `0` with `==> terraform test: ok in all 3 directories` if none did. With
+`plan -detailed-exitcode`, it exits `2` when some directories have changes and none failed, and
+lists them:
+
+```text
+==> terraform plan: changes in 1 of 3 directories:
+  environments/prod
+```
+
+A pattern
 that matches no directory fails too: a check that ran nowhere hasn't passed.
 
 ## Automation defaults
@@ -96,7 +116,8 @@ that isn't a bh report, or is one of another schema version.
   "records": [
     {
       "name": "terraform test",
-      "command": ["terraform", "test", "-filter"],
+      "run_id": "5f0c9a2e7d41b388",
+      "command": ["terraform", "test", "-filter=tests/eks.tftest.hcl", "-var"],
       "omitted_args": 1,
       "dir": "modules/aws/eks",
       "started": "2026-12-10T09:30:00Z",
@@ -105,6 +126,7 @@ that isn't a bh report, or is one of another schema version.
       "outcome": "failed",
       "summary": {"passed": 2, "failed": 1},
       "bh_version": "0.1.18",
+      "bh_build": "1043b47c2a1e",
       "ci": {
         "platform": "github",
         "pipeline": "212",
@@ -120,27 +142,46 @@ that isn't a bh report, or is one of another schema version.
 
 | Field | What it holds |
 | --- | --- |
-| `name` | `--name`, or the command's program and leading words (`terraform test`) |
-| `command` | The program, its leading words, and the names of its flags, without their values |
+| `name` | `--name`, or the command's program and leading words: `terraform plan`, also for `terraform -chdir=infra plan -out tf.plan` |
+| `run_id` | The same in every record of one `bh run`, so a summary can tell the directories of one `--each` run from another run of the same name |
+| `command` | The program, its leading words, the names of its flags, and the values of the flags bh knows are safe; see below |
 | `omitted_args` | How many arguments and flag values were left out of `command` (missing when none) |
 | `dir` | The directory it ran in: `-C`'s, or the `--each` match (`.` by default) |
 | `started`, `duration_ms` | When it started (UTC, to the second) and how long it took |
-| `exit_code`, `outcome` | The command's exit code; `ok`, `failed` (a non-zero exit) or `error` (it couldn't start; `error` then says why) |
+| `exit_code`, `outcome` | The command's exit code; `ok`, `changes` (see [Exit codes](#exit-codes)), `failed` (any other non-zero exit) or `error` (it couldn't start; `error` then says why) |
+| `signal` | The signal that ended the command, such as `SIGTERM`; missing when none did |
 | `summary` | The counts from the table under [Output](#output), when bh recognised them |
-| `bh_version` | The bh that wrote the record |
+| `bh_version`, `bh_build` | The bh that wrote the record, and the commit it was built from (`-modified` when built with uncommitted changes), or its release tag when that's all it knows |
 | `ci` | The platform, pipeline number, job, commit, branch or tag, and the run's URL; missing outside CI |
 
 **What a record leaves out.** A command line can carry secrets (`-var token=…`, a URL with a
-password), and which words are a flag's value can't be told without knowing every tool. So
-`command` keeps the leading words only while they're plain (letters, digits, `.`, `_`, `/`, `-`,
-not starting with `.` or `-`), then only flag names: `kubectl rollout status deploy/api -n prod`
-records `kubectl rollout status deploy/api -n`, with one omitted argument. Output isn't recorded
-either; the tool's own files and pipes carry it, as they did before.
+password, `-pS3cret`), and which words are a flag's value can't be told without knowing the tool.
+So `command` keeps:
+
+- the leading words, while they're plain (letters, digits, `.`, `_`, `/`, `-`, not starting with
+  `.` or `-`). For terraform and tofu that's the subcommand alone, or two words for `state`,
+  `workspace`, `providers` and `metadata`: `terraform apply tf.plan` records `terraform apply`.
+- flag names, without their values: `--name`, a one-letter `-n`, and `-name` for terraform, tofu
+  and go only. For other tools `-pS3cret` may be a short flag with its value attached, so it's
+  left out. After `--`, flags are treated as unknown, as they may belong to another program.
+- the values of the flags bh knows are safe, as `-flag=value`, when the value is plain (a URL
+  isn't):
+
+| Tool | Flags whose values are kept |
+| --- | --- |
+| `terraform`, `tofu` | `-chdir`, `-filter`, `-target`, `-replace`, `-var-file`, `-out`, `-test-directory`, `-parallelism` |
+| `kubectl` | `-n`/`--namespace`, `--context`, `-l`/`--selector`, `-f`/`--filename`, `-k`/`--kustomize`, `-c`/`--container`, `--timeout` |
+| `helm` | `-n`/`--namespace`, `--kube-context`, `-f`/`--values`, `--version`, `--timeout` |
+| `go` | `-run`, `-tags`, `-timeout`, `-count` |
+
+`kubectl -n prod rollout status deploy/api` records `kubectl -n=prod rollout status deploy/api`;
+`terraform plan -var token=s3cret` records `terraform plan -var`, with one omitted argument. Output
+isn't recorded either; the tool's own files and pipes carry it, as they did before.
 
 Read reports with `jq`:
 
 ```sh
-jq -r '.records[] | select(.outcome != "ok") | "\(.dir): \(.name) exit \(.exit_code)"' bh-report.json
+jq -r '.records[] | select(.outcome == "failed" or .outcome == "error") | "\(.dir): \(.name) exit \(.exit_code)"' bh-report.json
 jq '[.records[].duration_ms] | add / 1000' bh-report.json   # seconds spent
 ```
 

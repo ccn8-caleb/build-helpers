@@ -10,6 +10,8 @@ package run
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -49,9 +51,13 @@ func Command() *cobra.Command {
 		Long: "Run COMMAND with its own arguments, environment and stdin, and report how it went: a\n" +
 			"step line with its duration, and with --report a JSON record (decision 004). Everything\n" +
 			"after -- belongs to the command, so bh's flags never clash with the tool's.\n\n" +
-			"Without --each, bh run exits with the command's own exit code. With --each it runs the\n" +
-			"command in every matching directory, even after one fails, then exits 1 if any failed;\n" +
-			"each directory's result is in its own step line and record.\n\n" +
+			"Without --each, bh run exits with the command's own exit code (128 plus the signal's\n" +
+			"number if a signal ended it, as in a shell). With --each it runs the command in every\n" +
+			"matching directory, even after one fails, then exits 1 if any failed; each directory's\n" +
+			"result is in its own step line and record.\n\n" +
+			"terraform and tofu plan -detailed-exitcode exit 2 when the plan has changes: bh shows\n" +
+			"that as \"changes\" rather than a failure, and exits 2 too (with --each, when any\n" +
+			"directory has changes and none failed).\n\n" +
 			"On a terminal the command's output streams as usual, prompts included. In CI each run is\n" +
 			"a status line, with the output in a collapsed group on GitHub, or in full when it fails;\n" +
 			"-v streams it and --quiet keeps only the status lines and failures.\n\n" +
@@ -115,7 +121,8 @@ func (o options) run(ctx context.Context, stdin io.Reader, stderr io.Writer, arg
 		}
 	}
 
-	var failed []string
+	runID := newRunID()
+	var failed, changed []string
 	var reportErr error
 	lastCode := 0
 	for _, dir := range dirs {
@@ -124,8 +131,16 @@ func (o options) run(ctx context.Context, stdin io.Reader, stderr io.Writer, arg
 			stepName = dir + ": " + name
 		}
 		rec := runOne(ctx, r, env, stdin, stepName, name, dir, argv)
-		if rec.Outcome != report.OK {
+		rec.RunID = runID
+		switch rec.Outcome {
+		case report.OK:
+		case report.Changes:
+			changed = append(changed, dir)
+			lastCode = rec.ExitCode
+		default:
 			failed = append(failed, dir)
+		}
+		if rec.Outcome == report.Failed || rec.Outcome == report.Error {
 			lastCode = rec.ExitCode
 		}
 		if o.reportFile != "" && reportErr == nil {
@@ -141,20 +156,27 @@ func (o options) run(ctx context.Context, stdin io.Reader, stderr io.Writer, arg
 
 	if len(o.each) == 0 {
 		switch {
-		case lastCode != 0:
+		case len(failed) > 0:
 			return &cli.ExitError{Code: lastCode}
 		case reportErr != nil:
 			return &cli.ExitError{Code: 1}
+		case lastCode != 0:
+			return &cli.ExitError{Code: lastCode} // changes: the tool's own code
 		}
 		return nil
 	}
 	if len(failed) > 0 {
 		return cli.Failf("%s failed in %d of %d directories:\n  %s", name, len(failed), len(dirs), strings.Join(failed, "\n  "))
 	}
-	fmt.Fprintf(stderr, "==> %s: ok in all %d directories\n", name, len(dirs))
 	if reportErr != nil {
 		return &cli.ExitError{Code: 1}
 	}
+	if len(changed) > 0 {
+		// The tool's own "changes" code, as for one directory.
+		fmt.Fprintf(stderr, "==> %s: changes in %d of %d directories:\n  %s\n", name, len(changed), len(dirs), strings.Join(changed, "\n  "))
+		return &cli.ExitError{Code: lastCode}
+	}
+	fmt.Fprintf(stderr, "==> %s: ok in all %d directories\n", name, len(dirs))
 	return nil
 }
 
@@ -178,11 +200,12 @@ func runOne(ctx context.Context, r steps.Reporter, env ci.Env, stdin io.Reader, 
 	words, omitted := report.CommandWords(argv)
 	rec := report.Record{
 		Name: name, Command: words, OmittedArgs: omitted, Dir: dir,
-		Started: time.Now().UTC().Truncate(time.Second), BhVersion: version.Version, CI: report.CIOf(env),
+		Started: time.Now().UTC().Truncate(time.Second), BhVersion: version.Version, BhBuild: buildID(version.Build()),
+		CI: report.CIOf(env),
 	}
 	summarize := Summaries(argv)
 	var note map[string]int
-	res := r.RunTimed(stepName, func(out string) string {
+	res := r.RunTimed(stepName, PassCodes(argv), func(out string) string {
 		note = summarize(out)
 		return FormatSummary(note)
 	}, func() error {
@@ -201,21 +224,56 @@ func runOne(ctx context.Context, r steps.Reporter, env ci.Env, stdin io.Reader, 
 		return c.Wait()
 	})
 	rec.DurationMS = res.Duration.Milliseconds()
+	rec.Summary = note
 	var start *startError
 	switch {
-	case res.Err == nil:
-		rec.Outcome = report.OK
-		if note == nil {
-			note = summarize(res.Output)
-		}
-		rec.Summary = note
 	case errors.As(res.Err, &start):
 		rec.Outcome, rec.ExitCode, rec.Error = report.Error, 127, start.Error()
+	case res.Status == "ok":
+		rec.Outcome = report.OK
+	case res.Passed():
+		rec.Outcome, rec.ExitCode = report.Changes, res.ExitCode()
 	default:
-		rec.Outcome, rec.ExitCode = report.Failed, res.ExitCode()
-		rec.Summary = summarize(res.Output)
+		rec.Outcome, rec.ExitCode, rec.Signal = report.Failed, res.ExitCode(), res.Signal()
 	}
 	return rec
+}
+
+// PassCodes are the non-zero exit codes of argv that bh counts as passing,
+// with the word its status line shows: 2 is "changes" for terraform and
+// tofu plan with -detailed-exitcode, which exits 1 for errors and 2 when
+// the plan has changes.
+func PassCodes(argv []string) map[int]string {
+	if p := program(argv); (p == "terraform" || p == "tofu") && subcommand(argv) == "plan" {
+		for _, a := range argv[1:] {
+			if a == "-detailed-exitcode" || a == "--detailed-exitcode" {
+				return map[int]string{2: report.Changes}
+			}
+		}
+	}
+	return nil
+}
+
+// newRunID returns a random ID shared by the records of one bh run.
+func newRunID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// buildID is a record's bh_build: the short commit, marked when the build
+// had uncommitted changes, or the release tag when that's all there is.
+func buildID(b version.BuildInfo) string {
+	switch {
+	case b.Revision == "":
+		return b.Release
+	case len(b.Revision) > 12:
+		b.Revision = b.Revision[:12]
+	}
+	if b.Modified {
+		return b.Revision + "-modified"
+	}
+	return b.Revision
 }
 
 // startError is a command that couldn't be started.
