@@ -1,0 +1,204 @@
+# 004 Wrap tools with `bh run -- <command>`, and keep bh's own commands for orchestration
+
+## Status
+
+Draft (2026-12-10). The open questions at the end are settled before it's marked Decided.
+
+## Context
+
+bh wraps other tools: terraform, kubectl, kubeconform, docker, and the aws and az CLIs. Two
+principles for how it should wrap them were stated on 2026-12-09:
+
+- **Knowing the tool is enough.** If you know how the terraform CLI works, you already know how
+  bh's terraform commands work. bh shouldn't hide the tools behind a vocabulary of its own.
+- **Wrapping should add something.** Wrapping a tool should make it measurable, and help the tools
+  work together, not only shorten a command line.
+
+A review of bh 0.1.17 against both principles found:
+
+- **Most flags already match the tools:** `--context`, `-n/--namespace`, `--timeout` and
+  `--replicas` (kubectl); `--kubernetes-version` and `--schema-location` (kubeconform); `-g`,
+  `-i/--image` and `--min-replicas` (az); `--cluster`, `--service` and `--region` (aws);
+  `-u/--username` and `--password-stdin` (docker).
+- **Some are bh's own names:** `bh aca -a/--app` (az `-n/--name`), `--group` (az
+  `--resource-group`), `--container` (az `--container-name`), `bh ecs scale --count` (aws
+  `--desired-count`), `bh k8s deploy -d/--deployment` (kubectl `deployment/NAME`),
+  `bh tf plan-summary -C/--dir` (terraform `-chdir`), and no `--kubeconfig` on the `bh k8s`
+  commands.
+- **No way to reach the tool's other flags.** `bh tf validate-all`, `test-all` and `fmt-check` run
+  fixed terraform command lines, and `bh k8s validate` a fixed kubeconform one. Nothing like
+  terraform's `-filter`, `-var`, `-verbose` or `-parallelism` can be added.
+- **Output written only for people.** Steps print `==> dir: ok (3 passed)` lines, folded into
+  groups on GitHub. They carry no durations, and there's no machine-readable record of what ran,
+  how long it took and how it ended. Deploy results (revision, previous image, failure reason, time
+  to detect a failure) are only in log text.
+- **One working chain between tools:** `terraform show -json` → `bh tf plan-summary` →
+  `bh github comment`. Other hand-offs, such as turning terraform outputs into the variables
+  `bh release` reads, are written by hand in each pipeline.
+
+A first idea was to pass extra arguments through after `--` on each command
+(`bh tf test-all modules -- -filter=…`). It reads oddly: the tool's flags end up behind a bh
+command, and every command would need it separately.
+
+### How other tools wrap CLIs
+
+Checked on 2026-12-10:
+
+- **Prefix runners: the wrapper's options, `--`, then the tool's command unchanged.**
+  `aws-vault exec prod -- terraform plan` and `op run -- …` add credentials.
+  [`datadog-ci trace --name build -- make build`](https://docs.datadoghq.com/continuous_integration/pipelines/custom_commands/)
+  records a command as a timed span in CI. `gotestsum --junitfile out.xml -- -race ./...` adds
+  output formats and a JUnit report to `go test` without hiding any of its flags.
+  [`terramate run --changed -- terraform plan`](https://terramate.io/docs/reference/cmdline/run)
+  runs a command in every stack that changed. Here `--` means "the rest is a complete command",
+  and the user types the tool's command as they always would.
+- **Mirroring the tool's commands.** `terragrunt plan -out x` takes terraform's own commands and
+  flags. After years of passing unknown commands through to terraform, Terragrunt's
+  [CLI redesign](https://terragrunt.gruntwork.io/docs/migrate/cli-redesign) kept shortcuts only
+  for common commands, requires `terragrunt run -- <command>` for the rest, stopped forwarding
+  unknown commands in v0.88, turned `run-all` into `run --all`, and dropped the `--terragrunt-`
+  prefix from its own flags. Clashes between the wrapper's names and the tool's were the reason.
+- **Invisible shims** (tfenv, tenv, asdf, mise) put their own `terraform` on `PATH`. Nothing to
+  learn, but nothing visible to add either.
+- **Plugins inside the tool** (kubectl plugins, `docker buildx`, `gh` extensions) keep the tool in
+  front and add verbs to it. Only tools with a plugin mechanism allow it; terraform, az and aws
+  don't.
+- **A vocabulary of its own** (Atmos components, Helmfile, Pulumi): powerful, but everything is
+  relearned.
+
+## Criteria
+
+- Nothing to relearn: a wrapped command is typed the way the tool documents it.
+- Nothing lost: what bh's commands do today keeps working.
+- Measurable: every wrapped command has a duration, an outcome and an exit code, available as data
+  as well as log lines.
+- No name clashes between bh's options and any tool's, now or when a tool adds flags.
+- The same in GitLab CI/CD, GitHub Actions and a terminal.
+- Compatible: existing command lines, flags and environment variables keep working.
+
+## Options
+
+**A. Pass-through after `--` on each bh command** (`bh tf test-all modules -- -filter=…`). Small
+to build, but the tool's flags sit behind a bh command, only the commands that implement it get
+it, and each one documents it separately.
+
+**B. Mirror the tools' command trees** (`bh terraform test -filter=…`), Terragrunt's shortcut
+style. Short to type, but `bh terraform` is already a group of bh's own commands, so every word
+needs a rule for whether bh or terraform owns it. Terragrunt moved away from forwarding unknown
+commands for exactly that reason.
+
+**C. One runner, `bh run [options] -- <command>`, plus bh's own commands only for orchestration
+(chosen).** The command after `--` is the tool's, unchanged. bh's options always come before `--`,
+so they can't clash with any tool's flags.
+
+**D. Shims on `PATH`.** Invisible, so there's nothing to relearn, but nothing to add either:
+reports, waits and summaries need a visible command.
+
+## Decision
+
+Option C.
+
+### The runner
+
+```sh
+bh run -- terraform test -filter=tests/eks.tftest.hcl -verbose
+bh run --each 'modules/*/*' --report run.json -- terraform test
+bh run -- kubectl rollout status deploy/api -n prod
+```
+
+- **Everything after `--` runs unchanged**, with the same arguments, environment, stdin and exit
+  code. `--` is required, so nothing a tool accepts can be mistaken for a bh option.
+- **bh's options come before `--`:**
+  - `--each PATTERN…` runs the command in each matching directory (Terragrunt's `run --all`,
+    Terramate's stacks). It runs all of them, then fails if any failed.
+  - `--report FILE` appends one JSON record per run.
+  - `-C/--chdir DIR` runs it in another directory (terraform's own flag name).
+  - `--name` sets the step name in logs and reports.
+
+  Each also reads an environment variable (`BH_REPORT`, …), so a pipeline sets it once.
+- **Output:** on a terminal, the command's output streams as it always does, prompts included
+  (`terraform apply`, `kubectl exec -it`). In CI, each run is one step: a line with its outcome and
+  duration (`==> terraform test: ok in 4.2s`), with the output folded into a group on GitHub, or
+  shown in full when it fails. `--quiet` and `-v` choose otherwise, as the `bh tf` commands do
+  today.
+- **The report record:** start time, duration, exit code, outcome, directory, the command's words
+  and flag names, bh's version, and the CI context bh already reads (platform, pipeline, commit,
+  ref). Flag values are left out, because they can carry secrets (`-var`, tokens). It's JSON Lines,
+  so runs and jobs can append to one file.
+- **Known tools get automation defaults through the environment, never by changing the command.**
+  For terraform in CI that's `TF_IN_AUTOMATION=1` and `TF_INPUT=0`. When a tool's own summary is
+  recognisable (terraform test's "3 passed, 0 failed"), it's added to the step line and the record.
+  When it isn't (with `-json`, say), bh reports only what every command has: duration and exit
+  code.
+
+### bh's own commands
+
+- **bh keeps a command of its own only where no single tool command does the job:**
+  - several calls with decisions between them: `ecs`, `aca` and `k8s deploy`, `release`, waits
+    with `--fail-fast`;
+  - reading tool output into a verdict: `tf plan-summary`, `tf coverage`, `k8s image-lint`;
+  - hand-offs between tools: `github comment`, and outputs-to-variables when it comes.
+
+  If a tool command plus `bh run` options does the job, it doesn't get a bh command.
+- **Their flags take the tool's names where the meaning is the same**, for new commands from now
+  on. bh's own names are for bh's own ideas (`--canary-count`, `--fail-fast`, `--mode`).
+- **They report the same way as `bh run`:** the same step lines with durations, and the same
+  `--report` records. Deploys add their own fields: target, image, previous image, revision or
+  task definition, failure reason, time to detect.
+
+### Compatibility
+
+- Every current command, flag, short form and environment variable stays as it is. The flags
+  whose names differ from the tool's (`--app`, `--group`, `--count`, …) aren't renamed, and the
+  tools' names aren't added as aliases for now. That can be its own decision later.
+- `bh tf validate-all`, `test-all` and `fmt-check` stay as shortcuts. Underneath they become
+  `bh run --each` with a fixed terraform command line (plus `init` first, for `validate`), so they
+  gain durations and reports without changing what they print or how they exit.
+
+## Consequences
+
+- Better: any command of any wrapped tool can be run, measured and repeated across directories
+  without bh having a command for it, and without learning anything beyond `bh run`. Reports give
+  pipelines durations and outcomes to chart (deploy frequency, change failure rate, time to detect
+  a failure) without parsing logs.
+- Worse: `bh run -- terraform test` is longer than `terraform test`; the gain is only there when a
+  run option or the report is wanted. Two ways to do some things exist side by side
+  (`bh tf test-all` and `bh run --each … -- terraform test`), so the docs must say the first is a
+  shortcut for the second.
+- bh now passes a command's exit code through unchanged. Today its commands turn any failure into
+  exit 1. Tools that use other codes (`terraform plan -detailed-exitcode` returns 2 for "changes
+  present") need that.
+- New commands must justify themselves: the review question for a new bh command is "why isn't
+  this `bh run` plus an option?".
+- **Revisit if:** users keep typing the same `bh run -- <tool> <subcommand>` lines, so that
+  Terragrunt-style shortcuts (`bh terraform test`) earn their keep; or a tool gains a plugin
+  mechanism that would let bh's additions live inside it.
+
+## Open questions
+
+To settle before this is marked Decided:
+
+1. **Any command, or a fixed list of tools?** `bh run` could run any command (as `datadog-ci
+   trace` does), with automation defaults only for the known tools; or refuse commands outside a
+   list. Recommended: any command, since the runner adds nothing tool-specific unless it knows the
+   tool.
+2. **`--each`'s exit code when several directories fail with different codes.** Recommended: the
+   first failing directory's code, with every failure listed in the step lines and the report.
+3. **Report format.** JSON Lines in bh's own shape now, with a stable `"schema": 1` field.
+   OpenTelemetry spans or JUnit output could be added later, reading the same records.
+4. **The step names and report fields for the deploy commands,** designed with the first command
+   that adopts them.
+
+## Input
+
+The maintainer set the direction in the review of 2026-12-09 and 2026-12-10:
+
+- "Anything the build-helpers tool wraps … should be done to allow for better metrics, and enable
+  better collaborative work between the tools it wraps."
+- "If at all possible, tooling should not be abstracted from how the wrapped tools work but retain
+  the flags those tools normally use so if you know how terraform CLI works for example, you
+  already know how the bh wrapped one works as well."
+- Asked how similar tools do it, without sacrificing functionality or making bh a matter of
+  relearning the wrapped tools.
+- Chose `bh run --` over mirroring the tools' commands, and to keep the current flag names and
+  aliases as they are for now.
