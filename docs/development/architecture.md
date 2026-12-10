@@ -12,6 +12,8 @@ internal/execx/    running external tools (terraform, kubectl, ...)
 internal/workload/ rules shared by the deploy targets (which container a deploy updates)
 internal/ci/       which CI system is running: branch, commit and pipeline number on GitLab or GitHub
 internal/steps/    reporting commands that work through many directories: a line per step, output on failure
+internal/report/   JSON run reports: records of commands run, appended to a file
+tasks/run/         bh run: any command, timed and reported
 tasks/github/      bh github     (alias gh)
 tasks/terraform/   bh terraform  (alias tf)
 tasks/kubernetes/  bh kubernetes (alias k8s)
@@ -109,6 +111,11 @@ a line per directory instead of every tool's full output:
   as before), `GitHub` in GitHub Actions (a passing step's output inside a collapsed
   `::group::`, failures as in quiet), `Quiet` otherwise.
 
+- `Reporter.RunTimed(name, summary, fn)` is `Run` for `bh run`: the lines carry the duration and
+  the exit code (`==> plan: FAILED (exit 2) in 0.9s`), `summary` returns the note itself, and
+  `Verbose` prints a header, streams the output and keeps its last 64 KiB for `summary`. It returns
+  a `steps.Result` (duration, output, error) for the run's record.
+
 The status lines match `bh kubernetes rollout-wait`'s, which groups its parallel output itself
 with `execx.Combined`.
 
@@ -118,6 +125,14 @@ with `execx.Combined`.
 pipeline number, from `GITLAB_CI`/`CI_*` or `GITHUB_ACTIONS`/`GITHUB_*`. Commands use it so they
 behave the same on either platform and fall back to the git checkout locally. `ci.Slug` applies
 GitLab's `CI_COMMIT_REF_SLUG` rules to a branch name.
+
+## `internal/report`
+
+The records `bh run` writes with `--report` ([format](../helpers/run.md#reports)).
+`report.Append` reads the file, adds records and replaces it in one rename; it refuses a file that
+isn't a report of its schema. `report.CommandWords` is the only way a command line gets into a
+record: it keeps the program, leading plain words and flag names, and counts what it leaves out.
+A change to the fields that isn't only an addition needs a new `report.Schema`.
 
 ## Input and output conventions
 

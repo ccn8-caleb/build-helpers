@@ -23,6 +23,7 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/ccn8-caleb/build-helpers/internal/ci"
 	"github.com/ccn8-caleb/build-helpers/internal/execx"
@@ -101,6 +102,118 @@ func (r Reporter) Run(name string, summary func(out string) string, fn func() er
 	fmt.Fprintf(r.W, "==> %s\n", line)
 	return nil
 }
+
+// Result is how a step run with [Reporter.RunTimed] went.
+type Result struct {
+	Duration time.Duration
+	// Output is the step's output: all of it when captured, its last 64
+	// KiB when streamed (Verbose).
+	Output string
+	Err    error
+}
+
+// ExitCode is the exit code of the step's process: 0 when it succeeded,
+// the process's own code when it exited non-zero, and 1 for any other
+// error (one that ended it with a signal, say).
+func (r Result) ExitCode() int {
+	var exit *exec.ExitError
+	switch {
+	case r.Err == nil:
+		return 0
+	case errors.As(r.Err, &exit) && exit.ExitCode() > 0:
+		return exit.ExitCode()
+	}
+	return 1
+}
+
+// RunTimed is [Reporter.Run] with the step's duration and exit code in its
+// status line, which it prints in every mode (after the output, when
+// Verbose):
+//
+//	==> terraform test: ok in 4.2s (3 passed, 0 failed)
+//	==> terraform test: FAILED (exit 1) in 0.9s
+//
+// It gives summary the step's output in Verbose mode too, keeping the last
+// 64 KiB of it while it streams, and returns the duration and output
+// along with fn's error.
+func (r Reporter) RunTimed(name string, summary func(out string) string, fn func() error) Result {
+	start := time.Now()
+	oldOut, oldErr := execx.Stdout, execx.Stderr
+	var res Result
+	if r.Mode == Verbose {
+		fmt.Fprintf(r.W, "==> %s\n", name)
+		tail := &tailBuffer{max: 64 << 10}
+		execx.Stdout, execx.Stderr = io.MultiWriter(oldOut, tail), io.MultiWriter(oldErr, tail)
+		res.Err = fn()
+		res.Output = tail.String()
+	} else {
+		var buf bytes.Buffer
+		execx.Stdout, execx.Stderr = &buf, &buf
+		res.Err = fn()
+		res.Output = buf.String()
+	}
+	execx.Stdout, execx.Stderr = oldOut, oldErr
+	res.Duration = time.Since(start)
+
+	took := " in " + FormatDuration(res.Duration)
+	if summary != nil {
+		if note := summary(res.Output); note != "" {
+			took += " (" + note + ")"
+		}
+	}
+	if res.Err != nil {
+		status := "FAILED"
+		var exit *exec.ExitError
+		if errors.As(res.Err, &exit) {
+			status = fmt.Sprintf("FAILED (exit %d)", res.ExitCode())
+		}
+		fmt.Fprintf(r.W, "==> %s: %s%s\n", name, status, took)
+		if r.Mode != Verbose {
+			fmt.Fprint(r.W, indent(res.Output))
+		}
+		if !errors.As(res.Err, &exit) {
+			fmt.Fprintf(r.W, "    %v\n", res.Err)
+		}
+		return res
+	}
+	line := name + ": ok" + took
+	if r.Mode == GitHub {
+		fmt.Fprintf(r.W, "::group::%s\n%s", line, res.Output)
+		if res.Output != "" && !strings.HasSuffix(res.Output, "\n") {
+			fmt.Fprintln(r.W)
+		}
+		fmt.Fprintln(r.W, "::endgroup::")
+		return res
+	}
+	fmt.Fprintf(r.W, "==> %s\n", line)
+	return res
+}
+
+// FormatDuration prints a step's duration for people: tenths of a second
+// under a minute (4.2s), whole seconds above (2m05s).
+func FormatDuration(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
+	d = d.Round(time.Second)
+	return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
+}
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	buf []byte
+	max int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	if over := len(t.buf) - t.max; over > 0 {
+		t.buf = append(t.buf[:0], t.buf[over:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string { return string(t.buf) }
 
 // LastLine returns a summary func that finds the last line of the output
 // starting with prefix and returns note applied to it; "" when there's no
