@@ -101,17 +101,9 @@ func validateAllCmd() *cobra.Command {
 			}
 
 			r := stepRunner(cmd, verbose, reportFile)
-			var failed []string
-			for _, dir := range dirs {
-				res := r.Step(ctx, dir, dir,
-					runner.Command{Argv: []string{"terraform", "init", "-backend=false", "-input=false", "-no-color"}},
-					runner.Command{Argv: []string{"terraform", "validate", "-no-color"}})
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if !res.Passed() {
-					failed = append(failed, dir)
-				}
+			failed, err := eachDir(ctx, r, dirs, "validate")
+			if err != nil {
+				return err
 			}
 			if len(failed) > 0 {
 				return cli.Failf("%d of %d directories failed validation:\n  %s",
@@ -131,6 +123,7 @@ func validateAllCmd() *cobra.Command {
 
 func testAllCmd() *cobra.Command {
 	var verbose bool
+	var reportFile string
 	cmd := &cobra.Command{
 		Use:   "test-all [ROOT]",
 		Short: "Run terraform test in every directory under a root that has Terraform tests",
@@ -140,10 +133,13 @@ func testAllCmd() *cobra.Command {
 			"`terraform init -backend=false` and `terraform test` in each. All directories are run\n" +
 			"before failing. Finding no tests at all is a failure, so a check can't pass by testing\n" +
 			"nothing.\n\n" +
-			"Each directory is one line when its tests pass, with terraform's count, and its full\n" +
-			"output when they fail; -v prints everything as it happens. In GitHub Actions, passing\n" +
-			"directories' output is kept in collapsed log groups.",
-		Example:           "  bh terraform test-all\n  bh tf test-all modules",
+			"Each directory is one line with its duration and terraform's counts when its tests pass,\n" +
+			"and its full output when they fail; -v prints everything as it happens. In GitHub\n" +
+			"Actions, passing directories' output is kept in collapsed log groups. --report adds a\n" +
+			"record of each init and test to a JSON report, as bh run does.\n\n" +
+			"It's a shortcut for bh run --each over the directories it finds, with a fixed\n" +
+			"terraform command line (decision 004).",
+		Example:           "  bh terraform test-all\n  bh tf test-all modules --report bh-report.json",
 		Args:              cli.Args(cobra.MaximumNArgs(1)),
 		ValidArgsFunction: completeDirs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -156,8 +152,8 @@ func testAllCmd() *cobra.Command {
 				return cli.Failf("no Terraform tests (*.tftest.hcl) found under %s", root)
 			}
 
-			r := reporter(cmd, verbose)
-			failed, err := eachDir(ctx, r, dirs, TestCount, "test")
+			r := stepRunner(cmd, verbose, reportFile)
+			failed, err := eachDir(ctx, r, dirs, "test")
 			if err != nil {
 				return err
 			}
@@ -166,19 +162,16 @@ func testAllCmd() *cobra.Command {
 					len(failed), len(dirs), strings.Join(failed, "\n  "))
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "tests passed in all %d directories\n", len(dirs))
+			if r.ReportErr() != nil {
+				return &cli.ExitError{Code: 1}
+			}
 			return nil
 		},
 	}
 	addVerbose(cmd, &verbose)
+	addReport(cmd, &reportFile)
 	return cmd
 }
-
-// TestCount picks the count from terraform test's last summary line,
-// "Success! 3 passed, 0 failed.", as "3 passed"; "" when there's none.
-var TestCount = steps.LastLine("Success!", func(line string) string {
-	passed, _, _ := strings.Cut(strings.TrimPrefix(line, "Success! "), ",")
-	return passed
-})
 
 // addVerbose adds -v/--verbose to a command that reports with steps.
 func addVerbose(cmd *cobra.Command, verbose *bool) {
@@ -212,19 +205,16 @@ func reporter(cmd *cobra.Command, verbose bool) steps.Reporter {
 // eachDir runs terraform init -backend=false and then terraform <sub> in
 // every directory, one step each, and returns the directories that failed.
 // It stops only when ctx ends.
-func eachDir(ctx context.Context, r steps.Reporter, dirs []string, summary func(string) string, sub string) ([]string, error) {
+func eachDir(ctx context.Context, r *runner.Runner, dirs []string, sub string) ([]string, error) {
 	var failed []string
 	for _, dir := range dirs {
-		err := r.Run(dir, summary, func() error {
-			if err := execx.Run(ctx, dir, "terraform", "init", "-backend=false", "-input=false", "-no-color"); err != nil {
-				return err
-			}
-			return execx.Run(ctx, dir, "terraform", sub, "-no-color")
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
+		res := r.Step(ctx, dir, dir,
+			runner.Command{Argv: []string{"terraform", "init", "-backend=false", "-input=false", "-no-color"}},
+			runner.Command{Argv: []string{"terraform", sub, "-no-color"}})
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !res.Passed() {
 			failed = append(failed, dir)
 		}
 	}

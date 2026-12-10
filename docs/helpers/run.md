@@ -4,8 +4,8 @@
 and adds what bh gives a wrapped tool: a status line with its duration, a JSON record of how it
 went, the same command in many directories, and automation defaults in CI. Why it works this way:
 [decision 004](../decisions/004-wrap-tools-with-bh-run.md). Source: `tasks/run/`, on
-`internal/runner/`, which [`bh terraform validate-all`](terraform.md#validate-every-module) also
-runs on.
+`internal/runner/`, which [`bh terraform validate-all`](terraform.md#validate-every-module) and
+[`test-all`](terraform.md#run-every-directorys-tests) also run on.
 
 ```sh
 bh run -- terraform test -filter=tests/eks.tftest.hcl -verbose
