@@ -198,9 +198,12 @@ revision `ActivationFailed`, about 10.5 minutes per failed canary, and a run too
 timeouts ([#15](https://github.com/ccn8-caleb/build-helpers/issues/15)).
 
 A run with both targets of a cloud takes about the two added together, minus a few minutes of
-shared set-up. The [GitOps check](#the-gitops-check) hasn't run on a cloud yet; expect it to add
-15 to 20 minutes per cluster (installing the add-ons, then the load balancer's DNS name and health
-checks), and on AWS a few minutes of destroy for the load balancer.
+shared set-up. The 2026-12-10 runs had both targets of each cloud and the
+[GitOps check](#the-gitops-check): **57 minutes on AWS** (ECS's tests 26 minutes, EKS's 1, the
+GitOps check 6) and **39 minutes on Azure** (Container Apps' tests 4 minutes, AKS's 2, the GitOps
+check 3.5). The GitOps check is quick because Flux installs the add-ons in about 3 minutes; on AWS
+it also waits about 3 minutes for the new load balancer's DNS name to resolve. The two clouds can
+run at the same time.
 
 ### Keeping a record of a run
 
