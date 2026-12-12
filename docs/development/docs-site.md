@@ -92,6 +92,11 @@ Nexus:
 | Push to `development` | **check** only |
 | Push to `master` (or a manual run on `master`) | **check** (including the [version gate](releasing.md#the-version-gate)), then **build** → **deploy** the site to Pages, and **tag** the release |
 
+**The check job's report.** The check job builds `bh` from the commit being checked and runs the
+checks through [`bh run`](../helpers/run.md), so each one's result and duration is in a
+[report](../helpers/report.md). The run's summary page shows it, and it's kept for 30 days as the
+`bh-report-check` artifact, which Kintsugi reads into its Pipelines page.
+
 **Export.** The build job runs:
 
 ```sh
