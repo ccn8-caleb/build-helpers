@@ -3,6 +3,7 @@ package align
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -93,37 +94,63 @@ func checkRule(ctx context.Context, r *repository, rule Rule, project Project) (
 // undeclared returns the owner's repositories that the policy neither
 // covers nor excludes, and why it couldn't tell, if it couldn't.
 func undeclared(ctx context.Context, client *github.Client, p *Policy) ([]string, string) {
-	const perPage = 100
+	repos, err := listRepositories(ctx, client, p.Owner)
+	if err != nil {
+		return nil, err.Error()
+	}
 	var out []string
-	owned := 0
-	for page := 1; ; page++ {
-		var repos []struct {
-			Name  string `json:"name"`
-			Owner struct {
-				Login string `json:"login"`
-			} `json:"owner"`
+	for _, r := range repos {
+		_, covered := p.Projects[r.Name]
+		_, excluded := p.Excluded[r.Name]
+		if !covered && !excluded {
+			out = append(out, r.Name)
 		}
-		if err := client.Get(ctx, fmt.Sprintf("/user/repos?affiliation=owner&per_page=%d&page=%d", perPage, page), &repos); err != nil {
-			return nil, err.Error()
+	}
+	slices.Sort(out)
+	return out, ""
+}
+
+type listedRepository struct {
+	Name  string `json:"name"`
+	Owner struct {
+		Login string `json:"login"`
+	} `json:"owner"`
+}
+
+// listRepositories lists the repositories of a user or an organization that
+// the token can see. GitHub lists a user's private repositories only to
+// that user, so for a user the token has to be theirs. Seeing none is an
+// error: it means the token can't look, not that there's nothing there.
+func listRepositories(ctx context.Context, client *github.Client, owner string) ([]listedRepository, error) {
+	var account struct {
+		Type string `json:"type"`
+	}
+	if err := client.Get(ctx, "/users/"+url.PathEscape(owner), &account); err != nil {
+		return nil, err
+	}
+	path := "/user/repos?affiliation=owner"
+	if account.Type == "Organization" {
+		path = "/orgs/" + url.PathEscape(owner) + "/repos?type=all"
+	}
+
+	const perPage = 100
+	var out []listedRepository
+	for page := 1; ; page++ {
+		var repos []listedRepository
+		if err := client.Get(ctx, fmt.Sprintf("%s&per_page=%d&page=%d", path, perPage, page), &repos); err != nil {
+			return nil, err
 		}
 		for _, r := range repos {
-			if !strings.EqualFold(r.Owner.Login, p.Owner) {
-				continue
-			}
-			owned++
-			_, covered := p.Projects[r.Name]
-			_, excluded := p.Excluded[r.Name]
-			if !covered && !excluded {
-				out = append(out, r.Name)
+			if strings.EqualFold(r.Owner.Login, owner) {
+				out = append(out, r)
 			}
 		}
 		if len(repos) < perPage {
 			break
 		}
 	}
-	if owned == 0 {
-		return nil, "the token lists no repositories of " + p.Owner
+	if len(out) == 0 {
+		return nil, fmt.Errorf("the token lists no repositories of %s", owner)
 	}
-	slices.Sort(out)
-	return out, ""
+	return out, nil
 }

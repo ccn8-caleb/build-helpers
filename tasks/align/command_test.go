@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,6 +70,9 @@ func goodRepo() fakeRepo {
 	}
 }
 
+// organization, first in setup's owned, makes acme an organization.
+const organization = "(organization)"
+
 // setup writes the policy and starts the fake API.
 func setup(t *testing.T, repos map[string]fakeRepo, owned ...string) *clitest.Env {
 	t.Helper()
@@ -77,9 +81,20 @@ func setup(t *testing.T, repos map[string]fakeRepo, owned ...string) *clitest.En
 		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer secret" {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 		}
-		if r.URL.Path == "/user/repos" {
+		if r.URL.Path == "/users/acme" {
+			kind := "User"
+			if len(owned) > 0 && owned[0] == organization {
+				kind = "Organization"
+			}
+			fmt.Fprintf(w, `{"type": %q}`, kind)
+			return
+		}
+		if (r.URL.Path == "/user/repos" && !slices.Contains(owned, organization)) || (r.URL.Path == "/orgs/acme/repos" && slices.Contains(owned, organization)) {
 			var out []string
 			for _, n := range owned {
+				if n == organization {
+					continue
+				}
 				out = append(out, fmt.Sprintf(`{"name": %q, "owner": {"login": "Acme"}}`, n))
 			}
 			out = append(out, `{"name": "theirs", "owner": {"login": "someone"}}`)
@@ -259,6 +274,19 @@ func TestCheckUndeclaredMarkdown(t *testing.T) {
 	r = check(env, "infra", "--format", "markdown")
 	env.Expect(r, 0)
 	if !strings.Contains(r.Stdout, "every project follows the policy") {
+		t.Errorf("stdout:\n%s", r.Stdout)
+	}
+}
+
+func TestCheckOrganization(t *testing.T) {
+	repos := map[string]fakeRepo{"shop": goodRepo(), "infra": goodRepo()}
+	env := setup(t, repos, organization, "shop", "infra")
+	env.Expect(check(env), 0)
+
+	env = setup(t, repos, organization, "shop", "infra", "surprise")
+	r := check(env)
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stdout, "In neither projects nor excluded: surprise") {
 		t.Errorf("stdout:\n%s", r.Stdout)
 	}
 }

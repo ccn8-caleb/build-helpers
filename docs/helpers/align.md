@@ -31,8 +31,9 @@ Web apps
 - **`--format`:** `text`, `markdown` (for [`bh github summary`](github.md)) or `json`, which always
   has every result.
 - **Repositories the policy doesn't mention:** checking everything also lists the owner's
-  repositories and reports any that's neither covered nor excluded. This needs a token of the
-  owner's.
+  repositories and reports any that's neither covered nor excluded. The owner can be a user or an
+  organization. For a user, the token has to be theirs; for an organization, it has to see its
+  private repositories, or they're missed.
 
 ### Token
 
