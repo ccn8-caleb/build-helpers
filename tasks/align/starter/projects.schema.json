@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "bh align projects.json",
+  "description": "The repositories a policy covers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["owner", "branch", "suites", "profiles", "projects"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "owner": { "type": "string", "minLength": 1, "description": "The GitHub user or organization the repositories belong to." },
+    "branch": { "type": "string", "minLength": 1, "description": "The branch each repository's files are read from." },
+    "suites": {
+      "type": "object",
+      "description": "Groups of projects that belong together, by ID.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "description": "What reports call the suite." },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "profiles": {
+      "type": "object",
+      "description": "Kinds of project, by ID, each with what it means. A rule applies to the profiles it names.",
+      "additionalProperties": { "type": "string" }
+    },
+    "projects": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "The repositories the policy covers, by their name on GitHub.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "suite", "profile"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "description": "What people call the project." },
+          "suite": { "type": "string", "description": "A key of suites." },
+          "profile": { "type": "string", "description": "A key of profiles." },
+          "version-file": { "type": "string", "description": "Where the project keeps its version. A note: no check uses it." },
+          "required-checks": { "type": "array", "items": { "type": "string" }, "description": "The CI jobs a branch-rules check expects its rulesets to require." },
+          "generated-from": { "type": "string", "description": "The project that writes this one. A note: no check uses it." },
+          "except": {
+            "type": "object",
+            "description": "Rules turned off for this project: rule ID to reason.",
+            "additionalProperties": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "excluded": {
+      "type": "object",
+      "description": "The owner's other repositories, each with the reason it's left out.",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    }
+  }
+}

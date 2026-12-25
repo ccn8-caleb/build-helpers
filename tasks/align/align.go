@@ -18,5 +18,6 @@ import (
 func Command() *cobra.Command {
 	return cli.Group("align", "Check that repositories follow a shared policy", nil,
 		checkCmd(),
+		initCmd(),
 	)
 }
