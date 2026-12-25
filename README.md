@@ -106,6 +106,7 @@ code reference of every Go package. The same pages are readable as Markdown in [
 | [`bh release`](docs/helpers/release.md) | A whole container release (push, deploy, clean up), configured once through pipeline variables |
 | [`bh static`](docs/helpers/static.md) (`web`) | Versioned asset URLs and a service worker precache for static PWAs; a changelog check |
 | [`bh changelog`](docs/helpers/changelog.md) | Change files per pull request, turned into the version and `CHANGELOG.md` entry at release; release tags and the version gate |
+| [`bh align`](docs/helpers/align.md) | Which repositories have drifted from a policy you keep as data: settings, rulesets, files, workflow permissions and pinned versions |
 
 Every command is listed with its flags in the
 [command reference](https://build-docs.concatn8.com/reference/bh/).
