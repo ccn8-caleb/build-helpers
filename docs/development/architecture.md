@@ -214,7 +214,8 @@ services.
 | `github.com/spf13/cobra` (+ `pflag`) | `bh` | Commands, GNU-style flags, help, completion |
 | `github.com/yuin/goldmark` | `cmd/docs` only | Markdown rendering for this site |
 | `github.com/hashicorp/hcl/v2` | `bh terraform coverage` | Reading `.tf` and `.tftest.hcl` files: Terraform's own parser |
-| `sigs.k8s.io/yaml` | `bh kubernetes validate --crd` | Reading CustomResourceDefinitions: the YAML-to-JSON conversion Kubernetes itself uses |
+| `sigs.k8s.io/yaml` | `bh kubernetes validate --crd`, `bh align` | Reading CustomResourceDefinitions and workflows: the YAML-to-JSON conversion Kubernetes itself uses |
+| `golang.org/x/mod` | `bh align` | Comparing versions |
 
 Everything else is the standard library. `go.mod` targets Go 1.26, the oldest Go release that
 still gets security fixes. CI installs exactly the `go.mod` version, so it proves bh builds with
