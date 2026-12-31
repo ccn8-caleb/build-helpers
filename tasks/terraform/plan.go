@@ -15,6 +15,9 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/execx"
 )
 
+// planSummaryCmd is `bh terraform plan-summary`. The summary is printed
+// before --deny-destroy is checked, so a failing gate still shows what it
+// objected to.
 func planSummaryCmd() *cobra.Command {
 	var (
 		plan, jsonFile, dir, format string
@@ -137,16 +140,20 @@ func Summarize(r io.Reader) (*Summary, error) {
 	return s, nil
 }
 
+// counts is the summary in one line, such as "1 to add, 0 to change, 0 to
+// replace, 2 to destroy".
 func (s *Summary) counts() string {
 	return fmt.Sprintf("%d to add, %d to change, %d to replace, %d to destroy",
 		len(s.Create), len(s.Update), len(s.Replace), len(s.Delete))
 }
 
+// section is one kind of change as a summary prints it.
 type section struct {
 	symbol, title string
 	addrs         []string
 }
 
+// sections lists the kinds of change in the order both formats print them.
 func (s *Summary) sections() []section {
 	return []section{
 		{"+", "Create", s.Create},

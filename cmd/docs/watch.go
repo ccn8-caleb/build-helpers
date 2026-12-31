@@ -23,10 +23,14 @@ type watcher struct {
 	site *site
 }
 
+// newWatcher returns a watcher for the module at root that reports build
+// errors to s.
 func newWatcher(root string, s *site) *watcher {
 	return &watcher{root: root, site: s}
 }
 
+// run watches until the process ends, checking the sources once a second. It
+// returns at once when root isn't the module root.
 func (w *watcher) run() {
 	if _, err := os.Stat(filepath.Join(w.root, "go.mod")); err != nil {
 		log.Printf("docs: no go.mod in %s; watching disabled (run from the module root)", w.root)
@@ -65,6 +69,7 @@ func (w *watcher) run() {
 // fingerprintEnv carries the source fingerprint across a restart.
 const fingerprintEnv = "BUILD_HELPERS_DOCS_FINGERPRINT"
 
+// withoutEnv returns env without the variable key.
 func withoutEnv(env []string, key string) []string {
 	out := env[:0:0]
 	for _, kv := range env {
@@ -107,6 +112,8 @@ func goFingerprint(root string) string {
 	return fmt.Sprintf("%x", h.Sum64())
 }
 
+// binDir is where rebuilt servers go: the user's cache directory, or the
+// temporary one when there is none.
 func binDir() string {
 	dir, err := os.UserCacheDir()
 	if err != nil {

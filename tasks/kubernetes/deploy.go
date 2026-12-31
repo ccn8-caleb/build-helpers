@@ -1,6 +1,7 @@
 package kubernetes
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -127,13 +128,13 @@ func (c *Client) GetDeployment(ctx context.Context, name string) (Deployment, er
 }
 
 // State is where a rollout stands.
-type State int
+type State = workload.State
 
 // Rollout states reported by Progress.
 const (
-	InProgress State = iota
-	Completed
-	Failed
+	InProgress = workload.InProgress
+	Completed  = workload.Completed
+	Failed     = workload.Failed
 )
 
 // Progress reports how the rollout of image to container is going, for a
@@ -220,14 +221,10 @@ type ContainerStatus struct {
 	} `json:"lastState"`
 }
 
-// FatalReasons are container waiting reasons that don't fix themselves:
-// the image can't be pulled (after kubelet's own retries), the image name
-// or container config is wrong, or the container keeps crashing. With
-// FailFast, a new pod in one of them fails the deploy at once.
-var FatalReasons = []string{
-	"ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull",
-	"CreateContainerConfigError", "CreateContainerError", "CrashLoopBackOff",
-}
+// FatalReasons are container waiting reasons that don't fix themselves; see
+// [workload.FatalReasons]. With FailFast, a new pod in one of them fails the
+// deploy at once.
+var FatalReasons = workload.FatalReasons
 
 // Problem is a container of a new pod that is stuck or crashing.
 type Problem struct {
@@ -312,62 +309,54 @@ func (c *Client) pods(ctx context.Context, d Deployment) ([]Pod, error) {
 // wait. On failure it logs the problems again with the last lines of a
 // crashed container's logs.
 func (c *Client) Wait(ctx context.Context, name, container, image string, check func(Deployment) (State, string)) error {
-	poll := c.Poll
-	if poll <= 0 {
-		poll = 5 * time.Second
-	}
-	last := ""
-	seen := map[string]bool{}
-	var problems []Problem
-	fail := func(msg string) error {
-		c.explain(problems, container)
-		return fmt.Errorf("%s: %s", name, msg)
-	}
-	for {
-		d, err := c.GetDeployment(ctx, name)
-		if err != nil {
-			if ctx.Err() != nil {
-				return fail("gave up waiting (" + last + ")")
+	var (
+		latest   Deployment // from the last check, for its pod selector
+		problems []Problem
+	)
+	w := workload.Waiter{
+		Name: name, Log: c.Log, Poll: cmp.Or(c.Poll, 5*time.Second),
+		Check: func(ctx context.Context) (State, string, error) {
+			d, err := c.GetDeployment(ctx, name)
+			if err != nil {
+				return Failed, "", err
 			}
-			return err
-		}
-		state, summary := check(d)
-		if summary != last {
-			fmt.Fprintf(c.Log, "%s: %s\n", name, summary)
-			last = summary
-		}
-		if state == Completed {
-			return nil
-		}
-		if state == Failed {
-			return fail(summary)
-		}
-		if image != "" {
-			if pods, err := c.pods(ctx, d); err == nil {
-				problems = PodProblems(pods, container, image)
-				for _, p := range problems {
-					if key := p.Pod + "/" + p.Container + "/" + p.Reason; !seen[key] {
-						seen[key] = true
-						fmt.Fprintf(c.Log, "  %s\n", p)
-					}
-					if c.FailFast && p.Fatal {
-						return fail(fmt.Sprintf("a new pod is in %s (%s)", p.Reason, summary))
-					}
-				}
+			latest = d
+			state, summary := check(d)
+			return state, summary, nil
+		},
+		Explain: func() { c.explain(problems) },
+	}
+	if image != "" {
+		once := workload.Once{Log: c.Log}
+		w.Watch = func(ctx context.Context) string {
+			pods, err := c.pods(ctx, latest)
+			if err != nil {
+				return ""
 			}
-		}
-		select {
-		case <-ctx.Done():
-			return fail("gave up waiting (" + summary + ")")
-		case <-time.After(poll):
+			problems = PodProblems(pods, container, image)
+			return c.stuck(&once, problems, "a new pod")
 		}
 	}
+	return w.Wait(ctx)
+}
+
+// stuck logs the problems it hasn't logged before. With FailFast, it
+// returns that who, such as "a new pod", is in the first fatal one's state;
+// otherwise "".
+func (c *Client) stuck(once *workload.Once, problems []Problem, who string) string {
+	for _, p := range problems {
+		once.Print(p.Pod+"/"+p.Container+"/"+p.Reason, p)
+		if c.FailFast && p.Fatal {
+			return who + " is in " + p.Reason
+		}
+	}
+	return ""
 }
 
 // explain logs the problems of a failed rollout, with the last log lines
 // of the first container that crashed. Problems getting logs are only
 // logged.
-func (c *Client) explain(problems []Problem, container string) {
+func (c *Client) explain(problems []Problem) {
 	if len(problems) == 0 {
 		return
 	}

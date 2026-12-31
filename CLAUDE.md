@@ -61,9 +61,11 @@ Every change that adds or alters behaviour updates the docs **in the same change
 - `docs/guides/` when a workflow or setup step changes. `docs/index.md` when groups or install
   steps change.
 - `docs/development/` when internals or conventions change.
-- Doc comments: every package under `internal/`, `tasks/` and `testenv/` (except `package main`)
-  needs a package comment and every exported identifier a doc comment (`go test ./cmd/docs`
-  enforces it). They're published as the
+- `docs/codebase/` explains every file, section by section. A new file needs an entry (`go test
+  ./cmd/docs` fails without one, and on one for a deleted file); when a file's logic changes, reread
+  its section, which no test can check.
+- Doc comments: every package needs a package comment and every declaration a doc comment,
+  exported or not, `package main` included (`go test ./cmd/docs` enforces it). They're published as the
   code reference (`/code/...`). Start with the name, backticks for code, `[Name]`/`[pkg.Name]` for
   links. Details: `docs/development/code-reference.md`.
 - Code pages list each group (constants, variables, functions, types; then the same under

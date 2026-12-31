@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/ccn8-caleb/build-helpers/internal/ci"
+	"github.com/ccn8-caleb/build-helpers/internal/tools"
 )
 
 // Schema is the version of the report format this bh writes. A report
@@ -205,44 +206,6 @@ func CommandWords(argv []string) ([]string, int) {
 // status deploy/api".
 func Name(argv []string) string { return strings.Join(describe(argv).name, " ") }
 
-// tool is what bh knows about a program's command line.
-type tool struct {
-	// longFlags: every flag is -name or --name (Go's flag package), so a
-	// single dash never has a value attached.
-	longFlags bool
-	// subcommand: the leading words are a subcommand, plus one more word
-	// for the subcommands in nested; later words are arguments.
-	subcommand bool
-	nested     map[string]bool
-	// safe are the flags whose values a record may hold.
-	safe map[string]bool
-}
-
-var terraform = tool{
-	longFlags: true, subcommand: true,
-	nested: set("state", "workspace", "providers", "metadata"),
-	safe: set("-chdir", "-filter", "-target", "-replace", "-var-file", "-out", "-test-directory", "-parallelism",
-		"-backend", "-input", "-lock"),
-}
-
-// tools are the programs bh knows the command lines of.
-var tools = map[string]tool{
-	"terraform": terraform,
-	"tofu":      terraform,
-	"go":        {longFlags: true, safe: set("-run", "-tags", "-timeout", "-count")},
-	"kubectl": {safe: set("-n", "--namespace", "--context", "-l", "--selector", "-f", "--filename",
-		"-k", "--kustomize", "-c", "--container", "--timeout")},
-	"helm": {safe: set("-n", "--namespace", "--kube-context", "-f", "--values", "--version", "--timeout")},
-}
-
-func set(words ...string) map[string]bool {
-	m := map[string]bool{}
-	for _, w := range words {
-		m[w] = true
-	}
-	return m
-}
-
 var (
 	// plainWord is a leading command word that's safe to record: a
 	// subcommand or a resource like deploy/api. Anything with "=", "@",
@@ -260,12 +223,18 @@ type description struct {
 	omitted     int
 }
 
+// describe walks a command line once and sorts each argument into one of
+// three: a word or flag name to record, a safe flag's value to record with
+// it, or something to count as omitted. leading stays true while the
+// arguments are still the command's own words, so it ends at the first
+// argument that isn't plain or that bh can't place. [CommandWords] and [Name]
+// both come from the result, so they can't disagree.
 func describe(argv []string) description {
 	if len(argv) == 0 {
 		return description{}
 	}
 	prog := filepath.Base(argv[0])
-	t := tools[prog]
+	t := tools.For(argv)
 	d := description{words: []string{prog}, name: []string{prog}}
 	leading := true
 	for i := 1; i < len(argv); i++ {
@@ -275,16 +244,16 @@ func describe(argv []string) description {
 			d.words = append(d.words, a)
 			if a == "--" {
 				// What follows may be another program's flags.
-				t, leading = tool{}, false
+				t, leading = tools.Tool{}, false
 			}
 		case strings.HasPrefix(a, "-"):
 			name, value, hasValue := strings.Cut(a, "=")
-			if !t.flagName(name) {
+			if !t.FlagName(name) {
 				d.omitted++
 				leading = false
 				continue
 			}
-			if !t.safe[name] {
+			if !t.Safe[name] {
 				d.words = append(d.words, name)
 				if hasValue {
 					d.omitted++
@@ -307,7 +276,7 @@ func describe(argv []string) description {
 				d.words = append(d.words, name)
 				d.omitted++
 			}
-		case leading && plainWord.MatchString(a) && t.takesWord(d.name[1:]):
+		case leading && plainWord.MatchString(a) && t.TakesWord(d.name[1:]):
 			d.words = append(d.words, a)
 			d.name = append(d.name, a)
 		default:
@@ -316,20 +285,4 @@ func describe(argv []string) description {
 		}
 	}
 	return d
-}
-
-// flagName reports whether name can be recorded as a flag's name.
-func (t tool) flagName(name string) bool {
-	return strings.HasPrefix(name, "--") || len(name) == 2 || t.longFlags
-}
-
-// takesWord reports whether another leading word fits after taken.
-func (t tool) takesWord(taken []string) bool {
-	switch {
-	case !t.subcommand || len(taken) == 0:
-		return true
-	case len(taken) == 1:
-		return t.nested[taken[0]]
-	}
-	return false
 }

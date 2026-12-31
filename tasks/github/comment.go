@@ -17,6 +17,10 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 )
 
+// commentCmd is `bh github comment`. The defaults of --pr, --repo and --api
+// come from the Actions environment when the command is built. The token is
+// only ever read from the environment, so it can't end up in a logged command
+// line.
 func commentCmd() *cobra.Command {
 	var (
 		pr       int
@@ -102,6 +106,8 @@ func (c *Client) Get(ctx context.Context, path string, out any) error {
 	return c.do(ctx, http.MethodGet, path, nil, out)
 }
 
+// issueComment is the part of a GitHub issue comment bh uses. A pull
+// request's conversation comments are issue comments in GitHub's API.
 type issueComment struct {
 	ID      int64  `json:"id"`
 	Body    string `json:"body"`
@@ -133,6 +139,8 @@ func (c *Client) UpsertComment(ctx context.Context, repo string, pr int, body, m
 	return out.HTMLURL, nil
 }
 
+// findComment returns the first comment on the PR that contains tag, reading
+// page by page until one does, or nil when none does.
 func (c *Client) findComment(ctx context.Context, repo string, pr int, tag string) (*issueComment, error) {
 	const perPage = 100
 	for page := 1; ; page++ {
@@ -152,6 +160,9 @@ func (c *Client) findComment(ctx context.Context, repo string, pr int, tag strin
 	}
 }
 
+// do makes one API request, sending in as JSON (when not nil) and decoding
+// the response into out (when not nil). A status of 300 or more is an error
+// with the start of GitHub's answer.
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
 	var reqBody io.Reader
 	if in != nil {
@@ -198,6 +209,8 @@ func prFromRef(ref string) int {
 	return n
 }
 
+// readBody reads the comment from path, or stdin for "-". An empty body is a
+// usage error, since GitHub would reject it.
 func readBody(stdin io.Reader, path string) (string, error) {
 	var data []byte
 	var err error
@@ -215,6 +228,8 @@ func readBody(stdin io.Reader, path string) (string, error) {
 	return string(data), nil
 }
 
+// envOr is the environment variable key, or fallback when it's empty or not
+// set.
 func envOr(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v

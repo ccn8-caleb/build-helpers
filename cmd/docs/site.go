@@ -27,6 +27,8 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/version"
 )
 
+// layoutHTML is the source of [layout].
+//
 //go:embed layout.html
 var layoutHTML string
 
@@ -36,19 +38,28 @@ var layoutHTML string
 //go:embed assets
 var assets embed.FS
 
+// layout is the page skeleton every page is rendered into, with a [view] as
+// its data.
 var layout = template.Must(template.New("layout").Parse(layoutHTML))
 
 // sectionOrder fixes the sidebar order of docs/ subdirectories; others
 // follow alphabetically.
-var sectionOrder = []string{"helpers", "guides", "development", "decisions"}
+var sectionOrder = []string{"helpers", "guides", "codebase", "development", "decisions"}
 
+// sectionTitles are the sidebar headings of docs/ subdirectories. One that
+// isn't listed gets its own name, capitalised.
 var sectionTitles = map[string]string{
 	"helpers":     "How the helpers work",
 	"guides":      "Guides",
+	"codebase":    "Inside the code",
 	"development": "Development",
 	"decisions":   "Decision records",
 }
 
+// site renders the documentation and serves it: Markdown pages from dir, the
+// command reference from root, and the code reference from the module's
+// source. mu guards the fields below it, which the watcher and concurrent
+// requests share.
 type site struct {
 	dir   string
 	root  *cobra.Command
@@ -72,17 +83,21 @@ type page struct {
 	Source  string // repository path, shown under the page
 }
 
+// navItem is one link in the sidebar.
 type navItem struct {
 	Title, URL   string
 	Pad          int // left padding in px; nests reference entries
 	Active, Mono bool
 }
 
+// navSection is a heading in the sidebar with its links. The top-level pages
+// come first, in a section without a title.
 type navSection struct {
 	Title string
 	Items []navItem
 }
 
+// view is the data layout.html renders one page from.
 type view struct {
 	AssetVersion string // busts browser and CDN caches after a rebuild or deploy
 	VersionLabel string // "0.1.0 alpha (build 1dfb4b8, 2026-12-01)"
@@ -103,6 +118,9 @@ type content struct {
 	PageDir    string // docs-relative directory of the source file, for resolving relative links
 }
 
+// newSite returns the site for the Markdown pages in dir and the command tree
+// root, with the Markdown converter set up: GitHub-flavoured, automatic
+// heading IDs, and relative links rewritten by [mdLinks].
 func newSite(dir string, root *cobra.Command) *site {
 	// Commands Cobra adds lazily at Execute time; add them now so the
 	// reference documents them.
@@ -122,18 +140,24 @@ func newSite(dir string, root *cobra.Command) *site {
 	}
 }
 
+// setBuildErr records the compiler output of a failed rebuild, which every
+// page then shows, or clears it with "".
 func (s *site) setBuildErr(msg string) {
 	s.mu.Lock()
 	s.buildErr = msg
 	s.mu.Unlock()
 }
 
+// getBuildErr returns the last rebuild's compiler output, or "" when it
+// built.
 func (s *site) getBuildErr() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.buildErr
 }
 
+// ServeHTTP routes a request of the dev server: the live-reload token, the
+// embedded assets, or a page.
 func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	switch {
@@ -149,6 +173,11 @@ func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// serveContent serves the page at the request's path. It rebuilds the list of
+// pages on every request, so an edit shows on the next reload. In order, it
+// tries: a page, a page without its trailing slash (redirected, as static
+// hosts do), /reference/ (redirected to the root command), a file stored in
+// docs/, then the not-found page.
 func (s *site) serveContent(w http.ResponseWriter, r *http.Request) {
 	all, pages, err := s.contents()
 	if err != nil {
@@ -181,6 +210,7 @@ func (s *site) serveContent(w http.ResponseWriter, r *http.Request) {
 	s.serve(w, http.StatusNotFound, notFound(p), pages)
 }
 
+// serve renders c as a live page and writes it with status.
 func (s *site) serve(w http.ResponseWriter, status int, c content, pages []page) {
 	html, err := s.renderHTML(c, pages, true)
 	if err != nil {
@@ -193,6 +223,8 @@ func (s *site) serve(w http.ResponseWriter, status int, c content, pages []page)
 	_, _ = w.Write(html)
 }
 
+// notFound is the page for a path with no content, naming p unless it's empty
+// (the export's 404.html, which serves every path).
 func notFound(p string) content {
 	md := "# Not found\n\nThere's no page here. Pick one from the menu, or start at the [overview](/).\n"
 	if p != "" {
@@ -287,6 +319,8 @@ func versionLabel() string {
 	return version.Label()
 }
 
+// assetVersion is the ?v= on asset URLs: the commit in an export, or the time
+// the server started, so a rebuilt server's stylesheet is fetched again.
 func (s *site) assetVersion() string {
 	if assetVersionOverride != "" {
 		return assetVersionOverride
@@ -360,6 +394,8 @@ func pageURL(rel string) string {
 	return "/" + rel + "/"
 }
 
+// sectionRank is a section's place in the sidebar: top-level pages first,
+// then [sectionOrder], then every other section together.
 func sectionRank(section string) int {
 	if section == "" {
 		return -1
@@ -383,6 +419,9 @@ func titleOf(file, fallback string) string {
 	return fallback
 }
 
+// nav builds the sidebar: the Markdown pages by section, the command
+// reference (indented by depth), and the code reference. current is the URL
+// of the page being rendered, whose link is marked active.
 func (s *site) nav(pages []page, current string) []navSection {
 	var out []navSection
 	for _, pg := range pages {
@@ -448,6 +487,8 @@ var pageDirKey = parser.NewContextKey()
 // Links to images and other files resolve the same way, minus the ".md" rule.
 type mdLinks struct{}
 
+// Transform rewrites the document's relative link and image destinations in
+// place. Absolute, external, mailto: and same-page links are left alone.
 func (mdLinks) Transform(doc *ast.Document, _ text.Reader, pc parser.Context) {
 	dir, _ := pc.Get(pageDirKey).(string)
 	if dir == "" {

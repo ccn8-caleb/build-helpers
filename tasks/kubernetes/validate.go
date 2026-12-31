@@ -17,6 +17,9 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/steps"
 )
 
+// validateCmd is `bh kubernetes validate`: [FindManifests] decides what to
+// check, [CRDSchemas] adds schemas for --crd, and each Kustomize directory,
+// then all the plain files together, is one step run through kubeconform.
 func validateCmd() *cobra.Command {
 	var (
 		version         string

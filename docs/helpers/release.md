@@ -129,4 +129,4 @@ works out the target from `DOCKER_REGISTRY_URI` if set, else from `HOST_PROVIDER
 | --- | --- |
 | `0` | Pushed, deployed and running, or cleaned up |
 | `1` | A push, login or rollout failed, or AWS returned an error. The log says why |
-| `2` | Settings are missing or contradictory: no cluster or service, an unknown or not-yet-supported target, `HOST_PROVIDER` not matching the registry, a bad tag |
+| `2` | Settings are missing or contradictory: no cluster or service, an unknown target, `HOST_PROVIDER` not matching the registry, a bad tag |

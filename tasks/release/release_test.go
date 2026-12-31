@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -88,10 +89,11 @@ func (f *fakeECS) run(_ context.Context, args ...string) ([]byte, error) {
 func TestCanaryDeploy(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		f := &fakeECS{fail: fail}
-		var log, out bytes.Buffer
+		var log bytes.Buffer
 		c := &ecs.Client{Run: f.run, Log: &log, Poll: time.Millisecond}
 		tf := targetFlags{ecs: ecs.Target{Cluster: "staging", Service: "api"}}
-		err := deployECS(context.Background(), &out, c, tf, "repo/api:main__1a2b3c4d-7", ModeCanary, 1, true)
+		count := 1
+		err := ecsService(c, &tf).ship(context.Background(), "repo/api:main__1a2b3c4d-7", &count, true)
 
 		want := "1"
 		if fail {
@@ -103,9 +105,6 @@ func TestCanaryDeploy(t *testing.T) {
 		if (err != nil) != fail {
 			t.Errorf("fail=%v: err = %v", fail, err)
 		}
-		if !fail && out.String() != "repo/api:main__1a2b3c4d-7\n" {
-			t.Errorf("stdout = %q", out.String())
-		}
 	}
 }
 
@@ -113,7 +112,7 @@ func TestStableDeployDoesNotScale(t *testing.T) {
 	f := &fakeECS{}
 	c := &ecs.Client{Run: f.run, Log: &bytes.Buffer{}, Poll: time.Millisecond}
 	tf := targetFlags{ecs: ecs.Target{Cluster: "prod", Service: "api"}}
-	if err := deployECS(context.Background(), &bytes.Buffer{}, c, tf, "repo/api:v1", ModeStable, 1, true); err != nil {
+	if err := ecsService(c, &tf).ship(context.Background(), "repo/api:v1", nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.desired) != 0 {
@@ -153,10 +152,11 @@ func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
 func TestCanaryDeployACA(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		f := &fakeAZ{fail: fail}
-		var log, out bytes.Buffer
+		var log bytes.Buffer
 		c := &aca.Client{Run: f.run, Log: &log, Poll: time.Millisecond}
 		tf := targetFlags{group: "rg", ecs: ecs.Target{Service: "api"}}
-		err := deployACA(context.Background(), &out, c, tf, "myreg.azurecr.io/api:main__1a2b3c4d-7", ModeCanary, 1, true)
+		count := 1
+		err := acaService(c, &tf).ship(context.Background(), "myreg.azurecr.io/api:main__1a2b3c4d-7", &count, true)
 		if (err != nil) != fail {
 			t.Errorf("fail=%v: err = %v", fail, err)
 		}
@@ -194,5 +194,49 @@ func TestTargetRequirements(t *testing.T) {
 		if (err == nil) != (tt.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tt.wantErr)) {
 			t.Errorf("case %d: err = %v, want %q", i, err, tt.wantErr)
 		}
+	}
+}
+
+// TestShip covers what every target shares: a failed canary goes to 0, on a
+// context of its own, and the deploy's error is the one returned.
+func TestShip(t *testing.T) {
+	one := 1
+	for _, tt := range []struct {
+		name             string
+		canary           *int
+		deployErr, toErr error
+		wantZeroed       bool
+		wantLog          string
+	}{
+		{name: "stable"},
+		{name: "stable fails", deployErr: errors.New("crashed")},
+		{name: "canary", canary: &one},
+		{name: "canary fails", canary: &one, deployErr: errors.New("crashed"), wantZeroed: true,
+			wantLog: "api: canary failed, scaling back to 0\n"},
+		{name: "scaling back fails too", canary: &one, deployErr: errors.New("crashed"), toErr: errors.New("denied"), wantZeroed: true,
+			wantLog: "api: canary failed, scaling back to 0\napi: scaling back to 0 failed too: denied\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			var log bytes.Buffer
+			zeroed := false
+			s := &service{
+				name: "api", log: &log, zeroing: "scaling back to 0",
+				deploy: func(context.Context, string, *int, bool) error { cancel(); return tt.deployErr },
+				toZero: func(ctx context.Context, wait bool) error {
+					zeroed = true
+					if ctx.Err() != nil || wait {
+						t.Errorf("toZero got an ended context (%v), or was told to wait (%v)", ctx.Err(), wait)
+					}
+					return tt.toErr
+				},
+			}
+			if err := s.ship(ctx, "repo/api:v1", tt.canary, true); !errors.Is(err, tt.deployErr) {
+				t.Errorf("err = %v, want %v", err, tt.deployErr)
+			}
+			if zeroed != tt.wantZeroed || log.String() != tt.wantLog {
+				t.Errorf("zeroed = %v, log = %q", zeroed, log.String())
+			}
+		})
 	}
 }

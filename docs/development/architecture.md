@@ -1,5 +1,9 @@
 # Architecture
 
+The conventions every part of `bh` follows. For a walk through each file, see
+[Inside the code](../codebase/index.md); to build on the code,
+[Extending and reusing the code](reusing-the-code.md).
+
 ## Layout
 
 ```text
@@ -9,10 +13,12 @@ internal/app/      assembles the root command from every task group
 internal/version/  the release version and build details (bh --version)
 internal/cli/      shared conventions: groups, exit codes, arg validation, completion helpers
 internal/execx/    running external tools (terraform, kubectl, ...)
-internal/workload/ rules shared by the deploy targets (which container a deploy updates)
+internal/workload/ shared by the deploy targets: which container a deploy updates, and the wait loop
 internal/ci/       which CI system is running: branch, commit and pipeline number on GitLab or GitHub
 internal/steps/    reporting commands that work through many directories: a line per step, output on failure
 internal/report/   JSON run reports: records of commands run, appended to a file
+internal/tools/    what bh knows about particular tools: safe flags, CI variables, exit codes, summary lines
+internal/clitest/  fake command-line tools, for testing commands
 internal/runner/   running commands as timed, recorded steps: bh run, bh terraform fmt-check, validate-all and test-all
 tasks/run/         bh run: any command, timed and reported
 tasks/report/      bh report: reading reports (summary)
@@ -23,8 +29,10 @@ tasks/docker/      bh docker
 tasks/ecs/         bh ecs
 tasks/aca/         bh aca
 tasks/static/      bh static     (alias web)
+tasks/changelog/   bh changelog
+tasks/align/       bh align: repositories checked against a policy
 tasks/release/     bh release: push, deploy and cleanup, built from the groups above
-testenv/           reference environments (Terraform for AWS and Azure) and the real-cloud e2e tests
+testenv/           the real-cloud e2e tests and their scripts (the environments' Terraform is in infra-nexus)
 docs/              hand-written pages for this site
 tools/             repository scripts (coverage.sh: the tests with the coverage floor)
 ```
@@ -32,12 +40,15 @@ tools/             repository scripts (coverage.sh: the tests with the coverage 
 Each directory under `tasks/` is one group of commands for one tool. New tools get a new
 directory. See [adding commands](adding-commands.md).
 
-`tasks/release` is the exception: it has no tool of its own, and composes the building-block groups
-(`docker`, `ecs`, `aca`, `kubernetes`) into a pipeline workflow driven by environment variables. Keep it thin: logic
-belongs in the building blocks, where it's usable on its own, and `release` only decides which to
-call. Building blocks export what it needs (`docker.ImageFlags`, `docker.NewPushCmd`, `ecs.Client`,
-`ecs.AddTargetFlags`, `aca.Client`, `aca.AddGroupFlag`, `kubernetes.Client`, `kubernetes.FetchCredentials`).
-Rules the deploy targets share, like which container a deploy updates, live in `internal/workload`.
+Groups don't import each other, with two exceptions. `tasks/align` uses `tasks/github`'s API client.
+`tasks/release` exists to combine groups: it has no tool of its own, and composes the building-block
+groups (`docker`, `ecs`, `aca`, `kubernetes`) into a pipeline workflow driven by environment variables.
+Keep it thin: logic belongs in the building blocks, where it's usable on its own, and `release` only
+decides which to call. Each deploy target has a file there, and the commands treat them all alike.
+Building blocks export what it needs (`docker.ImageFlags`, `docker.NewPushCmd`, `ecs.Client`,
+`ecs.AddTargetFlags`, `aca.Client`, `aca.AddGroupFlag`, `kubernetes.Client`,
+`kubernetes.FetchCredentials`).
+What the deploy targets share, the choice of container and the wait loop, lives in `internal/workload`.
 
 Why container releases are built as layered groups in bh rather than a separate tool:
 [decision 001](../decisions/001-ship-containers-with-layered-bh-commands.md).
@@ -48,7 +59,7 @@ it complete.
 
 ## How a command runs
 
-1. `cmd/bh/main.go` builds the command tree with `app.NewRoot(version)` and hands it to
+1. `cmd/bh/main.go` builds the command tree with `app.NewRoot()` and hands it to
    `cli.Execute`, with a context that is cancelled on Ctrl-C or `SIGTERM`.
 2. [Cobra](https://github.com/spf13/cobra) parses the arguments, finds the command, parses its
    flags and validates its positional arguments.
@@ -138,7 +149,7 @@ The records `bh run` writes with `--report` ([format](../helpers/run.md#reports)
 `report.Append` reads the file, adds records and replaces it in one rename; it refuses a file that
 isn't a report of its schema. `report.CommandWords` is the only way a command line gets into a
 record: it keeps the program, leading plain words, flag names and the values of flags known to
-be safe for the tools it knows (the `tools` table), and counts what it leaves out.
+be safe for the tools it knows ([`internal/tools`](#internaltools)), and counts what it leaves out.
 A change to the fields that isn't only an addition needs a new `report.Schema`.
 
 ## `internal/runner`
@@ -152,9 +163,13 @@ records each command that ran, all under one run ID. `Echo` prints each command 
 then validate or test).
 `ReportErr` says whether a record was lost, which should fail the command.
 
-The tool knowledge is in `tools.go`: `Summaries` (summary lines), `AutomationEnv` (CI
-environment), `PassCodes` (non-zero exits that pass). Add a tool there, and to `report`'s `tools`
-table for its command lines.
+## `internal/tools`
+
+One table of what `bh` knows about particular tools: which flags are safe to record, the variables to
+set in CI, the exit code that means "changes", and how to read summary lines. `report` and `runner`
+both read it, so teaching `bh` a tool is
+[one entry](../codebase/steps-and-reports.md#internaltools). A tool that isn't in it still works, with
+nothing assumed.
 
 ## Input and output conventions
 

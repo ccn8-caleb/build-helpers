@@ -172,7 +172,7 @@ So `command` keeps:
 
 | Tool | Flags whose values are kept |
 | --- | --- |
-| `terraform`, `tofu` | `-chdir`, `-filter`, `-target`, `-replace`, `-var-file`, `-out`, `-test-directory`, `-parallelism` |
+| `terraform`, `tofu` | `-chdir`, `-filter`, `-target`, `-replace`, `-var-file`, `-out`, `-test-directory`, `-parallelism`, `-backend`, `-input`, `-lock` |
 | `kubectl` | `-n`/`--namespace`, `--context`, `-l`/`--selector`, `-f`/`--filename`, `-k`/`--kustomize`, `-c`/`--container`, `--timeout` |
 | `helm` | `-n`/`--namespace`, `--kube-context`, `-f`/`--values`, `--version`, `--timeout` |
 | `go` | `-run`, `-tags`, `-timeout`, `-count` |

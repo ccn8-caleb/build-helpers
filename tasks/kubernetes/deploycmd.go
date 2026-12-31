@@ -41,12 +41,15 @@ func AddScopeFlags(cmd *cobra.Command, s *Scope, short bool) {
 	})
 }
 
+// deployTarget is a deployment, where it is, and how long to wait for it: the
+// flags deploy and scale share.
 type deployTarget struct {
 	scope      Scope
 	deployment string
 	timeout    time.Duration
 }
 
+// register adds the flags, each with its pipeline variable and completion.
 func (t *deployTarget) register(cmd *cobra.Command) {
 	AddScopeFlags(cmd, &t.scope, true)
 	cmd.Flags().StringVarP(&t.deployment, "deployment", "d", "", "deployment name")
@@ -63,6 +66,8 @@ func (t *deployTarget) register(cmd *cobra.Command) {
 	_ = cmd.RegisterFlagCompletionFunc("timeout", cli.FixedCompletions("5m", "10m", "15m", "30m"))
 }
 
+// deployCmd is `bh kubernetes deploy`: [Client.Deploy] within --timeout. It
+// prints container=image once the rollout is done.
 func deployCmd() *cobra.Command {
 	var (
 		t                deployTarget
@@ -116,6 +121,7 @@ func AddContainerFlag(cmd *cobra.Command, container *string) {
 	_ = cmd.RegisterFlagCompletionFunc("container", cobra.NoFileCompletions)
 }
 
+// scaleCmd is `bh kubernetes scale`: [Client.Scale] within --timeout.
 func scaleCmd() *cobra.Command {
 	var (
 		t        deployTarget
@@ -151,6 +157,10 @@ func scaleCmd() *cobra.Command {
 	return cmd
 }
 
+// kubeconfigCmd is `bh kubernetes kubeconfig`. It calls [CredentialsCommand]
+// once with a dummy path first, so missing settings are a usage error before
+// a directory is made. The file is the command's result, so it isn't cleaned
+// up.
 func kubeconfigCmd() *cobra.Command {
 	var (
 		cl  Cluster

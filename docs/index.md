@@ -103,7 +103,10 @@ have written, so you can preview them.
   [reference environments and real-cloud tests](guides/reference-environments.md) and
   [shell completion](guides/shell-completion.md).
 - **Command reference:** every command and flag, generated from the code. Start at [`bh`](/reference/bh/).
+- **Inside the code:** what every file does and how the parts work together, page by page. Start at
+  [The codebase, file by file](codebase/index.md).
 - **Code reference:** every Go package, type and function, generated from the source and its doc
   comments, for extending `bh`. Start at [Packages](/code/).
 - **Development:** [architecture](development/architecture.md), [adding commands](development/adding-commands.md),
+  [extending and reusing the code](development/reusing-the-code.md),
   [the code reference](development/code-reference.md) and [this docs site](development/docs-site.md).

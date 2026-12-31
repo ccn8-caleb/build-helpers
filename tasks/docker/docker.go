@@ -90,6 +90,9 @@ func (f *loginFlags) login(cmd *cobra.Command, uri string) (Registry, error) {
 	return reg, nil
 }
 
+// runLogin carries out a [LoginPlan]. A token or password goes to the login
+// command's stdin, never into its arguments, which are logged. A plan with
+// neither (az acr login) runs without stdin.
 func runLogin(ctx context.Context, plan LoginPlan) error {
 	var stdin io.Reader
 	switch {
@@ -108,6 +111,8 @@ func runLogin(ctx context.Context, plan LoginPlan) error {
 	return execx.RunInput(ctx, "", stdin, plan.Cmd[0], plan.Cmd[1:]...)
 }
 
+// loginCmd is `bh docker login`: the shared login of [loginFlags], with
+// --password-stdin.
 func loginCmd() *cobra.Command {
 	var (
 		f        loginFlags
@@ -143,6 +148,7 @@ func loginCmd() *cobra.Command {
 	return cmd
 }
 
+// registryFlag adds the required --registry, backed by DOCKER_REGISTRY_URI.
 func registryFlag(cmd *cobra.Command, registry *string) {
 	cmd.Flags().StringVarP(registry, "registry", "r", "", "registry URI, e.g. 123456789012.dkr.ecr.us-east-1.amazonaws.com or ghcr.io/acme")
 	cli.FlagEnv(cmd, "registry", "DOCKER_REGISTRY_URI")

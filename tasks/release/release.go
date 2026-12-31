@@ -7,17 +7,15 @@
 // (AKS, EKS, or any cluster in a kubeconfig context).
 //
 // [ResolveTarget] decides where an image is deployed from the settings a
-// pipeline already has, so most pipelines never set DEPLOY_TARGET.
+// pipeline already has, so most pipelines never set DEPLOY_TARGET. Each
+// target has a file of its own, and the commands treat them all alike.
 package release
 
 import (
 	"context"
 	"fmt"
-	"io"
-	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -37,18 +35,8 @@ func Command() *cobra.Command {
 	)
 }
 
-// Deploy targets.
-const (
-	TargetECS = "ecs" // Amazon ECS service
-	TargetACA = "aca" // Azure Container App
-	TargetK8s = "k8s" // Kubernetes deployment (AKS, EKS)
-)
-
 // Targets lists the values DEPLOY_TARGET accepts.
-var Targets = []string{TargetECS, TargetACA, TargetK8s}
-
-// supported are the targets this release can deploy to.
-var supported = []string{TargetECS, TargetACA, TargetK8s}
+var Targets = targetNames()
 
 // ResolveTarget decides where to deploy. An explicit target wins. A
 // kubeconfig context means Kubernetes. Otherwise AWS means ECS (EKS needs
@@ -93,6 +81,9 @@ type targetFlags struct {
 	target    string
 }
 
+// register adds the flags of every target. They come from the target groups'
+// own functions, so a flag means the same there and here; the help of the
+// ones several targets share is rewritten to cover them all.
 func (f *targetFlags) register(cmd *cobra.Command) {
 	ecs.AddTargetFlags(cmd, &f.ecs)
 	cmd.Flags().Lookup("service").Usage = "ECS service, container app or Kubernetes deployment name (env CONTAINER_SERVICE)"
@@ -107,67 +98,17 @@ func (f *targetFlags) register(cmd *cobra.Command) {
 }
 
 // resolve picks the target and checks it has what it needs.
-func (f *targetFlags) resolve(provider string) (string, error) {
-	target, err := ResolveTarget(f.target, provider, f.ecs.Cluster, f.kube.Context)
+func (f *targetFlags) resolve(provider string) (target, error) {
+	name, err := ResolveTarget(f.target, provider, f.ecs.Cluster, f.kube.Context)
 	if err != nil {
-		return "", cli.Usagef("%v", err)
+		return target{}, cli.Usagef("%v", err)
 	}
-	if !slices.Contains(supported, target) {
-		return "", cli.Usagef("deploy target %s isn't supported yet (this release supports %s)", target, strings.Join(supported, ", "))
-	}
-	switch target {
-	case TargetECS:
-		if f.ecs.Cluster == "" || f.ecs.Service == "" {
-			return "", cli.Usagef("an ECS deploy needs --cluster (CONTAINER_CLUSTER) and --service (CONTAINER_SERVICE)")
-		}
-	case TargetACA:
-		if f.group == "" || f.ecs.Service == "" {
-			return "", cli.Usagef("a Container Apps deploy needs --group (CONTAINER_GROUP) and --service (CONTAINER_SERVICE), the app name")
-		}
-	case TargetK8s:
-		if f.ecs.Service == "" {
-			return "", cli.Usagef("a Kubernetes deploy needs --service (CONTAINER_SERVICE), the deployment name")
-		}
-		if f.kube.Context == "" {
-			if f.ecs.Cluster == "" {
-				return "", cli.Usagef("a Kubernetes deploy needs --context (KUBE_CONTEXT), or --cluster (CONTAINER_CLUSTER) for bh to fetch AKS or EKS credentials")
-			}
-			if _, err := kubernetes.CredentialsCommand(f.cluster(provider, ""), "x"); err != nil {
-				return "", cli.Usagef("%v", err)
-			}
-		}
-	}
-	return target, nil
+	t := targets[slices.Index(Targets, name)]
+	return t, t.check(f, provider)
 }
 
-func (f *targetFlags) cluster(provider, registryRegion string) kubernetes.Cluster {
-	region := f.ecs.Region
-	if region == "" {
-		region = registryRegion
-	}
-	return kubernetes.Cluster{Provider: provider, Name: f.ecs.Cluster, Group: f.group, Region: region}
-}
-
-// kubeClient returns a kubectl client for the deployment's cluster: the
-// kubeconfig context when one is set, or else a temporary kubeconfig with
-// the AKS or EKS cluster's credentials, which done removes.
-func (f *targetFlags) kubeClient(ctx context.Context, provider, registryRegion string, log io.Writer) (c *kubernetes.Client, done func(), err error) {
-	done = func() {}
-	kubeconfig := ""
-	if f.kube.Context == "" {
-		dir, err := os.MkdirTemp("", "bh-kubeconfig-")
-		if err != nil {
-			return nil, done, err
-		}
-		done = func() { os.RemoveAll(dir) }
-		if kubeconfig, err = kubernetes.FetchCredentials(ctx, f.cluster(provider, registryRegion), dir, log); err != nil {
-			done()
-			return nil, func() {}, cli.Failf("%v", err)
-		}
-	}
-	return kubernetes.NewClient(kubeconfig, f.kube.Context, f.kube.Namespace, log), done, nil
-}
-
+// pushCmd is `bh release push`: `bh docker push` with login on by default and
+// its own help.
 func pushCmd() *cobra.Command {
 	cmd := docker.NewPushCmd(true)
 	cmd.Short = "Log in and push the built image (bh docker push with --login on)"
@@ -181,6 +122,8 @@ func pushCmd() *cobra.Command {
 	return cmd
 }
 
+// deployCmd is `bh release deploy`: work out the image, then the target, then
+// ship the image to that target's service, all within --timeout.
 func deployCmd() *cobra.Command {
 	var (
 		img         docker.ImageFlags
@@ -225,18 +168,20 @@ func deployCmd() *cobra.Command {
 			}
 			ctx, cancel := context.WithTimeout(ctx, tf.ecs.Timeout)
 			defer cancel()
-			switch target {
-			case TargetACA:
-				return deployACA(ctx, cmd.OutOrStdout(), aca.NewClient(cmd.ErrOrStderr()), tf, image.Ref(), mode, canaryCount, wait)
-			case TargetK8s:
-				c, done, err := tf.kubeClient(ctx, image.Registry.Provider, image.Registry.Region, cmd.ErrOrStderr())
-				if err != nil {
-					return err
-				}
-				defer done()
-				return deployK8s(ctx, cmd.OutOrStdout(), c, tf, image.Ref(), mode, canaryCount, wait)
+			svc, err := target.open(ctx, &tf, image.Registry.Provider, image.Registry.Region, cmd.ErrOrStderr())
+			if err != nil {
+				return err
 			}
-			return deployECS(ctx, cmd.OutOrStdout(), ecs.NewClient(tf.ecs.Region, cmd.ErrOrStderr()), tf, image.Ref(), mode, canaryCount, wait)
+			defer svc.close()
+			var canary *int
+			if mode == ModeCanary {
+				canary = &canaryCount
+			}
+			if err := svc.ship(ctx, image.Ref(), canary, wait); err != nil {
+				return cli.Failf("%v", err)
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), image.Ref())
+			return nil
 		},
 	}
 	img.Register(cmd, false)
@@ -249,88 +194,9 @@ func deployCmd() *cobra.Command {
 	return cmd
 }
 
-// deployECS deploys ref to the ECS service, handling canary mode.
-func deployECS(ctx context.Context, out io.Writer, c *ecs.Client, tf targetFlags, ref, mode string, canaryCount int, wait bool) error {
-	cluster, service := tf.ecs.Cluster, tf.ecs.Service
-	if mode == ModeCanary {
-		svc, err := c.DescribeService(ctx, cluster, service)
-		if err != nil {
-			return cli.Failf("%v", err)
-		}
-		if svc.DesiredCount != canaryCount {
-			fmt.Fprintf(c.Log, "%s: canary: scaling %d -> %d\n", service, svc.DesiredCount, canaryCount)
-			if err := c.UpdateService(ctx, cluster, service, "", &canaryCount); err != nil {
-				return cli.Failf("%v", err)
-			}
-		}
-	}
-	_, err := c.Deploy(ctx, cluster, service, tf.container, ref, wait)
-	if err != nil {
-		if mode == ModeCanary {
-			// The deploy's context may have run out; give the scale-down its own.
-			down, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer cancel()
-			zero := 0
-			fmt.Fprintf(c.Log, "%s: canary failed, scaling back to 0\n", service)
-			if serr := c.UpdateService(down, cluster, service, "", &zero); serr != nil {
-				fmt.Fprintf(c.Log, "%s: scaling back to 0 failed too: %v\n", service, serr)
-			}
-		}
-		return cli.Failf("%v", err)
-	}
-	fmt.Fprintln(out, ref)
-	return nil
-}
-
-// deployACA deploys ref to the container app, handling canary mode: the
-// minimum replica count is set in the same update as the image, so the new
-// revision starts with replicas to check, and goes back to 0 on failure.
-func deployACA(ctx context.Context, out io.Writer, c *aca.Client, tf targetFlags, ref, mode string, canaryCount int, wait bool) error {
-	group, app := tf.group, tf.ecs.Service
-	var minReplicas *int
-	if mode == ModeCanary {
-		minReplicas = &canaryCount
-		fmt.Fprintf(c.Log, "%s: canary: min replicas %d\n", app, canaryCount)
-	}
-	if _, err := c.Deploy(ctx, group, app, tf.container, ref, minReplicas, wait); err != nil {
-		if mode == ModeCanary {
-			down, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancel()
-			fmt.Fprintf(c.Log, "%s: canary failed, setting min replicas back to 0\n", app)
-			if serr := c.SetMinReplicas(down, group, app, 0, false); serr != nil {
-				fmt.Fprintf(c.Log, "%s: setting min replicas to 0 failed too: %v\n", app, serr)
-			}
-		}
-		return cli.Failf("%v", err)
-	}
-	fmt.Fprintln(out, ref)
-	return nil
-}
-
-// deployK8s deploys ref to the Kubernetes deployment, handling canary
-// mode: scaled to canaryCount before the image changes, back to 0 if the
-// rollout fails.
-func deployK8s(ctx context.Context, out io.Writer, c *kubernetes.Client, tf targetFlags, ref, mode string, canaryCount int, wait bool) error {
-	name := tf.ecs.Service
-	var replicas *int
-	if mode == ModeCanary {
-		replicas = &canaryCount
-	}
-	if _, err := c.Deploy(ctx, name, tf.container, ref, replicas, wait); err != nil {
-		if mode == ModeCanary {
-			down, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer cancel()
-			fmt.Fprintf(c.Log, "%s: canary failed, scaling back to 0\n", name)
-			if serr := c.Scale(down, name, 0, false); serr != nil {
-				fmt.Fprintf(c.Log, "%s: scaling back to 0 failed too: %v\n", name, serr)
-			}
-		}
-		return cli.Failf("%v", err)
-	}
-	fmt.Fprintln(out, ref)
-	return nil
-}
-
+// cleanupCmd is `bh release cleanup`: work out the target as deploy does,
+// from the registry's provider when --provider isn't set, and scale its
+// service to 0.
 func cleanupCmd() *cobra.Command {
 	var (
 		tf       targetFlags
@@ -364,25 +230,12 @@ func cleanupCmd() *cobra.Command {
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), tf.ecs.Timeout)
 			defer cancel()
-			switch target {
-			case TargetACA:
-				if err := aca.NewClient(cmd.ErrOrStderr()).SetMinReplicas(ctx, tf.group, tf.ecs.Service, 0, true); err != nil {
-					return cli.Failf("%v", err)
-				}
-				return nil
-			case TargetK8s:
-				c, done, err := tf.kubeClient(ctx, provider, "", cmd.ErrOrStderr())
-				if err != nil {
-					return err
-				}
-				defer done()
-				if err := c.Scale(ctx, tf.ecs.Service, 0, true); err != nil {
-					return cli.Failf("%v", err)
-				}
-				return nil
+			svc, err := target.open(ctx, &tf, provider, "", cmd.ErrOrStderr())
+			if err != nil {
+				return err
 			}
-			c := ecs.NewClient(tf.ecs.Region, cmd.ErrOrStderr())
-			if err := c.Scale(ctx, tf.ecs.Cluster, tf.ecs.Service, 0, true); err != nil {
+			defer svc.close()
+			if err := svc.toZero(ctx, true); err != nil {
 				return cli.Failf("%v", err)
 			}
 			return nil

@@ -10,6 +10,8 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 )
 
+// versionCheckCmd is `bh static version-check`: it prints the version
+// [CheckVersion] returns.
 func versionCheckCmd() *cobra.Command {
 	var versionFile, changelog string
 	cmd := &cobra.Command{

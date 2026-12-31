@@ -1,0 +1,101 @@
+# Tests, scripts and workflows
+
+Everything that checks, builds and releases `bh`. The strategy behind the tests is in
+[Architecture](../development/architecture.md#testing).
+
+## internal/clitest
+
+`internal/clitest/clitest.go` lets a test run a command the way a pipeline does, against fake tools.
+
+- [`New`](/code/internal/clitest/#func-new) empties the environment and points `PATH` at an empty
+  directory, so a test can't reach a real cloud CLI. Everything is put back afterwards.
+- [`Env.On`](/code/internal/clitest/#func-env-on) adds an answer: when `aws` is called with these words,
+  print this and exit with that. Each answer is a small directory of files. The first that matches is
+  used, and one marked `Once` is then removed, which is how a test describes a rollout that changes over
+  time.
+- `fake` is the shell script behind every fake tool (`install` puts it in place). It records the call
+  and its stdin, then looks for an answer. A call nothing matches fails loudly, with exit code 127.
+- [`Env.Run`](/code/internal/clitest/#func-env-run) runs the command through `cli.Execute`, and returns
+  the exit code, stdout and stderr. `RunStdin` adds stdin.
+- `MustCall`, `MustNotCall` and `Expect` check what happened, and print every call made when they fail.
+  `Calls` and `Called` return the calls themselves.
+
+It changes the process's environment, so tests that use it can't run in parallel with each other, and it
+needs a POSIX shell. `internal/clitest/clitest_test.go` tests the fakes themselves.
+
+## testenv
+
+The real-cloud tests: they create an environment, release to it with `bh`, and destroy it. They cost
+money and are only run by hand. Setup and costs are in
+[Reference environments](../guides/reference-environments.md).
+
+### `testenv/e2e/e2e_test.go`
+
+`TestMain` builds `bh` once. `TestAWS` and `TestAzure` then read the environment's Terraform outputs
+(`outputs`, which skips the test if there are none), build and push two images (`buildImages`, `push`),
+and call `scenarios` for each target. Those are five deploys, good and bad, configured only through
+pipeline variables. `notTimedOut` is the important check: a bad deploy has to fail because `bh`
+recognised the problem, not because time ran out.
+
+`kubeconfig` and `applyManifest` prepare a cluster, and `run` and `with` are helpers.
+
+### `testenv/e2e/gitops_test.go`
+
+`gitops` installs infra-nexus's GitOps layer on a cluster, then checks it from outside: HTTP must
+redirect, and HTTPS must answer with a value from the cloud's secret store. `mapOutput` and
+`pinnedCluster` prepare the settings and pin the commit, `gatewayAddress` waits for the load balancer,
+and `retryGet` keeps trying while DNS catches up.
+
+### The rest of `testenv`
+
+| File | What it is |
+| --- | --- |
+| `testenv/e2e/doc.go` | The package comment. The tests are behind the `e2e` build tag, so `go test ./...` never runs them |
+| `testenv/e2e/images/good/Dockerfile` | An image that works |
+| `testenv/e2e/images/crash/Dockerfile` | An image that prints an error and exits with code 3 |
+| `testenv/k8s/app.yaml` | The deployment and its pre-environment that both clusters run |
+| `testenv/delete-load-balancers.sh` | Before an EKS cluster is destroyed: stops Flux, then deletes the Gateways and load balancers, which Terraform doesn't know about and which would block deleting the network |
+| `testenv/delete-task-definitions.sh` | After an ECS environment is destroyed: deletes the task definition revisions `bh` registered |
+| `testenv/.gitignore` | Leaves out Terraform's state and the infra-nexus checkout |
+| `testenv/aws/.terraform.lock.hcl`, `testenv/azure/.terraform.lock.hcl`, `testenv/bootstrap/aws/.terraform.lock.hcl`, `testenv/bootstrap/azure/.terraform.lock.hcl` | Left over from when the environments' Terraform was in this repository. It's in [infra-nexus](https://github.com/ccn8-caleb/infra-nexus) now, and nothing reads these |
+
+### `testenv/cmd/baoenv/main.go`
+
+Runs a command with short-lived cloud credentials from an OpenBao server, for running the tests
+without your own sign-in. `newBao` and `call` are a small API client. `run` gets the credentials,
+puts them in the command's environment (`AWSEnv`, `AzureEnv`, `environ`), runs it (`runCommand`) and
+always revokes them afterwards (`revoke`), though AWS credentials stay valid until they expire.
+`cleared` lists variables that would point the tools at other credentials. On Azure, `azLogin` signs
+`az` in within a temporary directory, retrying while the new secret takes effect.
+
+It isn't part of `bh`, and nobody else needs it to work on this repository.
+`testenv/cmd/baoenv/main_test.go` tests it against a fake server.
+
+## Makefile
+
+`Makefile` has a target for each development task:
+
+| Target | What it does |
+| --- | --- |
+| `build`, `install`, `clean` | Build `bin/bh`, install it, remove build output |
+| `check` | `vet`, then `cover`: the main CI checks. `test` runs the tests without coverage, and `fmt` formats the code |
+| `docs`, `docs-export` | Preview this site, or export it to `_site/` |
+| `testenv-fetch`, `testenv-check` | Fetch infra-nexus at the commit in `NEXUS_REF`; validate it and compile the real-cloud tests. No cloud account needed |
+| `testenv-aws-up`, `e2e-aws-test`, `testenv-aws-down` (and `azure`) | Create an environment, test it, destroy it. **Billed** |
+| `e2e-aws`, `e2e-azure` | All three, destroying the environment even if the tests fail (`testenv-aws-cycle` does the work). With `E2E_SECRETS=openbao`, under [`baoenv`](#testenvcmdbaoenvmaingo). **Billed** |
+
+## tools
+
+`tools/coverage.sh` runs every test with coverage, and fails if the total is below the number in
+`tools/coverage-floor`.
+
+## .github/workflows
+
+| Workflow | Runs on | What it does |
+| --- | --- | --- |
+| `.github/workflows/docs.yml` | Every push and pull request to `development` and `master` | **check** runs the change-file check, formatting, vet, tests and `testenv-check`, through the `bh` being checked. On `master` only, **build** and **deploy** publish this site, and **tag** tags the release |
+| `.github/workflows/release.yml` | A pull request from `development` into `master` | Turns the change files into a version and changelog entry, commits that to `development`, comments with the entry, and checks the result. See [Releasing](../development/releasing.md#cutting-a-release) |
+| `.github/workflows/e2e.yml` | By hand | The real-cloud tests. It signs in through OIDC, with no stored secrets, and destroys the environment in a step that always runs |
+
+Each workflow can only read the repository by default. A job that needs more, such as the one that
+pushes the tag, asks for it itself.

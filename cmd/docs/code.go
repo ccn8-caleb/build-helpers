@@ -164,8 +164,12 @@ func funcHeading(f *doc.Func) string {
 	return "func " + f.Name
 }
 
+// typeHeading is a type's heading, such as "type Registry".
 func typeHeading(t *doc.Type) string { return "type " + t.Name }
 
+// The headings of the constant and variable groups, exported and under
+// Internals. All the constants of a package share one heading, so a link to
+// any of them goes there.
 const (
 	constHeading         = "Constants"
 	varHeading           = "Variables"
@@ -249,11 +253,7 @@ func codeMarkdown(p *codePkg, all []*codePkg) string {
 	r := &codeRenderer{pkg: p, all: all, b: &b}
 	b.WriteString(r.comment(d.Doc))
 
-	links := make([]string, len(p.Files))
-	for i, f := range p.Files {
-		links[i] = fmt.Sprintf("[%s](%s%s)", path.Base(f), sourceBaseURL, f)
-	}
-	fmt.Fprintf(&b, "**Source files:** %s\n\n", strings.Join(links, ", "))
+	b.WriteString(p.filesMarkdown())
 
 	if d.Name == "main" {
 		// A program has no API: everything is internal, so one section.
@@ -270,6 +270,52 @@ func codeMarkdown(p *codePkg, all []*codePkg) string {
 	return b.String()
 }
 
+// filesMarkdown is the page's table of source files: each file, linked to
+// its source, with the declarations it holds, linked to their entry on the
+// page, in source order. Methods are left out; they're under their type.
+func (p *codePkg) filesMarkdown() string {
+	var b strings.Builder
+	b.WriteString("| Source file | Declares |\n| --- | --- |\n")
+	anchors := p.anchors()
+	for _, file := range p.Files {
+		var names []string
+		add := func(id *ast.Ident) {
+			if a, ok := anchors[id.Name]; ok {
+				names = append(names, fmt.Sprintf("[`%s`](#%s)", id.Name, a))
+			}
+		}
+		for name, f := range p.astFiles {
+			if filepath.Base(name) != path.Base(file) {
+				continue
+			}
+			for _, d := range f.Decls {
+				switch d := d.(type) {
+				case *ast.FuncDecl:
+					if d.Recv == nil {
+						add(d.Name)
+					}
+				case *ast.GenDecl:
+					for _, spec := range d.Specs {
+						switch spec := spec.(type) {
+						case *ast.TypeSpec:
+							add(spec.Name)
+						case *ast.ValueSpec:
+							for _, id := range spec.Names {
+								add(id)
+							}
+						}
+					}
+				}
+			}
+		}
+		fmt.Fprintf(&b, "| [%s](%s%s) | %s |\n", path.Base(file), sourceBaseURL, file, strings.Join(names, ", "))
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// codeRenderer writes one package's page to b. all is every package on the
+// site, for resolving doc links between them.
 type codeRenderer struct {
 	pkg *codePkg
 	all []*codePkg
@@ -300,8 +346,8 @@ func (r *codeRenderer) has(keep func(string) bool) bool {
 // section writes the constants, variables, functions and types whose names
 // pass keep. h2 heads each group, h3 each declaration.
 //
-// Each group is in source order: files in the order of the page's source
-// file list (by name), then by position in the file. go/doc sorts by name
+// Each group is in source order: files in the order of the page's file
+// table (by name), then by position in the file. go/doc sorts by name
 // and files functions that return a type under that type as constructors;
 // pages don't follow either, so a page reads in the order the code was
 // written. Methods are listed under their type, also in source order.
@@ -366,6 +412,8 @@ func (r *codeRenderer) section(h2, h3, constTitle, varTitle string, keep func(st
 	}
 }
 
+// values writes the constant or variable declarations that have a name
+// passing keep, under title; nothing when there are none.
 func (r *codeRenderer) values(title string, vs []*doc.Value, keep func(string) bool) {
 	var shown []*doc.Value
 	for _, v := range vs {
@@ -384,6 +432,8 @@ func (r *codeRenderer) values(title string, vs []*doc.Value, keep func(string) b
 	}
 }
 
+// fn writes one function or method: its heading, its signature without the
+// body, its doc comment and its source link.
 func (r *codeRenderer) fn(heading string, f *doc.Func) {
 	fmt.Fprintf(r.b, "%s%s\n\n", heading, funcHeading(f))
 	decl := *f.Decl
