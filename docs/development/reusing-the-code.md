@@ -108,7 +108,7 @@ Each kind of change has one place to start:
 | --- | --- |
 | A command | Its group's package: [Adding commands](adding-commands.md) |
 | A group | A new `tasks/<name>/`, and one line in `internal/app/app.go` |
-| A deploy target | A new package, then `tasks/release/release.go`: [the steps](../codebase/deploy-targets.md#adding-a-target) |
+| A deploy target | A new package, and a file in `tasks/release/`: [the steps](../codebase/deploy-targets.md#adding-a-target) |
 | A cloud's container registry | `tasks/docker/registry.go` |
 | A managed Kubernetes service | `CredentialsCommand` in `tasks/kubernetes/credentials.go`, and the provider lists in `deploycmd.go` and `tasks/release/release.go` |
 | A CI system | `Detect` in `internal/ci/ci.go` |

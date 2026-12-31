@@ -78,9 +78,13 @@ the commands against fake `docker`, `aws`, `az`, `gcloud` and `git`.
 
 ## tasks/release
 
-`tasks/release/release.go` holds three commands, and is kept thin on purpose
-([decision 001](../decisions/001-ship-containers-with-layered-bh-commands.md)): it decides *which*
-building block to call and with what, and the building blocks do the work.
+Three commands, kept thin on purpose
+([decision 001](../decisions/001-ship-containers-with-layered-bh-commands.md)): the package decides
+*which* building block to call and with what, and the building blocks do the work.
+
+### `tasks/release/release.go`
+
+The commands, and what they need for any target.
 
 **Choosing the target.** [`ResolveTarget`](/code/tasks/release/#func-resolvetarget) is a plain function
 that returns `ecs`, `aca` or `k8s`. An explicit `DEPLOY_TARGET` wins. Then a kubeconfig context means
@@ -91,34 +95,49 @@ Kubernetes. Otherwise the registry's cloud decides.
 - `register` takes the flags from the target packages (`ecs.AddTargetFlags`, `aca.AddGroupFlag`,
   `kubernetes.AddScopeFlags`), then rewrites the help of the ones several targets share. `ecs.Target`
   carries the service name for all three.
-- `resolve` picks the target, then checks that target's settings are all there, naming both the flag
-  and the variable for one that's missing.
-- `kubeClient` uses the kubeconfig context if there is one. If not, it fetches the AKS or EKS
-  credentials into a temporary directory, and returns a function that deletes it.
-- `cluster` describes that AKS or EKS cluster. Deploy passes the ECR registry's region as the default
-  for EKS. Cleanup doesn't, so there the region comes from `--region` or the `aws` CLI's settings.
+- `resolve` picks the target, then runs its `check`.
 
 **Commands.** `pushCmd` is Docker's push with other help. `deployCmd` resolves the image and the target
-before it changes anything, then calls one of `deployECS`, `deployACA` and `deployK8s`. `cleanupCmd`
-scales the target's service to 0.
+before it changes anything, then opens the target's service and ships the image to it. `cleanupCmd`
+opens the service and scales it to 0. Neither knows which target it's working with.
 
-**Canary mode** is what those three deploy functions add. The service is a pre-environment that sits
-at 0 tasks, so it's scaled up for the deploy, and back to 0 if the deploy fails:
+### `tasks/release/target.go`
 
-| Target | Scaled up | Scaled back |
+What the commands know about a target. `targets` lists them, and each `target` has:
+
+| Field | What it does |
+| --- | --- |
+| `name` | Its `DEPLOY_TARGET` value |
+| `check` | Makes sure its settings are all there, naming both the flag and the variable for one that's missing |
+| `open` | Connects, and returns a `service` |
+
+A `service` is the one thing a release changes. It has `deploy`, `toZero`, and `close`, which removes
+anything `open` left on disk.
+
+**`ship`** is the deploy for every target, and holds the one rule of canary mode that doesn't depend on
+the platform. The service is a pre-environment that sits at 0 tasks, so `deploy` scales it up, and if
+the deploy fails, `ship` scales it back to 0. It uses a fresh context for that (`zeroTimeout`, five
+minutes), because the deploy's may be the one that just timed out. If scaling back fails too, that's
+logged, and the deploy's own error is still the one returned.
+
+### `tasks/release/ecs.go`, `tasks/release/aca.go` and `tasks/release/k8s.go`
+
+A target each: its `check`, its `open`, and a function that makes the `service` from a client, which is
+what tests call with a fake one. They differ in how a canary is scaled up, and in what 0 means:
+
+| Target | Scaled up | Scaled to 0 |
 | --- | --- | --- |
-| ECS | Before the deploy, by its own call | `UpdateService` with a count of 0 |
-| Container Apps | In the same update as the image | `SetMinReplicas` to 0, without waiting |
-| Kubernetes | Before the image changes, inside `Client.Deploy` | `Scale` to 0, without waiting |
+| ECS | Before the deploy, by its own call | The service's desired count |
+| Container Apps | In the same update as the image | The minimum replicas |
+| Kubernetes | Before the image changes, inside `Client.Deploy` | The deployment's replicas |
 
-Scaling back uses a fresh context, because the deploy's may be the one that just timed out. If it
-fails too, that's logged, and the deploy's own error is still the one returned.
-
-`supported` lists the targets this version can deploy to. It's the same as `Targets` today; the two
-are separate so that a target can be named before it works.
+`k8s.go` also gets access to the cluster. `kubeClient` uses the kubeconfig context if there is one. If
+not, it fetches the AKS or EKS credentials into a temporary directory, which `close` deletes.
+`managedCluster` describes that AKS or EKS cluster. Deploy passes the ECR registry's region as the
+default for EKS. Cleanup doesn't, so there the region comes from `--region` or the `aws` CLI's settings.
 
 ### Tests
 
-`tasks/release/release_test.go` covers `ResolveTarget`, the settings each target needs, and canary
-mode with fake clients. `tasks/release/command_test.go` runs the commands. The
+`tasks/release/release_test.go` covers `ResolveTarget`, the settings each target needs, `ship`, and
+canary mode with fake clients. `tasks/release/command_test.go` runs the commands. The
 [real-cloud tests](tests-and-tooling.md#testenv) run them against AWS and Azure.

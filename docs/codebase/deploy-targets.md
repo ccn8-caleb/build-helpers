@@ -164,6 +164,8 @@ commands.
 1. Create a package with the parts in [the table above](#the-shape-they-share). Start from the one
    whose platform is most like yours.
 2. Give it its own commands, so it's useful without `bh release`.
-3. In `tasks/release/release.go`, add the constant, its rule in `ResolveTarget`, its required settings
-   in `resolve`, a deploy function with canary handling, and a case in `deployCmd` and in `cleanupCmd`.
+3. Add it to `bh release`: a file in `tasks/release/` with its
+   [`target`](images-and-releases.md#tasksreleasetargetgo), an entry in `targets`, and its rule in
+   `ResolveTarget`. The commands and canary mode need no change. If it needs a setting the others don't
+   have, add that to `targetFlags`, and name the target in the help of `--target`.
 4. Add a scenario to the [real-cloud tests](tests-and-tooling.md#testenv).

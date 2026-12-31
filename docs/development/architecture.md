@@ -30,6 +30,7 @@ tasks/ecs/         bh ecs
 tasks/aca/         bh aca
 tasks/static/      bh static     (alias web)
 tasks/changelog/   bh changelog
+tasks/align/       bh align: repositories checked against a policy
 tasks/release/     bh release: push, deploy and cleanup, built from the groups above
 testenv/           the real-cloud e2e tests and their scripts (the environments' Terraform is in infra-nexus)
 docs/              hand-written pages for this site
@@ -39,11 +40,14 @@ tools/             repository scripts (coverage.sh: the tests with the coverage 
 Each directory under `tasks/` is one group of commands for one tool. New tools get a new
 directory. See [adding commands](adding-commands.md).
 
-`tasks/release` is the exception: it has no tool of its own, and composes the building-block groups
-(`docker`, `ecs`, `aca`, `kubernetes`) into a pipeline workflow driven by environment variables. Keep it thin: logic
-belongs in the building blocks, where it's usable on its own, and `release` only decides which to
-call. Building blocks export what it needs (`docker.ImageFlags`, `docker.NewPushCmd`, `ecs.Client`,
-`ecs.AddTargetFlags`, `aca.Client`, `aca.AddGroupFlag`, `kubernetes.Client`, `kubernetes.FetchCredentials`).
+Groups don't import each other, with two exceptions. `tasks/align` uses `tasks/github`'s API client.
+`tasks/release` exists to combine groups: it has no tool of its own, and composes the building-block
+groups (`docker`, `ecs`, `aca`, `kubernetes`) into a pipeline workflow driven by environment variables.
+Keep it thin: logic belongs in the building blocks, where it's usable on its own, and `release` only
+decides which to call. Each deploy target has a file there, and the commands treat them all alike.
+Building blocks export what it needs (`docker.ImageFlags`, `docker.NewPushCmd`, `ecs.Client`,
+`ecs.AddTargetFlags`, `aca.Client`, `aca.AddGroupFlag`, `kubernetes.Client`,
+`kubernetes.FetchCredentials`).
 What the deploy targets share, the choice of container and the wait loop, lives in `internal/workload`.
 
 Why container releases are built as layered groups in bh rather than a separate tool:
