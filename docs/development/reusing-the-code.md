@@ -62,9 +62,12 @@ The deploy clients work the same way. [`ecs.Client`](/code/tasks/ecs/#type-clien
 field. Replace it to use another way in, such as a proxy, a recording, or a fake in your tests:
 
 ```go
-c := ecs.NewClient("eu-west-1", os.Stderr) c.Run = func(ctx context.Context, args ...string)
-([]byte, error) { return exec.CommandContext(ctx, "aws-vault", append([]string{"exec", "prod", "--",
-"aws"}, args...)...).Output() } _, err := c.Deploy(ctx, "prod", "api", "", image, true)
+c := ecs.NewClient("eu-west-1", os.Stderr)
+c.Run = func(ctx context.Context, args ...string) ([]byte, error) {
+	args = append([]string{"exec", "prod", "--", "aws"}, args...)
+	return exec.CommandContext(ctx, "aws-vault", args...).Output()
+}
+_, err := c.Deploy(ctx, "prod", "api", "", image, true)
 ```
 
 ## Mount a group in your own tool
