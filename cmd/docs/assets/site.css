@@ -242,6 +242,41 @@ button {
   text-transform: uppercase;
   color: var(--text-muted);
 }
+/* A section folds: its heading is the button, with a chevron that turns. */
+summary.menu-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+summary.menu-heading::-webkit-details-marker {
+  display: none;
+}
+summary.menu-heading::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-right: 3px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+.menu-section[open] > summary.menu-heading::after {
+  transform: rotate(45deg);
+}
+summary.menu-heading:hover {
+  background: var(--bg-elevated);
+  color: var(--text-main);
+}
+summary.menu-heading:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
 
 .menu-item {
   display: flex;
@@ -544,6 +579,10 @@ input[type='checkbox'] {
   .menu-item {
     min-height: 40px;
     font-size: 15px;
+  }
+  summary.menu-heading {
+    min-height: 40px;
+    font-size: 11.5px;
   }
 }
 

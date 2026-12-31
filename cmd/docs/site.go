@@ -44,13 +44,18 @@ var layout = template.Must(template.New("layout").Parse(layoutHTML))
 
 // sectionOrder fixes the sidebar order of docs/ subdirectories; others
 // follow alphabetically.
-var sectionOrder = []string{"helpers", "guides", "codebase", "development", "decisions"}
+var sectionOrder = []string{"guides", "helpers", "codebase", "development", "decisions"}
+
+// openSections are the sidebar sections that start open: the ones for using
+// bh. The rest are long lists to look things up in, so they stay folded
+// until a page in them is open.
+var openSections = []string{"guides", "helpers"}
 
 // sectionTitles are the sidebar headings of docs/ subdirectories. One that
 // isn't listed gets its own name, capitalised.
 var sectionTitles = map[string]string{
+	"guides":      "How-to guides",
 	"helpers":     "How the helpers work",
-	"guides":      "Guides",
 	"codebase":    "Inside the code",
 	"development": "Development",
 	"decisions":   "Decision records",
@@ -94,7 +99,14 @@ type navItem struct {
 // come first, in a section without a title.
 type navSection struct {
 	Title string
+	Open  bool // unfolded when the page loads
 	Items []navItem
+}
+
+// add appends a link, and unfolds the section when it's the current page.
+func (n *navSection) add(it navItem) {
+	n.Items = append(n.Items, it)
+	n.Open = n.Open || it.Active
 }
 
 // view is the data layout.html renders one page from.
@@ -367,6 +379,14 @@ func (s *site) pages() ([]page, error) {
 		if a.Section != b.Section {
 			return strings.Compare(a.Section, b.Section)
 		}
+		if a.Section == "" && (a.URL == "/changelog/") != (b.URL == "/changelog/") {
+			// The changelog closes the top-level pages: the others are
+			// where a new reader starts.
+			if a.URL == "/changelog/" {
+				return 1
+			}
+			return -1
+		}
 		// Section index pages first, then by URL.
 		ai, bi := path.Base(a.Rel) == "index.md", path.Base(b.Rel) == "index.md"
 		if ai != bi {
@@ -430,19 +450,19 @@ func (s *site) nav(pages []page, current string) []navSection {
 			title = strings.ToUpper(pg.Section[:1]) + pg.Section[1:]
 		}
 		if len(out) == 0 || out[len(out)-1].Title != title {
-			out = append(out, navSection{Title: title})
+			out = append(out, navSection{Title: title, Open: slices.Contains(openSections, pg.Section)})
 		}
 		sec := &out[len(out)-1]
 		itemTitle := pg.Title
 		if pg.URL == "/" {
 			itemTitle = "Overview" // the brand link above already shows the site name
 		}
-		sec.Items = append(sec.Items, navItem{Title: itemTitle, URL: pg.URL, Active: pg.URL == current})
+		sec.add(navItem{Title: itemTitle, URL: pg.URL, Active: pg.URL == current})
 	}
 	ref := navSection{Title: "Command reference"}
 	depth := len(strings.Fields(s.root.CommandPath()))
 	for _, c := range commands(s.root) {
-		ref.Items = append(ref.Items, navItem{
+		ref.add(navItem{
 			Title:  c.CommandPath(),
 			URL:    refURL(c),
 			Pad:    10 + 12*(len(strings.Fields(c.CommandPath()))-depth),
@@ -451,12 +471,13 @@ func (s *site) nav(pages []page, current string) []navSection {
 		})
 	}
 
-	code := navSection{Title: "Code reference", Items: []navItem{{Title: "Packages", URL: "/code/", Active: current == "/code/"}}}
+	code := navSection{Title: "Code reference"}
+	code.add(navItem{Title: "Packages", URL: "/code/", Active: current == "/code/"})
 	s.mu.Lock()
 	rels := s.codeRels
 	s.mu.Unlock()
 	for _, rel := range rels {
-		code.Items = append(code.Items, navItem{Title: rel, URL: codeURL(rel), Pad: 22, Active: codeURL(rel) == current, Mono: true})
+		code.add(navItem{Title: rel, URL: codeURL(rel), Pad: 22, Active: codeURL(rel) == current, Mono: true})
 	}
 	return append(out, ref, code)
 }
