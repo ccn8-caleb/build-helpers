@@ -14,8 +14,8 @@ import (
 
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 	records "github.com/ccn8-caleb/build-helpers/internal/report"
-	"github.com/ccn8-caleb/build-helpers/internal/runner"
 	"github.com/ccn8-caleb/build-helpers/internal/steps"
+	"github.com/ccn8-caleb/build-helpers/internal/tools"
 )
 
 // Command returns the `bh report` command group.
@@ -218,7 +218,7 @@ func details(r records.Record) string {
 	case r.ExitCode != 0:
 		parts = append(parts, fmt.Sprintf("exit %d", r.ExitCode))
 	}
-	if s := runner.FormatSummary(r.Summary); s != "" {
+	if s := tools.FormatSummary(r.Summary); s != "" {
 		parts = append(parts, s)
 	}
 	return strings.Join(parts, "; ")

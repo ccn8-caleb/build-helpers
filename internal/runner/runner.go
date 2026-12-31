@@ -3,9 +3,9 @@
 // each command that runs is one report record. `bh run` and the bh
 // terraform commands that work through many directories are built on it.
 //
-// What bh knows about particular tools is here too: [Summaries] reads
-// their summary lines, [AutomationEnv] is the environment bh adds for them
-// in CI, and [PassCodes] are the exit codes other than 0 that pass.
+// What bh knows about particular tools comes from [tools.For]:
+// [AutomationEnv] is the environment bh adds for them in CI, and
+// [PassCodes] are the exit codes other than 0 that pass.
 package runner
 
 import (
@@ -22,6 +22,7 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/execx"
 	"github.com/ccn8-caleb/build-helpers/internal/report"
 	"github.com/ccn8-caleb/build-helpers/internal/steps"
+	"github.com/ccn8-caleb/build-helpers/internal/tools"
 	"github.com/ccn8-caleb/build-helpers/internal/version"
 )
 
@@ -85,7 +86,7 @@ func (r *Runner) Step(ctx context.Context, name, dir string, cmds ...Command) Re
 	// command that ran last: an earlier one's failure never passes as a
 	// later one's "changes".
 	pass := map[int]string{}
-	summary := func(string) string { return FormatSummary(last.Summary) }
+	summary := func(string) string { return tools.FormatSummary(last.Summary) }
 	failedReport := false
 	r.Reporter.RunTimed(name, pass, summary, func() error {
 		var err error
@@ -137,7 +138,7 @@ func (r *Runner) command(ctx context.Context, dir string, c Command) (report.Rec
 	out := &tail{max: 64 << 10}
 	err := r.exec(ctx, dir, argv, out)
 	rec.DurationMS = time.Since(start).Milliseconds()
-	rec.Summary = Summaries(argv)(out.String())
+	rec.Summary = tools.Summary(argv, out.String())
 
 	res := steps.Result{Err: err}
 	var serr *startError

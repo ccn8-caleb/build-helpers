@@ -49,7 +49,7 @@ In a good order for reading:
 | Page | Covers |
 | --- | --- |
 | [Foundations](foundations.md) | `cmd/bh`, `internal/app`, `internal/cli`, `internal/execx`, `internal/ci`, `internal/version`, `internal/workload` |
-| [Steps, runs and reports](steps-and-reports.md) | `internal/steps`, `internal/runner`, `internal/report`, `tasks/run`, `tasks/report` |
+| [Steps, runs and reports](steps-and-reports.md) | `internal/steps`, `internal/tools`, `internal/report`, `internal/runner`, `tasks/run`, `tasks/report` |
 | [Images and releases](images-and-releases.md) | `tasks/docker`, `tasks/release` |
 | [Deploy targets](deploy-targets.md) | `tasks/ecs`, `tasks/aca`, and the deploy half of `tasks/kubernetes` |
 | [Kubernetes checks and Jobs](kubernetes-checks.md) | The other half of `tasks/kubernetes` |

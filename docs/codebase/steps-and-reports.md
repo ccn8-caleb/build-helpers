@@ -1,12 +1,13 @@
 # Steps, runs and reports
 
-How `bh` shows and records the commands it runs. Three packages build on each other, and two command
+How `bh` shows and records the commands it runs. Four packages build on each other, and two command
 groups use them:
 
 ```text
 internal/steps    a status line per step, with the output kept until it's needed
-internal/report   the JSON record of a command
-internal/runner   runs commands as steps, and records them   (uses both)
+internal/tools    what bh knows about particular tools
+internal/report   the JSON record of a command               (uses tools)
+internal/runner   runs commands as steps, and records them   (uses all three)
 
 tasks/run         bh run, built on the runner
 tasks/report      bh report, which reads the records back
@@ -49,6 +50,47 @@ line) and `indent`.
 
 `internal/steps/steps_test.go` checks the exact output in each mode.
 
+## internal/tools
+
+Everything `bh` knows about particular tools. `bh run` works with any command; it does more for one
+that's listed here.
+
+### `internal/tools/tools.go`
+
+[`Tool`](/code/internal/tools/#type-tool) says what there is to know about one, and `table` has an entry
+for each:
+
+| Fields | What they say | Used by |
+| --- | --- | --- |
+| `LongFlags`, `Subcommand`, `Nested` | How its command line is built | `internal/report` |
+| `Safe` | The flags whose values may go into a record | `internal/report` |
+| `CIEnv` | Variables to set in CI | `internal/runner` |
+| `ChangesCode` | The exit code that means "it worked, and there are changes" | `internal/runner` |
+| `Summaries` | How to read the counts from each subcommand's output | `Summary` |
+
+[`For`](/code/internal/tools/#func-for) looks up a command's tool. One that isn't in the table is a
+`Tool` with nothing filled in, which every caller handles as "assume nothing". `FlagName` and
+`TakesWord` answer the two questions `internal/report` has about an argument.
+
+**To teach `bh` a new tool,** add an entry to `table`. Every field is optional. Leave a flag out of `Safe`
+if its value could ever be a secret.
+
+### `internal/tools/terraform.go`
+
+The largest entry, shared by `terraform` and `tofu`, so it has its own file: the flags, the CI
+variables, `planChangesCode` for `plan -detailed-exitcode`, and the patterns of the summary lines that
+`test`, `plan`, `apply` and `destroy` print. `planSummary` also reads "No changes." as three zeros.
+
+### `internal/tools/summary.go`
+
+[`Summary`](/code/internal/tools/#func-summary) removes colour codes and hands the output to the
+subcommand's reader. `lastMatch` makes such a reader from a pattern: it takes the last matching line and
+reads it as `N word` pairs. A line it can't read fully gives no summary rather than a partial one.
+[`FormatSummary`](/code/internal/tools/#func-formatsummary) prints the counts, always in the same order.
+
+`internal/tools/tools_test.go` checks the readers against sample output, and that an unknown tool gets
+nothing.
+
 ## internal/report
 
 `internal/report/report.go` defines the report file and decides what may go into it.
@@ -73,8 +115,9 @@ safe, and counts what it left out. The work is in `describe`, which goes through
 | A flag's value | Only for flags listed as `safe` for that tool, and only if it looks like a path, name or number |
 | Anything else | No, only counted |
 
-What `bh` knows of each tool is a row in the `tools` table. A tool that isn't there gets the
-strictest treatment, so adding one records more, and forgetting one never leaks.
+Which flags are safe, and how a tool's command line is built, comes from
+[`internal/tools`](#internaltools). A tool that isn't there gets the strictest treatment, so adding one
+records more, and forgetting one never leaks.
 [`Name`](/code/internal/report/#func-name) uses the same walk to name a step (`terraform plan`).
 
 `internal/report/report_test.go` covers what is and isn't recorded, and the files `Append` refuses.
@@ -100,28 +143,19 @@ going to `tail`, which keeps the end of it for the summary.
 
 ### `internal/runner/tools.go`
 
-What `bh` knows about particular tools. Only terraform and tofu are here so far:
+Applies what [`internal/tools`](#internaltools) knows to a run, and fills in the record's small fields:
 
-| Function | What it knows |
-| --- | --- |
-| [`PassCodes`](/code/internal/runner/#func-passcodes) | Exit codes that aren't failures: `plan -detailed-exitcode`'s 2 |
-| [`AutomationEnv`](/code/internal/runner/#func-automationenv) | Variables to set in CI, unless they're already set |
-| [`Summaries`](/code/internal/runner/#func-summaries) | How to read the counts from a tool's summary line |
-| [`FormatSummary`](/code/internal/runner/#func-formatsummary) | How to print those counts |
-
-`Summaries` removes colour codes first, picks a parser by subcommand (`summaryParser`), and reads the
-last matching line as `N word` pairs (`lastMatch`). A line it can't read fully gives no summary rather
-than a partial one. The rest of the file is small: `newRunID` and `buildID` fill in two record
-fields, `startError` marks a command that never started, and `program` and `subcommand` read a
-command line.
-
-**To teach `bh` a new tool,** add it here, and add its safe flags to the `tools` table in
-`internal/report/report.go`.
+- [`PassCodes`](/code/internal/runner/#func-passcodes) gives the exit codes that aren't failures, with
+  the word to show for each.
+- [`AutomationEnv`](/code/internal/runner/#func-automationenv) gives the variables to add in CI, leaving
+  out any that are already set.
+- `newRunID` and `buildID` fill in two record fields, and `startError` marks a command that never
+  started.
 
 ### Tests
 
 `internal/runner/runner_test.go` runs steps with real shell commands; `internal/runner/tools_test.go`
-checks each tool rule against sample output.
+checks the exit codes, the CI variables and the record fields.
 
 ## tasks/run
 

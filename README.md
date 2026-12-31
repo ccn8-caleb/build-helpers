@@ -267,6 +267,7 @@ internal/ci/       GitLab CI/CD and GitHub Actions detection (branch, commit, pi
 internal/steps/    a line per directory for multi-directory commands, full output on failure
 internal/runner/   running commands as timed, recorded steps
 internal/report/   the JSON run reports
+internal/tools/    what bh knows about particular tools: safe flags, exit codes, summary lines
 internal/clitest/  fake command-line tools, for testing commands
 internal/version/  the version, and the build read from Go's build info
 internal/workload/ shared by the deploy targets: which container to update, and the wait loop
