@@ -133,8 +133,8 @@ what tests call with a fake one. They differ in how a canary is scaled up, and i
 
 `k8s.go` also gets access to the cluster. `kubeClient` uses the kubeconfig context if there is one. If
 not, it fetches the AKS or EKS credentials into a temporary directory, which `close` deletes.
-`managedCluster` describes that AKS or EKS cluster. Deploy passes the ECR registry's region as the
-default for EKS. Cleanup doesn't, so there the region comes from `--region` or the `aws` CLI's settings.
+`managedCluster` describes that AKS or EKS cluster. For EKS the region is `--region`, or else the ECR
+registry's. Cleanup can run without a registry, and then it's the `aws` CLI's own.
 
 ### Tests
 

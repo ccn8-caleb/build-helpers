@@ -181,11 +181,13 @@ func TestCleanup(t *testing.T) {
 	t.Run("ecs", func(t *testing.T) {
 		env := clitest.New(t)
 		env.Set("HOST_PROVIDER", "aws")
+		env.Set("DOCKER_REGISTRY_URI", ecr)
 		env.On("aws", clitest.Reply{Once: true, Stdout: services(`{"status":"PRIMARY","taskDefinition":"`+tdV1+`","desiredCount":1,"runningCount":1}`, 1)}, "describe-services")
 		env.On("aws", clitest.Reply{Stdout: services(`{"status":"PRIMARY","taskDefinition":"`+tdV1+`"}`, 0)}, "describe-services")
 		env.On("aws", clitest.Reply{Stdout: "{}"}, "update-service")
 		env.Expect(env.Run(Command(), "release", "cleanup", "-c", "staging", "-s", "api-pre"), 0)
 		env.MustCall("aws", "update-service --cluster staging --service api-pre --desired-count 0")
+		env.MustNotCall("aws", "ecs", "--region") // ECS keeps the aws CLI's region, as for deploy
 	})
 	t.Run("aca from the registry", func(t *testing.T) {
 		env := clitest.New(t)
@@ -205,6 +207,39 @@ func TestCleanup(t *testing.T) {
 		env.Expect(env.Run(Command(), "release", "cleanup", "--context", "staging", "-s", "api"), 0)
 		env.MustCall("kubectl", "scale deployment api --replicas 0 --context staging")
 	})
+	// EKS is in the registry's region unless --region says otherwise, as for
+	// deploy.
+	for _, tt := range []struct {
+		name, registry, provider string
+		args                     []string
+		want                     string // the end of the credentials command
+	}{
+		{name: "eks", registry: ecr, want: " --region us-east-1"},
+		{name: "eks with the provider set", registry: ecr, provider: "aws", want: " --region us-east-1"},
+		{name: "eks with --region", registry: ecr, args: []string{"--region", "eu-west-1"}, want: " --region eu-west-1"},
+		{name: "eks without a registry", provider: "aws"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := clitest.New(t)
+			env.Set("DEPLOY_TARGET", "k8s")
+			if tt.registry != "" {
+				env.Set("DOCKER_REGISTRY_URI", tt.registry)
+			}
+			if tt.provider != "" {
+				env.Set("HOST_PROVIDER", tt.provider)
+			}
+			env.On("aws", clitest.Reply{Script: `printf 'apiVersion: v1\n' > "$6"`}, "eks update-kubeconfig --name eks1")
+			env.On("kubectl", clitest.Reply{Once: true, Stdout: k8sBefore}, "get deployment api")
+			env.On("kubectl", clitest.Reply{Stdout: `{"metadata":{"name":"api","generation":2},"spec":{"replicas":0},"status":{"observedGeneration":2}}`}, "get deployment api")
+			env.On("kubectl", clitest.Reply{}, "scale")
+			env.Expect(env.Run(Command(), append([]string{"release", "cleanup", "-c", "eks1", "-s", "api"}, tt.args...)...), 0)
+			creds := strings.Join(env.MustCall("aws", "eks update-kubeconfig").Args, " ")
+			if _, region, _ := strings.Cut(creds, " --region "); (tt.want == "" && region != "") || !strings.HasSuffix(creds, tt.want) {
+				t.Errorf("aws %s, want it to end in %q", creds, tt.want)
+			}
+			env.MustCall("kubectl", "scale deployment api --replicas 0")
+		})
+	}
 	t.Run("fails", func(t *testing.T) {
 		env := clitest.New(t)
 		env.On("aws", clitest.Reply{Exit: 255})
