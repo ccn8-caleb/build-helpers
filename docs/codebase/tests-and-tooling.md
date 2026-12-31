@@ -33,11 +33,20 @@ money and are only run by hand. Setup and costs are in
 
 `TestMain` builds `bh` once. `TestAWS` and `TestAzure` then read the environment's Terraform outputs
 (`outputs`, which skips the test if there are none), build and push two images (`buildImages`, `push`),
-and call `scenarios` for each target. Those are five deploys, good and bad, configured only through
-pipeline variables. `notTimedOut` is the important check: a bad deploy has to fail because `bh`
-recognised the problem, not because time ran out.
+and call `scenarios` for each target. Those are four deploys, good and bad, and a cleanup, configured
+only through pipeline variables. Two checks matter most:
 
-`kubeconfig` and `applyManifest` prepare a cluster, and `run` and `with` are helpers.
+- `notTimedOut`: a bad deploy has to fail because `bh` recognised the problem, not because time ran
+  out.
+- `wantCount`: the pre-environment has to be at 1 or 0 according to the cloud or the cluster, whatever
+  `bh` printed. Each `target` has a `count` command that reads it (`deploymentCount` for both
+  clusters).
+
+The cleanup runs while the good canary is still up. After a failed canary there would be nothing left
+for it to scale down.
+
+`kubeconfig` and `applyManifest` prepare a cluster, `otherRegion` picks a region the EKS cluster isn't
+in, and `run` and `with` are helpers.
 
 ### `testenv/e2e/gitops_test.go`
 

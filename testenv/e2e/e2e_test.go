@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -21,11 +22,16 @@ import (
 //
 //  1. canary deploy of a good image to the pre-environment: succeeds
 //  2. stable deploy of the same image to the main service: succeeds
-//  3. canary deploy of an image that was never pushed: fails, and the
+//  3. cleanup of the pre-environment: scales it from 1 to 0
+//  4. canary deploy of an image that was never pushed: fails, and the
 //     pre-environment is scaled back to 0
-//  4. canary deploy of an image whose container exits at once: fails,
-//     with the crash visible in the log where the target can show it
-//  5. cleanup of the pre-environment: succeeds
+//  5. canary deploy of an image whose container exits at once: fails,
+//     with the crash visible in the log where the target can show it, and
+//     the pre-environment is scaled back to 0
+//
+// After each step that scales the pre-environment, the count is read from
+// the cloud or the cluster, not from bh. Cleanup comes before the failing
+// canaries because they leave nothing for it to scale down.
 
 var (
 	bh     string     // the bh binary under test, built in TestMain
@@ -149,6 +155,30 @@ type target struct {
 	env       map[string]string // registry, cluster/group, namespace, ...
 	main, pre string            // CONTAINER_SERVICE of the service and its pre-environment
 	crashSays string            // a string the crash scenario's log must contain; "" to only check the exit code
+	// count is the command that prints how many tasks or replicas a
+	// service is set to run.
+	count func(service string) []string
+}
+
+// wantCount fails the test unless the service is set to run want tasks,
+// asking the cloud or the cluster itself.
+func (tg target) wantCount(t *testing.T, service string, want int) {
+	t.Helper()
+	args := tg.count(service)
+	r := run(t, nil, args[0], args[1:]...)
+	if r.code != 0 {
+		t.Fatalf("reading %s's count failed", service)
+	}
+	if got := strings.TrimSpace(r.stdout); got != strconv.Itoa(want) {
+		t.Errorf("%s is set to run %q, want %d", service, got, want)
+	}
+}
+
+// deploymentCount returns the target.count of a cluster's deployments.
+func deploymentCount(kc string) func(string) []string {
+	return func(name string) []string {
+		return []string{"kubectl", "--kubeconfig", kc, "-n", "bh-e2e", "get", "deployment", name, "-o", "jsonpath={.spec.replicas}"}
+	}
 }
 
 // scenarios runs the five scenarios against a target.
@@ -158,15 +188,30 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 			"CONTAINER_SERVICE": service, "TAG": tag, "DEPLOYMENT_MODE": mode,
 		}), bh, "release", "deploy", "--timeout", "20m")
 	}
+	// scaledBack checks what a failed canary leaves behind.
+	scaledBack := func(t *testing.T, r result) {
+		t.Helper()
+		if !strings.Contains(r.stderr, "canary failed") || strings.Contains(r.stderr, "failed too") {
+			t.Error("bh didn't report scaling the pre-environment back")
+		}
+		tg.wantCount(t, tg.pre, 0)
+	}
 	t.Run("canary_good", func(t *testing.T) {
 		if r := deploy(tg.pre, goodTag, "canary"); r.code != 0 {
 			t.Fatalf("exit %d, want 0", r.code)
 		}
+		tg.wantCount(t, tg.pre, 1)
 	})
 	t.Run("stable_good", func(t *testing.T) {
 		if r := deploy(tg.main, goodTag, "stable"); r.code != 0 {
 			t.Fatalf("exit %d, want 0", r.code)
 		}
+	})
+	t.Run("cleanup", func(t *testing.T) {
+		if r := run(t, with(tg.env, map[string]string{"CONTAINER_SERVICE": tg.pre}), bh, "release", "cleanup", "--timeout", "15m"); r.code != 0 {
+			t.Fatalf("exit %d, want 0", r.code)
+		}
+		tg.wantCount(t, tg.pre, 0)
 	})
 	t.Run("canary_missing_image", func(t *testing.T) {
 		r := deploy(tg.pre, "missing-"+runID, "canary")
@@ -174,9 +219,7 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 			t.Fatalf("exit %d, want 1", r.code)
 		}
 		notTimedOut(t, r)
-		if !strings.Contains(r.stderr, "canary failed") || strings.Contains(r.stderr, "failed too") {
-			t.Error("the pre-environment wasn't scaled back cleanly")
-		}
+		scaledBack(t, r)
 	})
 	t.Run("canary_crash", func(t *testing.T) {
 		r := deploy(tg.pre, "crash-"+runID, "canary")
@@ -187,11 +230,7 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 		if tg.crashSays != "" && !strings.Contains(r.stderr, tg.crashSays) {
 			t.Errorf("the log doesn't show the crash (%q)", tg.crashSays)
 		}
-	})
-	t.Run("cleanup", func(t *testing.T) {
-		if r := run(t, with(tg.env, map[string]string{"CONTAINER_SERVICE": tg.pre}), bh, "release", "cleanup", "--timeout", "15m"); r.code != 0 {
-			t.Fatalf("exit %d, want 0", r.code)
-		}
+		scaledBack(t, r)
 	})
 }
 
@@ -241,6 +280,14 @@ func with(base, extra map[string]string) map[string]string {
 	return m
 }
 
+// otherRegion returns an AWS region that isn't region.
+func otherRegion(region string) string {
+	if region == "us-west-2" {
+		return "us-east-1"
+	}
+	return "us-west-2"
+}
+
 func TestAWS(t *testing.T) {
 	out := outputs(t, "aws")
 	base := map[string]string{
@@ -259,19 +306,28 @@ func TestAWS(t *testing.T) {
 			name: "ecs", env: with(base, map[string]string{"CONTAINER_CLUSTER": out["ecs_cluster"]}),
 			main: out["ecs_service"], pre: out["ecs_pre_service"],
 			crashSays: "exit code 3",
+			count: func(service string) []string {
+				return []string{"aws", "ecs", "describe-services", "--region", out["region"], "--cluster", out["ecs_cluster"],
+					"--services", service, "--query", "services[0].desiredCount", "--output", "text"}
+			},
 		}, tag)
 	})
 	t.Run("eks", func(t *testing.T) {
 		if out["eks_cluster"] == "" {
 			t.Skip("EKS is disabled (enable_eks = false)")
 		}
-		applyManifest(t, kubeconfig(t, "-p", "aws", "--cluster", out["eks_cluster"], "--region", out["region"]))
+		kc := kubeconfig(t, "-p", "aws", "--cluster", out["eks_cluster"], "--region", out["region"])
+		applyManifest(t, kc)
 		scenarios(t, target{
 			name: "eks", env: with(base, map[string]string{
 				"DEPLOY_TARGET": "k8s", "CONTAINER_CLUSTER": out["eks_cluster"], "KUBE_NAMESPACE": "bh-e2e",
+				// Not where the cluster is: deploy and cleanup have to take
+				// its region from the registry.
+				"AWS_REGION": otherRegion(out["region"]),
 			}),
 			main: "bh-e2e-app", pre: "bh-e2e-app-pre",
 			crashSays: "FATAL: bh e2e crash test",
+			count:     deploymentCount(kc),
 		}, tag)
 	})
 	t.Run("eks_gitops", func(t *testing.T) {
@@ -301,13 +357,18 @@ func TestAzure(t *testing.T) {
 		scenarios(t, target{
 			name: "aca", env: base, main: out["aca_app"], pre: out["aca_pre_app"],
 			crashSays: "exit code '3'", // from the revision's system logs
+			count: func(app string) []string {
+				return []string{"az", "containerapp", "show", "-g", out["CONTAINER_GROUP"], "-n", app,
+					"--query", "properties.template.scale.minReplicas", "-o", "tsv"}
+			},
 		}, tag)
 	})
 	t.Run("aks", func(t *testing.T) {
 		if out["aks_cluster"] == "" {
 			t.Skip("AKS is disabled (enable_aks = false)")
 		}
-		applyManifest(t, kubeconfig(t, "-p", "azure", "-g", out["CONTAINER_GROUP"], "--cluster", out["aks_cluster"]))
+		kc := kubeconfig(t, "-p", "azure", "-g", out["CONTAINER_GROUP"], "--cluster", out["aks_cluster"])
+		applyManifest(t, kc)
 		// An Azure registry with a cluster means AKS.
 		scenarios(t, target{
 			name: "aks", env: with(base, map[string]string{
@@ -315,6 +376,7 @@ func TestAzure(t *testing.T) {
 			}),
 			main: "bh-e2e-app", pre: "bh-e2e-app-pre",
 			crashSays: "FATAL: bh e2e crash test",
+			count:     deploymentCount(kc),
 		}, tag)
 	})
 	t.Run("aks_gitops", func(t *testing.T) {
