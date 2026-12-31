@@ -23,7 +23,7 @@ type Registry struct {
 	URI      string // without scheme or trailing slash; images go under it
 	Host     string // the part docker logs in to
 	Provider string // aws, azure, gcp or generic
-	Region   string // AWS only, from the ECR host
+	Region   string // AWS only, from the ECR host; "" for ECR Public, which has no region
 	Name     string // Azure only, the registry name (the first label of <name>.azurecr.io)
 	Public   bool   // AWS only, ECR Public (public.ecr.aws)
 }
@@ -47,7 +47,7 @@ func ParseRegistry(uri, provider string) (Registry, error) {
 	case ecrHost.MatchString(host):
 		r.Provider, r.Region = ProviderAWS, ecrHost.FindStringSubmatch(host)[1]
 	case host == "public.ecr.aws":
-		r.Provider, r.Region, r.Public = ProviderAWS, "us-east-1", true // ECR Public auth lives in us-east-1
+		r.Provider, r.Public = ProviderAWS, true
 	case strings.HasSuffix(host, ".azurecr.io"):
 		r.Provider, r.Name = ProviderAzure, strings.TrimSuffix(host, ".azurecr.io")
 	case strings.HasSuffix(host, "-docker.pkg.dev"), host == "gcr.io", strings.HasSuffix(host, ".gcr.io"):
@@ -100,12 +100,12 @@ func PlanLogin(r Registry, creds Credentials) (LoginPlan, error) {
 	}
 	switch r.Provider {
 	case ProviderAWS:
-		sub := "ecr"
+		sub, region := "ecr", r.Region
 		if r.Public {
-			sub = "ecr-public"
+			sub, region = "ecr-public", "us-east-1" // the only region that hands out its passwords
 		}
 		return LoginPlan{
-			TokenCmd: []string{"aws", sub, "get-login-password", "--region", r.Region},
+			TokenCmd: []string{"aws", sub, "get-login-password", "--region", region},
 			Cmd:      dockerLogin("AWS"),
 		}, nil
 	case ProviderAzure:

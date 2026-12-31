@@ -13,11 +13,12 @@ import (
 // configured through pipeline variables, against fake cloud CLIs.
 
 const (
-	ecr  = "123456789012.dkr.ecr.us-east-1.amazonaws.com"
-	acr  = "myregistry.azurecr.io"
-	tag  = "main__1a2b3c4d-42"
-	tdV1 = "arn:aws:ecs:us-east-1:123456789012:task-definition/api:1"
-	tdV2 = "arn:aws:ecs:us-east-1:123456789012:task-definition/api:2"
+	ecr       = "123456789012.dkr.ecr.us-east-1.amazonaws.com"
+	ecrPublic = "public.ecr.aws/acme"
+	acr       = "myregistry.azurecr.io"
+	tag       = "main__1a2b3c4d-42"
+	tdV1      = "arn:aws:ecs:us-east-1:123456789012:task-definition/api:1"
+	tdV2      = "arn:aws:ecs:us-east-1:123456789012:task-definition/api:2"
 )
 
 // pipeline is a GitHub Actions job on main, run 42.
@@ -164,6 +165,37 @@ func TestDeployAKS(t *testing.T) {
 	}
 }
 
+// The EKS cluster is in the registry's region unless --region says
+// otherwise. ECR Public has no region, so the aws CLI's own is used.
+func TestDeployEKS(t *testing.T) {
+	for _, tt := range []struct {
+		name, registry string
+		args           []string
+		want           string // the region asked for; "" for none
+	}{
+		{name: "private ECR", registry: ecr, want: "us-east-1"},
+		{name: "ECR Public", registry: ecrPublic},
+		{name: "ECR Public with --region", registry: ecrPublic, args: []string{"--region", "eu-west-1"}, want: "eu-west-1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := pipeline(t, tt.registry)
+			env.Set("DEPLOY_TARGET", "k8s")
+			env.Set("CONTAINER_CLUSTER", "eks1")
+			env.On("aws", clitest.Reply{Script: `printf 'apiVersion: v1\n' > "$6"`}, "eks update-kubeconfig --name eks1")
+			env.On("kubectl", clitest.Reply{Once: true, Stdout: k8sBefore}, "get deployment api")
+			env.On("kubectl", clitest.Reply{Stdout: strings.ReplaceAll(k8sAfter, acr, tt.registry)}, "get deployment api")
+			env.On("kubectl", clitest.Reply{}, "set image")
+
+			env.Expect(env.Run(Command(), append([]string{"release", "deploy"}, tt.args...)...), 0)
+			creds := strings.Join(env.MustCall("aws", "eks update-kubeconfig").Args, " ")
+			if _, region, _ := strings.Cut(creds, " --region "); region != tt.want {
+				t.Errorf("aws %s: region %q, want %q", creds, region, tt.want)
+			}
+			env.MustCall("kubectl", "set image deployment/api api="+tt.registry+"/myapp-api:"+tag)
+		})
+	}
+}
+
 func TestDeployAKSCredentialsFail(t *testing.T) {
 	env := pipeline(t, acr)
 	env.Set("CONTAINER_GROUP", "rg")
@@ -218,6 +250,7 @@ func TestCleanup(t *testing.T) {
 		{name: "eks with the provider set", registry: ecr, provider: "aws", want: " --region us-east-1"},
 		{name: "eks with --region", registry: ecr, args: []string{"--region", "eu-west-1"}, want: " --region eu-west-1"},
 		{name: "eks without a registry", provider: "aws"},
+		{name: "eks with ECR Public, which has no region", registry: ecrPublic},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			env := clitest.New(t)

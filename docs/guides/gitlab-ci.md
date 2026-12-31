@@ -189,7 +189,8 @@ name and `KUBE_NAMESPACE` for its namespace. Install `bh@v0.1.6` or later.
 - **AKS:** an Azure registry plus `CONTAINER_CLUSTER` and `CONTAINER_GROUP` means AKS. Sign `az` in
   as in [Deploying to Azure Container Apps](#deploying-to-azure-container-apps). If the cluster uses
   Microsoft Entra ID sign-in, install `kubelogin` in the job image.
-- **EKS:** set `DEPLOY_TARGET: k8s` and `CONTAINER_CLUSTER`. The region comes from the ECR registry.
+- **EKS:** set `DEPLOY_TARGET: k8s` and `CONTAINER_CLUSTER`. The region comes from the
+  private ECR registry. With any other registry, set `AWS_REGION`.
 
 ```yaml
 variables:

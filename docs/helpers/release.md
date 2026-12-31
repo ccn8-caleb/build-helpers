@@ -43,7 +43,8 @@ kubeconfig, which suits runners that already have cluster access. Without one, i
 EKS cluster's credentials (`CONTAINER_CLUSTER`, plus `CONTAINER_GROUP` for AKS) into a temporary
 kubeconfig, used only for this command and deleted afterwards. See
 [AKS and EKS credentials](kubernetes.md#aks-and-eks-credentials). For EKS the region comes from the
-ECR registry unless `--region` is set.
+private ECR registry unless `--region` is set. ECR Public (`public.ecr.aws`) has no region, so with it,
+set `--region` or the `aws` CLI's own region (`AWS_REGION`).
 
 ## Pipeline variables
 
@@ -122,7 +123,7 @@ isn't billed for usage, but a request can still start it, because
 
 `cleanup` doesn't need the registry. It chooses the target as `deploy` does, and takes the cloud from
 `HOST_PROVIDER`, or from `DOCKER_REGISTRY_URI` when that isn't set. An EKS cluster's region comes from
-`--region`, then from the ECR registry in `DOCKER_REGISTRY_URI`, then from the `aws` CLI's
+`--region`, then from a private ECR registry in `DOCKER_REGISTRY_URI`, then from the `aws` CLI's
 configuration.
 
 ## Exit codes

@@ -88,7 +88,7 @@ func (f *targetFlags) register(cmd *cobra.Command) {
 	ecs.AddTargetFlags(cmd, &f.ecs)
 	cmd.Flags().Lookup("service").Usage = "ECS service, container app or Kubernetes deployment name (env CONTAINER_SERVICE)"
 	cmd.Flags().Lookup("cluster").Usage = "ECS, AKS or EKS cluster; with an Azure registry, setting it means AKS (env CONTAINER_CLUSTER)"
-	cmd.Flags().Lookup("region").Usage = "AWS region, for ECS and EKS (default: the aws CLI's configuration; for EKS, the registry's)"
+	cmd.Flags().Lookup("region").Usage = "AWS region, for ECS and EKS (default: the aws CLI's configuration; for EKS, the private ECR registry's)"
 	aca.AddGroupFlag(cmd, &f.group)
 	kubernetes.AddScopeFlags(cmd, &f.kube, false)
 	ecs.AddContainerFlag(cmd, &f.container)
@@ -211,8 +211,9 @@ func cleanupCmd() *cobra.Command {
 			"zero when idle and isn't billed for usage, but requests can still start it, since\n" +
 			"Container Apps can't fully stop an app.\n\n" +
 			"The target is chosen as for deploy. No registry is needed, so set --target\n" +
-			"(DEPLOY_TARGET) or --provider (HOST_PROVIDER) when DOCKER_REGISTRY_URI isn't set. An EKS\n" +
-			"cluster's region then comes from --region or the aws CLI's configuration.",
+			"(DEPLOY_TARGET) or --provider (HOST_PROVIDER) when DOCKER_REGISTRY_URI isn't set. Without a\n" +
+			"private ECR registry, an EKS cluster's region comes from --region or the aws CLI's\n" +
+			"configuration.",
 		Example: "  bh release cleanup\n" +
 			"  bh release cleanup -c myapp-staging -s myapp-api-prestaging",
 		Args:              cli.Args(cobra.NoArgs),
