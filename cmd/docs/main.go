@@ -23,6 +23,8 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/app"
 )
 
+// main parses the flags, then either exports the site and exits, or starts
+// the watcher and serves until it's stopped.
 func main() {
 	addr := flag.String("addr", "localhost:6060", "listen address")
 	dir := flag.String("dir", "docs", "directory of Markdown pages")
@@ -36,6 +38,7 @@ func main() {
 	if _, err := os.Stat(*dir); err != nil {
 		log.Fatalf("docs: %v (run from the repository root, or pass -dir)", err)
 	}
+	clearRunnerEnv()
 	s := newSite(*dir, app.NewRoot())
 
 	if *exportDir != "" {

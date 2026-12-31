@@ -50,6 +50,7 @@ func TagName(in TagInputs) (string, error) {
 	return tag, nil
 }
 
+// validTag is Docker's rule for a tag; see [ValidateTag].
 var validTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 
 // ValidateTag checks Docker's tag rules: up to 128 characters of letters,
@@ -119,6 +120,8 @@ func (f *TagFlags) Resolve(ctx context.Context) (TagInputs, error) {
 	return in, nil
 }
 
+// gitOutput runs git in the current directory and returns its trimmed output.
+// Its error says how to do without git.
 func gitOutput(ctx context.Context, args ...string) (string, error) {
 	out, err := execx.Output(ctx, "", "git", args...)
 	if err != nil {
@@ -127,6 +130,7 @@ func gitOutput(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// first returns the first of vals that isn't empty, or "".
 func first(vals ...string) string {
 	for _, v := range vals {
 		if v != "" {
@@ -136,6 +140,8 @@ func first(vals ...string) string {
 	return ""
 }
 
+// tagNameCmd is `bh docker tag-name`: it prints the tag [TagFlags.Generate]
+// works out.
 func tagNameCmd() *cobra.Command {
 	var f TagFlags
 	cmd := &cobra.Command{

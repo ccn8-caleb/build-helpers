@@ -33,6 +33,8 @@ func DefaultName(image string) string {
 	return name
 }
 
+// lastSegment is the part of an image reference after its last slash, where a
+// tag's colon can't be a registry port's.
 func lastSegment(image string) string {
 	return image[strings.LastIndex(image, "/")+1:]
 }

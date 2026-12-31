@@ -28,6 +28,8 @@ type Registry struct {
 	Public   bool   // AWS only, ECR Public (public.ecr.aws)
 }
 
+// ecrHost matches a private Amazon ECR host (standard, FIPS or China) and
+// captures its region.
 var ecrHost = regexp.MustCompile(`^\d{12}\.dkr\.ecr(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?$`)
 
 // ParseRegistry reads a registry URI and works out its cloud provider from
@@ -67,6 +69,8 @@ func ParseRegistry(uri, provider string) (Registry, error) {
 	return r, nil
 }
 
+// expectedHost describes each cloud's registry hosts, for the error when
+// --provider and the registry disagree.
 var expectedHost = map[string]string{
 	ProviderAWS:   "an Amazon ECR host (<account>.dkr.ecr.<region>.amazonaws.com or public.ecr.aws)",
 	ProviderAzure: "an Azure Container Registry host (<name>.azurecr.io)",

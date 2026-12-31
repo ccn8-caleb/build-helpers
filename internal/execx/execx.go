@@ -17,6 +17,9 @@ var (
 	Stderr io.Writer = os.Stderr
 )
 
+// command prepares a tool's process: it checks the tool is on PATH, logs the
+// command line to [Stderr] as "+ name args", and ties the process to ctx.
+// Every function in this package starts here, so they all behave the same.
 func command(ctx context.Context, dir, name string, args []string) (*exec.Cmd, error) {
 	if _, err := exec.LookPath(name); err != nil {
 		return nil, fmt.Errorf("%s not found on PATH", name)

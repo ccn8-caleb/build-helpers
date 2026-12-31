@@ -38,6 +38,10 @@ func Command() *cobra.Command {
 	)
 }
 
+// rolloutWaitCmd is `bh kubernetes rollout-wait`: one `kubectl rollout
+// status` per resource, all at once. Each one's output is captured with
+// [execx.Combined] and printed as a block under a lock, so parallel rollouts
+// don't mix.
 func rolloutWaitCmd() *cobra.Command {
 	var (
 		namespace, kubeContext string
@@ -124,6 +128,8 @@ func rolloutWaitCmd() *cobra.Command {
 	return cmd
 }
 
+// kubectlScope is the kubectl flags for a namespace and context, leaving out
+// the empty ones.
 func kubectlScope(namespace, kubeContext string) []string {
 	var args []string
 	if namespace != "" {
@@ -154,6 +160,8 @@ func normalizeWorkload(ref string) string {
 	return kind + "/" + name
 }
 
+// indent prefixes every line of s with four spaces, ending with a newline
+// when s isn't empty.
 func indent(s string) string {
 	s = strings.TrimRight(s, "\n")
 	if s == "" {

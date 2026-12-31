@@ -13,6 +13,9 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 )
 
+// jobRunCmd is `bh kubernetes job-run`: [Client.RunJob] within --timeout,
+// with the Job's logs on stdout. RunJob's errors already carry their exit
+// code, so they're returned as they are.
 func jobRunCmd() *cobra.Command {
 	var (
 		scope    Scope

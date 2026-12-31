@@ -1,5 +1,9 @@
 # Architecture
 
+The conventions every part of `bh` follows. For a walk through each file, see
+[Inside the code](../codebase/index.md); to build on the code,
+[Extending and reusing the code](reusing-the-code.md).
+
 ## Layout
 
 ```text
@@ -13,6 +17,7 @@ internal/workload/ rules shared by the deploy targets (which container a deploy 
 internal/ci/       which CI system is running: branch, commit and pipeline number on GitLab or GitHub
 internal/steps/    reporting commands that work through many directories: a line per step, output on failure
 internal/report/   JSON run reports: records of commands run, appended to a file
+internal/clitest/  fake command-line tools, for testing commands
 internal/runner/   running commands as timed, recorded steps: bh run, bh terraform fmt-check, validate-all and test-all
 tasks/run/         bh run: any command, timed and reported
 tasks/report/      bh report: reading reports (summary)
@@ -23,8 +28,9 @@ tasks/docker/      bh docker
 tasks/ecs/         bh ecs
 tasks/aca/         bh aca
 tasks/static/      bh static     (alias web)
+tasks/changelog/   bh changelog
 tasks/release/     bh release: push, deploy and cleanup, built from the groups above
-testenv/           reference environments (Terraform for AWS and Azure) and the real-cloud e2e tests
+testenv/           the real-cloud e2e tests and their scripts (the environments' Terraform is in infra-nexus)
 docs/              hand-written pages for this site
 tools/             repository scripts (coverage.sh: the tests with the coverage floor)
 ```
@@ -48,7 +54,7 @@ it complete.
 
 ## How a command runs
 
-1. `cmd/bh/main.go` builds the command tree with `app.NewRoot(version)` and hands it to
+1. `cmd/bh/main.go` builds the command tree with `app.NewRoot()` and hands it to
    `cli.Execute`, with a context that is cancelled on Ctrl-C or `SIGTERM`.
 2. [Cobra](https://github.com/spf13/cobra) parses the arguments, finds the command, parses its
    flags and validates its positional arguments.

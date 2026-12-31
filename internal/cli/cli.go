@@ -4,7 +4,7 @@
 //	bh <group> <command> [flags] [args]
 //
 // Each task directory under tasks/ exposes a Command() returning a group
-// built with Group(), and cmd/bh/main.go adds the groups to the root.
+// built with Group(), and internal/app adds the groups to the root.
 //
 // Exit codes: 0 success, 1 a task failed or found problems, 2 bad usage.
 package cli
@@ -120,6 +120,10 @@ func Execute(ctx context.Context, root *cobra.Command, stderr io.Writer) int {
 	return exitCode(stderr, cmd.CommandPath(), err)
 }
 
+// exitCode maps a command's error to the process's exit code and prints its
+// message once, after prefix (the command's path). A [UsageError] is 2, an
+// [ExitError] its own code, and any other error 1. An empty message prints
+// nothing: the command has already said what's wrong.
 func exitCode(stderr io.Writer, prefix string, err error) int {
 	var usage *UsageError
 	var exit *ExitError

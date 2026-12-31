@@ -93,6 +93,9 @@ type targetFlags struct {
 	target    string
 }
 
+// register adds the flags of every target. They come from the target groups'
+// own functions, so a flag means the same there and here; the help of the
+// ones several targets share is rewritten to cover them all.
 func (f *targetFlags) register(cmd *cobra.Command) {
 	ecs.AddTargetFlags(cmd, &f.ecs)
 	cmd.Flags().Lookup("service").Usage = "ECS service, container app or Kubernetes deployment name (env CONTAINER_SERVICE)"
@@ -140,6 +143,9 @@ func (f *targetFlags) resolve(provider string) (string, error) {
 	return target, nil
 }
 
+// cluster describes the managed cluster to fetch credentials for.
+// registryRegion is the region to use when --region isn't set, or "" to leave
+// it to the aws CLI.
 func (f *targetFlags) cluster(provider, registryRegion string) kubernetes.Cluster {
 	region := f.ecs.Region
 	if region == "" {
@@ -168,6 +174,8 @@ func (f *targetFlags) kubeClient(ctx context.Context, provider, registryRegion s
 	return kubernetes.NewClient(kubeconfig, f.kube.Context, f.kube.Namespace, log), done, nil
 }
 
+// pushCmd is `bh release push`: `bh docker push` with login on by default and
+// its own help.
 func pushCmd() *cobra.Command {
 	cmd := docker.NewPushCmd(true)
 	cmd.Short = "Log in and push the built image (bh docker push with --login on)"
@@ -181,6 +189,8 @@ func pushCmd() *cobra.Command {
 	return cmd
 }
 
+// deployCmd is `bh release deploy`: work out the image, then the target, then
+// hand over to that target's deploy function, all within --timeout.
 func deployCmd() *cobra.Command {
 	var (
 		img         docker.ImageFlags
@@ -331,6 +341,9 @@ func deployK8s(ctx context.Context, out io.Writer, c *kubernetes.Client, tf targ
 	return nil
 }
 
+// cleanupCmd is `bh release cleanup`: work out the target as deploy does,
+// from the registry's provider when --provider isn't set, and scale its
+// service to 0.
 func cleanupCmd() *cobra.Command {
 	var (
 		tf       targetFlags

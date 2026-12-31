@@ -47,6 +47,10 @@ func prepareFlags(cmd *cobra.Command) error {
 	return nil
 }
 
+// applyFlagEnv sets every flag that has a variable (see [FlagEnv]), wasn't
+// given on the command line, and whose variable isn't empty. It sets it the
+// way Cobra would, so a value that doesn't parse is a usage error naming the
+// variable.
 func applyFlagEnv(cmd *cobra.Command) error {
 	var err error
 	cmd.Flags().VisitAll(func(f *pflag.Flag) {

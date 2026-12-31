@@ -238,6 +238,7 @@ func (e *Env) MustNotCall(tool string, match ...string) {
 	}
 }
 
+// callList is every recorded call, one per line, for failure messages.
 func (e *Env) callList() string {
 	var b strings.Builder
 	for _, c := range e.Calls() {

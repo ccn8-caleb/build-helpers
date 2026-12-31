@@ -34,6 +34,7 @@ type StampResult struct {
 	Precached  int // files in the service worker's precache list
 }
 
+// stampCmd is `bh static stamp`; [Stamp] does the work.
 func stampCmd() *cobra.Command {
 	var opts StampOptions
 	cmd := &cobra.Command{
@@ -69,6 +70,8 @@ func stampCmd() *cobra.Command {
 	return cmd
 }
 
+// completeSiteDir completes SITE_DIR with directories, and BUILD with
+// nothing.
 func completeSiteDir(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 	if len(args) == 0 {
 		return nil, cobra.ShellCompDirectiveFilterDirs
@@ -76,15 +79,31 @@ func completeSiteDir(_ *cobra.Command, args []string, _ string) ([]string, cobra
 	return nil, cobra.ShellCompDirectiveNoFileComp
 }
 
+// What Stamp looks for. The placeholders (BUILD = 'dev', PRECACHE = []) only
+// match an unstamped copy, so stamping the same copy twice fails.
 var (
-	buildRe      = regexp.MustCompile(`^[0-9A-Za-z._-]+$`)
-	pageAssetRe  = regexp.MustCompile(`((?:href|src)=")((?:css|js)/[^"?]+\.(?:css|js))"`)
-	manifestRe   = regexp.MustCompile(`href="(manifest\.webmanifest)"`)
-	importRe     = regexp.MustCompile(`((?:from|import)\s*\(?\s*)(['"])(\.\.?/[^'"?]+\.js)(['"])`)
+	// buildRe is what BUILD may be: safe in a URL and in the files it's
+	// written to.
+	buildRe = regexp.MustCompile(`^[0-9A-Za-z._-]+$`)
+	// pageAssetRe matches a page's href or src of a CSS or JavaScript file
+	// with no query yet.
+	pageAssetRe = regexp.MustCompile(`((?:href|src)=")((?:css|js)/[^"?]+\.(?:css|js))"`)
+	// manifestRe matches a page's link to the web manifest.
+	manifestRe = regexp.MustCompile(`href="(manifest\.webmanifest)"`)
+	// importRe matches a relative ES module import, static, dynamic or
+	// re-exported, with no query yet.
+	importRe = regexp.MustCompile(`((?:from|import)\s*\(?\s*)(['"])(\.\.?/[^'"?]+\.js)(['"])`)
+	// appVersionRe captures the version file's APP_VERSION.
 	appVersionRe = regexp.MustCompile(`(?m)^export const APP_VERSION = ['"]([^'"]+)['"];`)
-	buildLineRe  = regexp.MustCompile(`(?m)^export const BUILD = (['"])dev['"];`)
-	buildDateRe  = regexp.MustCompile(`(?m)^export const BUILD_DATE = (['"])['"];`)
-	charsetRe    = regexp.MustCompile(`(?mi)^([ \t]*)<meta charset="?utf-8"?\s*/?>[ \t]*$`)
+	// buildLineRe and buildDateRe match the version file's two lines to
+	// stamp, still holding their placeholders.
+	buildLineRe = regexp.MustCompile(`(?m)^export const BUILD = (['"])dev['"];`)
+	buildDateRe = regexp.MustCompile(`(?m)^export const BUILD_DATE = (['"])['"];`)
+	// charsetRe matches a page's charset line and captures its indentation:
+	// the app-version meta goes after it.
+	charsetRe = regexp.MustCompile(`(?mi)^([ \t]*)<meta charset="?utf-8"?\s*/?>[ \t]*$`)
+	// swVersionRe and swPrecacheRe match sw.js's two lines to stamp, still
+	// holding their placeholders.
 	swVersionRe  = regexp.MustCompile(`(?m)^const VERSION = (['"])dev['"];`)
 	swPrecacheRe = regexp.MustCompile(`(?m)^const PRECACHE = \[\];`)
 )
@@ -257,6 +276,8 @@ func precacheList(dir string, exclude, exts []string, v string) ([]string, error
 	return files, err
 }
 
+// rewrite replaces a file's contents with what fn returns for them. The file
+// isn't touched when fn fails or changes nothing.
 func rewrite(path string, fn func(string) (string, error)) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -296,6 +317,8 @@ func grep(dir, suffix string, re *regexp.Regexp) ([]string, error) {
 	return hits, err
 }
 
+// countRefs counts how often v appears in the site's HTML, JavaScript, CSS
+// and manifest files.
 func countRefs(dir, v string) (int, error) {
 	n := 0
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -315,6 +338,7 @@ func countRefs(dir, v string) (int, error) {
 	return n, err
 }
 
+// rel is p relative to dir with forward slashes, as a site path.
 func rel(dir, p string) string {
 	r, err := filepath.Rel(dir, p)
 	if err != nil {

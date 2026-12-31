@@ -20,6 +20,8 @@ func kubectlNames(args ...string) []string {
 	return strings.Fields(string(out))
 }
 
+// filterPrefix keeps the items that start with prefix: what the user has
+// typed so far.
 func filterPrefix(items []string, prefix string) []string {
 	var out []string
 	for _, it := range items {

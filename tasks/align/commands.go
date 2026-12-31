@@ -14,6 +14,9 @@ import (
 	"github.com/ccn8-caleb/build-helpers/tasks/github"
 )
 
+// checkCmd is `bh align check`: [LoadPolicy], [selectProjects], [Run], then the
+// report in the chosen format. The report is printed before the command fails,
+// so a pipeline can keep it.
 func checkCmd() *cobra.Command {
 	var (
 		dir, suite, format, api string

@@ -156,6 +156,7 @@ func (r *Report) Markdown(w io.Writer, all bool) {
 	fmt.Fprintf(w, "\n%s\n", r.Totals())
 }
 
+// suiteGroup is a suite's projects, for the reports people read.
 type suiteGroup struct {
 	name     string
 	projects []ProjectReport
@@ -175,6 +176,8 @@ func (r *Report) suites() []suiteGroup {
 	return out
 }
 
+// undeclaredLines says which repositories the policy doesn't mention, or why bh
+// couldn't look for them.
 func (r *Report) undeclaredLines() []string {
 	var out []string
 	if len(r.Undeclared) > 0 {

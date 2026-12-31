@@ -22,9 +22,14 @@ import (
 	"github.com/ccn8-caleb/build-helpers/tasks/github"
 )
 
+// starter holds the files a starter policy is made from.
+//
 //go:embed starter
 var starter embed.FS
 
+// initCmd is `bh align init`: it lists the owner's repositories, unless
+// --blank, and writes a policy that covers them. Existing files are looked for
+// first, before anything is asked of GitHub.
 func initCmd() *cobra.Command {
 	var (
 		owner, dir, branch, api string
@@ -95,6 +100,7 @@ func initCmd() *cobra.Command {
 	return cmd
 }
 
+// ownerName is what --owner may be: a GitHub user or organization name.
 var ownerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 // starterPolicy lists repos as projects, all with the same suite and
@@ -200,6 +206,7 @@ func render(name string, data any) ([]byte, error) {
 	return b.Bytes(), err
 }
 
+// marshal is v as indented JSON, with < and > left readable.
 func marshal(v any) ([]byte, error) {
 	var b bytes.Buffer
 	e := json.NewEncoder(&b)

@@ -183,6 +183,8 @@ type tail struct {
 	max int
 }
 
+// Write adds p, dropping the oldest bytes over max. It never fails, so it
+// can't break the tool's own output next to it.
 func (t *tail) Write(p []byte) (int, error) {
 	t.buf = append(t.buf, p...)
 	if over := len(t.buf) - t.max; over > 0 {
@@ -191,4 +193,5 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// String is what the tail holds.
 func (t *tail) String() string { return string(t.buf) }

@@ -40,6 +40,9 @@ func Run(ctx context.Context, client *github.Client, p *Policy, projects []strin
 	return r
 }
 
+// checkProject checks one project against the rules for its profile. When the
+// repository can't be read, its rules are unchecked, except those the policy
+// turns off.
 func checkProject(ctx context.Context, client *github.Client, p *Policy, repo string) ProjectReport {
 	project := p.Projects[repo]
 	out := ProjectReport{
@@ -110,6 +113,7 @@ func undeclared(ctx context.Context, client *github.Client, p *Policy) ([]string
 	return out, ""
 }
 
+// listedRepository is the part of a repository in GitHub's lists that bh uses.
 type listedRepository struct {
 	Name  string `json:"name"`
 	Owner struct {

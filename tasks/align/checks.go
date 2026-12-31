@@ -73,16 +73,20 @@ func (c *Check) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// kind is the field every check has. Embedding it lets a check's strict decoding
+// accept it.
 type kind struct {
 	Kind string `json:"kind"`
 }
 
+// repositorySetting is the repository-setting check.
 type repositorySetting struct {
 	kind
 	Setting string `json:"setting"`
 	Equals  any    `json:"equals"`
 }
 
+// validate needs both fields.
 func (c *repositorySetting) validate() error {
 	if c.Setting == "" || c.Equals == nil {
 		return errors.New("needs setting and equals")
@@ -90,6 +94,8 @@ func (c *repositorySetting) validate() error {
 	return nil
 }
 
+// run compares the setting. One GitHub left out is an error, not drift: it
+// leaves out what the token may not see.
 func (c *repositorySetting) run(_ context.Context, r *repository, _ Project) ([]string, error) {
 	got, ok := r.settings[c.Setting]
 	if !ok {
@@ -101,6 +107,7 @@ func (c *repositorySetting) run(_ context.Context, r *repository, _ Project) ([]
 	return nil, nil
 }
 
+// branchRules is the branch-rules check.
 type branchRules struct {
 	kind
 	Branch       string   `json:"branch"`
@@ -109,6 +116,8 @@ type branchRules struct {
 	Approvals    int      `json:"approvals"`
 }
 
+// validate needs a branch and at least one rule type. Merge methods are part of
+// the pull_request rule, so they need that one.
 func (c *branchRules) validate() error {
 	if c.Branch == "" || len(c.Require) == 0 {
 		return errors.New("needs branch and require")
@@ -119,6 +128,8 @@ func (c *branchRules) validate() error {
 	return nil
 }
 
+// run compares the branch's rules, put together from every ruleset, with what's
+// required.
 func (c *branchRules) run(ctx context.Context, r *repository, p Project) ([]string, error) {
 	if len(p.RequiredChecks) == 0 {
 		return nil, errors.New("the policy lists no required-checks for this project")
@@ -180,12 +191,14 @@ func without(a, b []string) []string {
 	return out
 }
 
+// fileCheck is the file check.
 type fileCheck struct {
 	kind
 	Path     string   `json:"path"`
 	Contains []string `json:"contains"`
 }
 
+// validate needs a path.
 func (c *fileCheck) validate() error {
 	if c.Path == "" {
 		return errors.New("needs path")
@@ -193,6 +206,7 @@ func (c *fileCheck) validate() error {
 	return nil
 }
 
+// run looks for the file, and only reads it when it has to contain something.
 func (c *fileCheck) run(ctx context.Context, r *repository, _ Project) ([]string, error) {
 	files, err := r.files(ctx)
 	if err != nil {
@@ -217,6 +231,7 @@ func (c *fileCheck) run(ctx context.Context, r *repository, _ Project) ([]string
 	return problems, nil
 }
 
+// workflowsMatch is the workflows-match check.
 type workflowsMatch struct {
 	kind
 	Matches []string `json:"matches"`
@@ -224,6 +239,8 @@ type workflowsMatch struct {
 	patterns []*regexp.Regexp
 }
 
+// validate needs an expression, and compiles them all, so a bad one is an error
+// in the policy.
 func (c *workflowsMatch) validate() error {
 	if len(c.Matches) == 0 {
 		return errors.New("needs matches")
@@ -238,6 +255,7 @@ func (c *workflowsMatch) validate() error {
 	return nil
 }
 
+// run looks for each expression in the text values of every workflow.
 func (c *workflowsMatch) run(ctx context.Context, r *repository, _ Project) ([]string, error) {
 	flows, err := r.workflows(ctx)
 	if err != nil {
@@ -260,10 +278,14 @@ func (c *workflowsMatch) run(ctx context.Context, r *repository, _ Project) ([]s
 	return problems, nil
 }
 
+// workflowPermissions is the workflow-permissions check.
 type workflowPermissions struct{ kind }
 
+// validate accepts everything: the check has no fields.
 func (c *workflowPermissions) validate() error { return nil }
 
+// run looks at each workflow's top-level permissions, and at its jobs' when
+// there are none.
 func (c *workflowPermissions) run(ctx context.Context, r *repository, _ Project) ([]string, error) {
 	flows, err := r.workflows(ctx)
 	if err != nil {
@@ -293,6 +315,8 @@ func (c *workflowPermissions) run(ctx context.Context, r *repository, _ Project)
 	return problems, nil
 }
 
+// everyJobHasPermissions reports whether the workflow has jobs and each sets its
+// own permissions.
 func everyJobHasPermissions(f workflow) bool {
 	jobs, _ := f.content["jobs"].(map[string]any)
 	for _, j := range jobs {
@@ -303,12 +327,14 @@ func everyJobHasPermissions(f workflow) bool {
 	return len(jobs) > 0
 }
 
+// workflowVersion is the workflow-version check.
 type workflowVersion struct {
 	kind
 	Env string `json:"env"`
 	Min string `json:"min"`
 }
 
+// validate needs the variable's name and a version to compare with.
 func (c *workflowVersion) validate() error {
 	if c.Env == "" || !semver.IsValid(c.Min) {
 		return errors.New("needs env, and min as a version like v0.2.0")
@@ -316,6 +342,7 @@ func (c *workflowVersion) validate() error {
 	return nil
 }
 
+// run finds the variable in every env block, at any level of a workflow.
 func (c *workflowVersion) run(ctx context.Context, r *repository, _ Project) ([]string, error) {
 	flows, err := r.workflows(ctx)
 	if err != nil {

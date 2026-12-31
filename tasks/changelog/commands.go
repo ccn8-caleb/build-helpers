@@ -16,6 +16,8 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/execx"
 )
 
+// checkCmd is `bh changelog check`: it parses every change file, and with
+// --base also requires the commits since that ref to add or change one.
 func checkCmd() *cobra.Command {
 	var base, dir string
 	cmd := &cobra.Command{
@@ -94,6 +96,7 @@ type releaseOptions struct {
 	minor, allowEmpty                 bool
 }
 
+// releaseCmd is `bh changelog release`; [release] does the work.
 func releaseCmd() *cobra.Command {
 	var (
 		fs files
@@ -257,6 +260,10 @@ func isReleased(ctx context.Context, versionFile, version, ref string) (bool, er
 	return theirs == version, nil
 }
 
+// tagCmd is `bh changelog tag`: [planTag] looks the version's tag up on
+// origin, the command decides from that (already done, already released
+// elsewhere, or new), and [createTag] makes and pushes a new one unless
+// --check stops it first.
 func tagCmd() *cobra.Command {
 	var (
 		fs    files

@@ -15,6 +15,9 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 )
 
+// coverageCmd is `bh terraform coverage`: [MeasureCoverage] in every
+// directory [ModuleDirs] finds under the roots, then [ReportCoverage]. Any
+// gap fails it.
 func coverageCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "coverage [ROOT...]",

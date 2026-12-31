@@ -24,7 +24,7 @@ Leave it running while you work: open pages reload by themselves when anything c
 
 | Content | Comes from | Updates when |
 | --- | --- | --- |
-| Guides and "how it works" pages | Markdown files in `docs/` | On save: files are re-read on every request |
+| Guides, "how it works" and "inside the code" pages | Markdown files in `docs/` | On save: files are re-read on every request |
 | [Command reference](/reference/bh/) | The live Cobra command tree (`internal/app`) | When Go code or the layout changes: the server rebuilds and restarts itself |
 | [Code reference](/code/) | The Go packages' source and doc comments (`go/doc`) | The same way. See [Code reference](code-reference.md) |
 

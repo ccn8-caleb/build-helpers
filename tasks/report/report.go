@@ -25,6 +25,8 @@ func Command() *cobra.Command {
 	)
 }
 
+// summaryCmd is `bh report summary`: read the report, then print it with
+// [Text] or [Markdown].
 func summaryCmd() *cobra.Command {
 	var format string
 	cmd := &cobra.Command{
@@ -222,6 +224,7 @@ func details(r records.Record) string {
 	return strings.Join(parts, "; ")
 }
 
+// duration is a record's duration as bh's status lines print it.
 func duration(r records.Record) string {
 	return steps.FormatDuration(time.Duration(r.DurationMS) * time.Millisecond)
 }

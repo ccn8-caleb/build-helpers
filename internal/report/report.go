@@ -218,6 +218,8 @@ type tool struct {
 	safe map[string]bool
 }
 
+// terraform describes terraform's command line, and tofu's, which is the
+// same.
 var terraform = tool{
 	longFlags: true, subcommand: true,
 	nested: set("state", "workspace", "providers", "metadata"),
@@ -235,6 +237,7 @@ var tools = map[string]tool{
 	"helm": {safe: set("-n", "--namespace", "--kube-context", "-f", "--values", "--version", "--timeout")},
 }
 
+// set makes a set of words for [tool]'s fields.
 func set(words ...string) map[string]bool {
 	m := map[string]bool{}
 	for _, w := range words {
@@ -260,6 +263,12 @@ type description struct {
 	omitted     int
 }
 
+// describe walks a command line once and sorts each argument into one of
+// three: a word or flag name to record, a safe flag's value to record with
+// it, or something to count as omitted. leading stays true while the
+// arguments are still the command's own words, so it ends at the first
+// argument that isn't plain or that bh can't place. [CommandWords] and [Name]
+// both come from the result, so they can't disagree.
 func describe(argv []string) description {
 	if len(argv) == 0 {
 		return description{}

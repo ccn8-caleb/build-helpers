@@ -3,7 +3,8 @@
 The [code reference](/code/) documents every Go package in the repository, generated from the
 source and its doc comments, the same text `go doc` and your editor's hover show. Use it to look
 up how something works before changing it, or to find the pieces to reuse when extending `bh`.
-For how the packages fit together, start with [Architecture](architecture.md).
+For what each file does and how the parts work together, read
+[Inside the code](../codebase/index.md); for the conventions, [Architecture](architecture.md).
 
 ## What's on a page
 
@@ -11,7 +12,7 @@ Each package under `internal/`, `tasks/`, `cmd/` and `testenv/` gets a page at `
 [`/code/tasks/docker/`](/code/tasks/docker/):
 
 1. The import path and the package comment.
-2. Links to the package's source files.
+2. A table of the package's source files, with what each one declares.
 3. **The exported API:** constants, variables, functions, then types with their methods. Each one
    shows its Go declaration (struct fields with their comments), its doc comment, and a link to the
    exact line of source on GitHub.
@@ -44,14 +45,13 @@ library (`go/parser`, `go/doc`, `go/doc/comment`) every time it builds the site,
 sidebar on its own. In `make docs`, saving a `.go` file rebuilds the server, so an edited comment
 shows on the next reload. The generator is in `cmd/docs/code.go`.
 
-## The rule: document exported code
+## The rule: document every declaration
 
-**Every package under `internal/` and `tasks/` needs a package comment, and every exported
-constant, variable, function, type and method needs a doc comment.** The same goes for library
-packages under `testenv/` (`testenv/e2e`); programs (`package main`, such as `cmd/bh` or
-`testenv/cmd/baoenv`) are exempt.
+**Every package needs a package comment, and every constant, variable, function, type and method a
+doc comment, exported or not.** That includes programs (`package main`, such as `cmd/bh`). Tests are
+exempt.
 
-`go test ./cmd/docs` enforces this (`TestExportedIdentifiersDocumented`), so `make check` and CI
+`go test ./cmd/docs` enforces this (`TestEverythingDocumented`), so `make check` and CI
 fail on a gap and name it:
 
 ```text
@@ -61,8 +61,11 @@ code_test.go:36: tasks/docker: func ParseRegistry has no doc comment
 For constants and variables, a comment on the group (`const ( ... )`) covers all of it, and so does
 a trailing comment on the line.
 
-Unexported code isn't checked, but it's on the page under **Internals**. Comment anything whose
-purpose or constraints aren't obvious from its name, as you would for a reviewer.
+Unexported code is on the page under **Internals**, and it's where most of the logic is. A comment
+that only repeats the name helps nobody: say what the declaration is for, or why it's needed.
+
+A second test, `TestEveryFileInTheWalkthrough`, checks that every file in the repository is described
+under [Inside the code](../codebase/index.md).
 
 ## Writing doc comments
 

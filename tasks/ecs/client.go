@@ -357,6 +357,8 @@ func EventIDs(svc Service) map[string]bool {
 	return seen
 }
 
+// logEvents logs the events that aren't in seen, oldest first (ECS lists the
+// newest first), and adds them to it.
 func (c *Client) logEvents(events []Event, seen map[string]bool) {
 	for i := len(events) - 1; i >= 0; i-- { // oldest first
 		if e := events[i]; !seen[e.ID] {

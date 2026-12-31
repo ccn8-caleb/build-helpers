@@ -55,6 +55,7 @@ func buildID(b version.BuildInfo) string {
 // startError is a command that couldn't be started.
 type startError struct{ err error }
 
+// Error is the message of the error that stopped the command from starting.
 func (e *startError) Error() string { return e.err.Error() }
 
 // program is a command's program name, without its directory.
@@ -140,10 +141,14 @@ func summaryParser(argv []string) func(out string) map[string]int {
 var (
 	// ansi matches terminal colour and style codes: terraform colours its
 	// output unless -no-color is given, CI included.
-	ansi      = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
-	testLine  = regexp.MustCompile(`(?m)^\s*(?:Success|Failure)! (.+?)\.?\s*$`)
-	planLine  = regexp.MustCompile(`(?m)^\s*Plan: (.+?)\.?\s*$`)
+	ansi = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	// testLine is terraform test's summary line, capturing its counts.
+	testLine = regexp.MustCompile(`(?m)^\s*(?:Success|Failure)! (.+?)\.?\s*$`)
+	// planLine is terraform plan's.
+	planLine = regexp.MustCompile(`(?m)^\s*Plan: (.+?)\.?\s*$`)
+	// applyLine is terraform apply's, and destroy's.
 	applyLine = regexp.MustCompile(`(?m)^\s*(?:Apply|Destroy) complete! Resources: (.+?)\.?\s*$`)
+	// countPart is one count of the list: "3 passed" or "1 to add".
 	countPart = regexp.MustCompile(`^(\d+) (?:to )?([a-z]+)$`)
 )
 

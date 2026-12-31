@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -88,6 +89,22 @@ func commandMarkdown(c *cobra.Command) string {
 	return b.String()
 }
 
+// runnerEnv are the GitHub Actions variables bh uses as flag defaults when
+// it builds its command tree (`bh github comment`).
+var runnerEnv = []string{"GITHUB_REF", "GITHUB_REPOSITORY", "GITHUB_API_URL"}
+
+// clearRunnerEnv unsets [runnerEnv]. Call it before building the command
+// tree: the site is exported by a workflow, and the reference would show
+// that run's repository and pull request as every reader's defaults.
+func clearRunnerEnv() {
+	for _, name := range runnerEnv {
+		os.Unsetenv(name)
+	}
+}
+
+// flagRows renders a flag set as Markdown table rows: name with its short
+// form and value placeholder, default, and help. Hidden flags and --help are
+// left out, and so are defaults that say nothing (empty, false, 0).
 func flagRows(fs *pflag.FlagSet) string {
 	var b strings.Builder
 	fs.VisitAll(func(f *pflag.Flag) {

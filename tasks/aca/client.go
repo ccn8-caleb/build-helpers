@@ -259,6 +259,7 @@ func Progress(app App, rev Revision, goal Goal) (State, string) {
 	return Completed, summary
 }
 
+// orUnknown is s, or "unknown" for a state Azure left empty.
 func orUnknown(s string) string {
 	if s == "" {
 		return "unknown"
@@ -386,6 +387,8 @@ func ReplicaProblems(replicas []Replica) []Problem {
 // attempts with Unknown, before ImagePullBackOff or a crash.
 var startingReasons = []string{"ContainerCreating", "PodInitializing", "PullingImage", "Unknown"}
 
+// waitingReason captures the reason in a waiting container's details; see
+// [WaitingReason].
 var waitingReason = regexp.MustCompile(`with reason:\s*([A-Za-z]+)`)
 
 // WaitingReason reads the reason from a waiting container's details

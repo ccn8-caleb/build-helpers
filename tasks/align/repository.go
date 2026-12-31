@@ -32,11 +32,14 @@ type repository struct {
 	flowsRead bool
 }
 
+// workflow is a GitHub Actions workflow file, decoded.
 type workflow struct {
 	name    string
 	content map[string]any
 }
 
+// branchRule is one rule a ruleset puts on a branch. Which parameters are set
+// depends on its type.
 type branchRule struct {
 	Type       string `json:"type"`
 	Parameters struct {
@@ -48,6 +51,8 @@ type branchRule struct {
 	} `json:"parameters"`
 }
 
+// openRepository reads the repository's settings, which also shows whether it
+// exists and the token can see it. The rest is read when a check needs it.
 func openRepository(ctx context.Context, client *github.Client, owner, name, branch string) (*repository, error) {
 	r := &repository{client: client, path: "/repos/" + owner + "/" + name, branch: branch}
 	if err := client.Get(ctx, r.path, &r.settings); err != nil {
@@ -85,6 +90,9 @@ func (r *repository) files(ctx context.Context) ([]string, error) {
 	return r.tree, r.treeErr
 }
 
+// readTree does the reading for [repository.files], in one request for the whole
+// tree. A list GitHub cut short is an error, since a file could be missing from
+// it.
 func (r *repository) readTree(ctx context.Context) ([]string, error) {
 	var tree struct {
 		Truncated bool `json:"truncated"`
@@ -140,6 +148,8 @@ func (r *repository) workflows(ctx context.Context) ([]workflow, error) {
 	return r.flows, r.flowsErr
 }
 
+// readWorkflows does the reading for [repository.workflows]: every YAML file
+// directly in .github/workflows. One that isn't valid YAML is an error.
 func (r *repository) readWorkflows(ctx context.Context) ([]workflow, error) {
 	files, err := r.files(ctx)
 	if err != nil {
@@ -164,6 +174,8 @@ func (r *repository) readWorkflows(ctx context.Context) ([]workflow, error) {
 	return out, nil
 }
 
+// isNotFound reports whether GitHub answered 404, which it also does for what
+// the token isn't allowed to see.
 func isNotFound(err error) bool {
 	var e *github.APIError
 	return errors.As(err, &e) && e.StatusCode == http.StatusNotFound

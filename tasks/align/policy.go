@@ -103,6 +103,9 @@ func (p *Policy) rulesFor(project Project) []Rule {
 	return out
 }
 
+// validate checks what decoding can't: missing values, and references between
+// the parts of the policy. It collects every problem, so one run shows them
+// all. root is the directory rule sources are relative to.
 func (p *Policy) validate(root string) error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
@@ -201,7 +204,10 @@ func checkSource(root, source string) error {
 }
 
 var (
-	heading   = regexp.MustCompile(`^#{1,6}\s+(.+?)\s*#*\s*$`)
+	// heading matches a Markdown heading and captures its text.
+	heading = regexp.MustCompile(`^#{1,6}\s+(.+?)\s*#*\s*$`)
+	// codeFence matches the start or end of a code block, where a # is no
+	// heading.
 	codeFence = regexp.MustCompile("^\\s*(```|~~~)")
 )
 
@@ -237,6 +243,7 @@ func anchors(markdown string) []string {
 	return out
 }
 
+// decodeFile reads a JSON file into v with [decodeStrict]. Errors name the file.
 func decodeFile(path string, v any) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -262,6 +269,8 @@ func decodeStrict(data []byte, v any) error {
 	return nil
 }
 
+// sortedKeys returns m's keys in order, so results and errors come out the same
+// every time.
 func sortedKeys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

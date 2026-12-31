@@ -50,6 +50,8 @@ func (t *target) client(cmd *cobra.Command) *Client {
 	return c
 }
 
+// register adds the flags every command in the group has, each with its
+// pipeline variable and completion.
 func (t *target) register(cmd *cobra.Command) {
 	AddGroupFlag(cmd, &t.group)
 	_ = cmd.MarkFlagRequired("group")
@@ -62,6 +64,8 @@ func (t *target) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&t.failFast, "fail-fast", true, "fail as soon as a replica can't pull its image or keeps crashing")
 }
 
+// deployCmd is `bh aca deploy`: [Client.Deploy] within --timeout. It prints
+// the revision even when the wait fails, since the revision exists by then.
 func deployCmd() *cobra.Command {
 	var (
 		t                target
@@ -110,6 +114,7 @@ func deployCmd() *cobra.Command {
 	return cmd
 }
 
+// scaleCmd is `bh aca scale`: [Client.SetMinReplicas] within --timeout.
 func scaleCmd() *cobra.Command {
 	var (
 		t           target
@@ -152,6 +157,8 @@ func scaleCmd() *cobra.Command {
 	return cmd
 }
 
+// waitCmd is `bh aca wait`: it looks up the app's latest revision and waits
+// for that one to be [Healthy].
 func waitCmd() *cobra.Command {
 	var t target
 	cmd := &cobra.Command{

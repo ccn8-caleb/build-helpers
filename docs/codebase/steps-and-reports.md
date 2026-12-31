@@ -1,0 +1,158 @@
+# Steps, runs and reports
+
+How `bh` shows and records the commands it runs. Three packages build on each other, and two command
+groups use them:
+
+```text
+internal/steps    a status line per step, with the output kept until it's needed
+internal/report   the JSON record of a command
+internal/runner   runs commands as steps, and records them   (uses both)
+
+tasks/run         bh run, built on the runner
+tasks/report      bh report, which reads the records back
+```
+
+The commands' behaviour is in [Running any command](../helpers/run.md) and
+[Reports](../helpers/report.md), and the reasoning in
+[decision 004](../decisions/004-wrap-tools-with-bh-run.md).
+
+## internal/steps
+
+`internal/steps/steps.go` makes work across many directories readable: a line for each step that
+passes, and the whole output of one that fails.
+
+**Modes.** [`ModeFor`](/code/internal/steps/#func-modefor) picks one: `Verbose` streams everything,
+`Quiet` prints lines only, and `GitHub` is `Quiet` with each passing step's output in a collapsed log
+group.
+
+**[`Reporter.Run`](/code/internal/steps/#func-reporter-run)** runs a function as a step. Except in
+`Verbose`, it points `execx.Stdout` and `execx.Stderr` at a buffer while the function runs, then puts
+them back. That's how it captures the output of any tool without the caller passing writers around,
+and why steps must run one at a time. If the error isn't a tool's own exit (the tool is missing, say),
+it's printed too, since the output won't explain it.
+
+**[`Reporter.RunTimed`](/code/internal/steps/#func-reporter-runtimed)** does the same for `bh run`,
+with more to report. In order, it:
+
+1. runs the function and times it, keeping all the output, or the last 64 KiB in `Verbose`
+2. asks `summary` for a short note about the output
+3. decides the status. An exit code listed in `pass` isn't a failure, but gets its own word, such as
+   `changes`
+4. prints the line, with the output after it if the step failed
+
+It returns a [`Result`](/code/internal/steps/#type-result), whose `ExitCode` and `Signal` follow the
+shell's convention: a process ended by signal *n* exits 128 + *n*.
+
+**Helpers:** `FormatDuration` (`4.2s`, `2m05s`), `tailBuffer` (keeps the last bytes written to it),
+[`LastLine`](/code/internal/steps/#func-lastline) (builds a `summary` that finds a tool's own summary
+line) and `indent`.
+
+`internal/steps/steps_test.go` checks the exact output in each mode.
+
+## internal/report
+
+`internal/report/report.go` defines the report file and decides what may go into it.
+
+**The format.** A [`Document`](/code/internal/report/#type-document) is a schema number and a list of
+[`Record`](/code/internal/report/#type-record)s. `CIOf` turns the detected CI system into the record's
+`ci` field. Adding a field is safe; any other change to them needs a new `Schema`.
+
+**Writing.** [`Append`](/code/internal/report/#func-append) reads the file, adds the records, writes a
+temporary file next to it and renames that over the original, so a reader never sees half a report.
+It refuses a file that isn't a report it understands, rather than overwrite it. `Parse` is the
+reading half, shared with `bh report`.
+
+**Keeping secrets out.** A command line can hold a token anywhere, so a record doesn't store the
+command line. [`CommandWords`](/code/internal/report/#func-commandwords) returns only what's known to be
+safe, and counts what it left out. The work is in `describe`, which goes through the arguments once:
+
+| Argument | Recorded |
+| --- | --- |
+| A plain word at the start (`rollout status`) | Yes, until the first argument that isn't one |
+| A flag's name | Yes, if it can only be a name. `-pS3cret` might be `-p` with a password, so it isn't |
+| A flag's value | Only for flags listed as `safe` for that tool, and only if it looks like a path, name or number |
+| Anything else | No, only counted |
+
+What `bh` knows of each tool is a row in the `tools` table. A tool that isn't there gets the
+strictest treatment, so adding one records more, and forgetting one never leaks.
+[`Name`](/code/internal/report/#func-name) uses the same walk to name a step (`terraform plan`).
+
+`internal/report/report_test.go` covers what is and isn't recorded, and the files `Append` refuses.
+
+## internal/runner
+
+### `internal/runner/runner.go`
+
+A [`Runner`](/code/internal/runner/#type-runner) runs the steps of one `bh` command.
+[`Runner.Step`](/code/internal/runner/#func-runner-step) takes one or more commands, such as
+`terraform init` then `terraform test`, and runs them as one status line. It stops at the first that
+doesn't pass, and adds a record for each one that ran.
+
+- Only the **last** command's special exit codes count for the status line, so a failing `init` can't
+  pass for a plan's "changes".
+- If a record can't be written, the step's result still stands. The error is printed after the status
+  line and kept in `ReportErr`, and the calling command fails because of it.
+
+`command` runs one command and fills in its record. The outcome is `ok`, `changes`, `failed`, or
+`error` when it couldn't start (exit code 127, as in a shell). `exec` starts the process: with bh's
+own stdin, so prompts work, with extra variables from `AutomationEnv`, and with a copy of the output
+going to `tail`, which keeps the end of it for the summary.
+
+### `internal/runner/tools.go`
+
+What `bh` knows about particular tools. Only terraform and tofu are here so far:
+
+| Function | What it knows |
+| --- | --- |
+| [`PassCodes`](/code/internal/runner/#func-passcodes) | Exit codes that aren't failures: `plan -detailed-exitcode`'s 2 |
+| [`AutomationEnv`](/code/internal/runner/#func-automationenv) | Variables to set in CI, unless they're already set |
+| [`Summaries`](/code/internal/runner/#func-summaries) | How to read the counts from a tool's summary line |
+| [`FormatSummary`](/code/internal/runner/#func-formatsummary) | How to print those counts |
+
+`Summaries` removes colour codes first, picks a parser by subcommand (`summaryParser`), and reads the
+last matching line as `N word` pairs (`lastMatch`). A line it can't read fully gives no summary rather
+than a partial one. The rest of the file is small: `newRunID` and `buildID` fill in two record
+fields, `startError` marks a command that never started, and `program` and `subcommand` read a
+command line.
+
+**To teach `bh` a new tool,** add it here, and add its safe flags to the `tools` table in
+`internal/report/report.go`.
+
+### Tests
+
+`internal/runner/runner_test.go` runs steps with real shell commands; `internal/runner/tools_test.go`
+checks each tool rule against sample output.
+
+## tasks/run
+
+`tasks/run/run.go` is `bh run`, a thin layer on the runner:
+
+1. `Command` defines the flags. The tool's command must come after `--`, and nothing before it, so
+   `bh`'s flags and the tool's never mix.
+2. `run` picks the directories: the current one, `-C`'s, or every match of `--each` (`matchDirs`).
+   No match is a failure, so a check can't pass by checking nothing.
+3. It runs one step per directory, going on after a failure but not after Ctrl-C.
+4. It works out the exit code. For one directory that's the tool's own. With `--each` it's `1` if any
+   failed, or the tool's "changes" code if some had changes and none failed.
+
+`mode` streams the output on your machine, so prompts work, and prints status lines in CI.
+
+`tasks/run/command_test.go` covers exit codes, signals, `--each` and lost reports.
+
+## tasks/report
+
+`tasks/report/report.go` is `bh report`. `summaryCmd` reads a report from a file, stdin or
+`BH_REPORT`, and prints it with [`Text`](/code/tasks/report/#func-text) or
+[`Markdown`](/code/tasks/report/#func-markdown). Both take records and a writer, so they work without
+the command.
+
+- `Text` measures the columns first, then pads each one.
+- `Markdown` starts with a heading that says whether everything passed, and escapes `|` in cells.
+- Both add a Job column only when the records come from several jobs (`multipleJobs`), and end with
+  the line from [`Totals`](/code/tasks/report/#func-totals).
+- The small functions each format one cell: `details`, `duration`, `outcomeWord`, `outcomeMark`,
+  `code`, `job`, and `commands` for "1 command" or "2 commands".
+
+It exits `0` even when the report has failures: the steps that failed have already failed the job.
+
+`tasks/report/command_test.go` checks both formats and each kind of input.

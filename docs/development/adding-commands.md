@@ -97,9 +97,10 @@ For a new tool, e.g. Helm:
     ```
 
 2. Add `helm.Command()` to `NewRoot` in `internal/app/app.go`.
-3. Add `docs/helpers/helm.md` explaining how its commands work.
+3. Add `docs/helpers/helm.md` explaining how its commands work, and describe the new files on a page
+   in `docs/codebase/`.
 
-That's all. The group appears in `bh --help`, in shell completion and in this site's command
+The group appears in `bh --help`, in shell completion and in this site's command
 reference automatically.
 
 ## Conventions checklist
@@ -131,8 +132,11 @@ The [command reference](/reference/bh/) updates itself from the code, so these a
 manual steps:
 
 - [ ] `Short`, `Long`, `Example` and flag help text are accurate.
-- [ ] Every new package has a package comment and every exported identifier a doc comment; they
-      become the [code reference](code-reference.md). `go test ./cmd/docs` fails on a gap.
+- [ ] Every new package has a package comment and every declaration a doc comment; they become the
+      [code reference](code-reference.md). `go test ./cmd/docs` fails on a gap.
+- [ ] Every new file is described on a page of [Inside the code](../codebase/index.md), and the
+      section of a file you changed still says what it does. `go test ./cmd/docs` fails on a file
+      that no page names.
 - [ ] `docs/helpers/<group>.md` explains how the new or changed command works: its rules, edge
       cases and output.
 - [ ] Guides in `docs/guides/` are updated if a workflow changes.
