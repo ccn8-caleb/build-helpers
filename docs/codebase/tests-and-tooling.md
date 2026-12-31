@@ -52,8 +52,9 @@ in, and `run` and `with` are helpers.
 
 `gitops` installs infra-nexus's GitOps layer on a cluster, then checks it from outside: HTTP must
 redirect, and HTTPS must answer with a value from the cloud's secret store. `mapOutput` and
-`pinnedCluster` prepare the settings and pin the commit, `gatewayAddress` waits for the load balancer,
-and `retryGet` keeps trying while DNS catches up.
+`pinnedCluster` prepare the settings and pin the commit. `waitForFlux` waits for every Kustomization
+the cluster has, so the test doesn't depend on infra-nexus's names for them. `gatewayAddress` waits for
+the load balancer, and `retryGet` keeps trying while DNS catches up.
 
 ### The rest of `testenv`
 

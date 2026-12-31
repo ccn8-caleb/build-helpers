@@ -54,16 +54,18 @@ the way its `kubernetes/README.md` does, at the pinned commit (`eks_gitops`, `ak
 
 1. It installs Flux, creates the `cluster-settings` ConfigMap from the environment's
    `flux_cluster_settings` output, and applies `kubernetes/clusters/<cluster>` with Flux's
-   source pinned to the `NEXUS_REF` commit instead of the newest release. Flux installs Envoy
-   Gateway, cert-manager and external-secrets, then podinfo, and every Kustomization must get
-   Ready within 20 minutes. If one doesn't, the log shows Flux's objects and events.
+   source pinned to the `NEXUS_REF` commit instead of the newest release. Flux installs the
+   platform's modules (Envoy Gateway, cert-manager, external-secrets and what's built on them), then
+   podinfo. The test waits for every Kustomization the cluster has, whatever its name, and all of
+   them must get Ready within 20 minutes. If one doesn't, the log shows Flux's objects and events.
 2. Through the Gateway's load balancer, plain HTTP must answer with a redirect to HTTPS.
 3. Over HTTPS, with the certificate checked against the cluster's private CA, podinfo must answer
    with the message external-secrets read from the cloud's secret store (SSM Parameter Store on
    AWS, Key Vault on Azure).
 
-It skips when infra-nexus at `NEXUS_REF` has no GitOps infrastructure for the cluster, or the
-environment has no `flux_cluster_settings` output. The environments' identities and the secrets'
+It fails when infra-nexus at `NEXUS_REF` has no GitOps configuration for the cluster, or the
+environment has no `flux_cluster_settings` output, so a new pin that moves them can't go unnoticed.
+The environments' identities and the secrets'
 stores come from infra-nexus too, so with the [bootstrap identities](#running-from-github-actions),
 apply the bootstraps again from the new pin before the first run with them.
 
