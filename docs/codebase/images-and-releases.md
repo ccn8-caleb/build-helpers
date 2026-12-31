@@ -16,8 +16,9 @@ Everything about registries, with no side effects:
 
 - [`ParseRegistry`](/code/tasks/docker/#func-parseregistry) turns a URI into a
   [`Registry`](/code/tasks/docker/#type-registry). The host alone shows which cloud it is, along with
-  the ECR region or the Azure registry's name. `--provider` is only a check on that: if it disagrees
-  with the host, that's an error, except `generic`, which asks for a plain username and password.
+  the ECR region or the Azure registry's name. ECR Public has no region, so `Region` is empty for it.
+  `--provider` is only a check on the host: if they disagree, that's an error, except `generic`, which
+  asks for a plain username and password.
 - [`PlanLogin`](/code/tasks/docker/#func-planlogin) returns a
   [`LoginPlan`](/code/tasks/docker/#type-loginplan): the login command and, if it needs a password,
   either the password or the command that prints a short-lived one.
@@ -133,7 +134,7 @@ what tests call with a fake one. They differ in how a canary is scaled up, and i
 
 `k8s.go` also gets access to the cluster. `kubeClient` uses the kubeconfig context if there is one. If
 not, it fetches the AKS or EKS credentials into a temporary directory, which `close` deletes.
-`managedCluster` describes that AKS or EKS cluster. For EKS the region is `--region`, or else the ECR
+`managedCluster` describes that AKS or EKS cluster. For EKS the region is `--region`, or else the private ECR
 registry's. Cleanup can run without a registry, and then it's the `aws` CLI's own.
 
 ### Tests
