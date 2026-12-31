@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "bh align rules.json",
+  "description": "What a policy expects of its projects.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rules"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "source", "profiles", "checks", "fix"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "source": { "type": "string", "pattern": "^[^#]+#.+$", "description": "The heading that explains the rule, as file.md#heading, relative to the directory the policy is in." },
+          "profiles": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "The kinds of project the rule applies to: keys of profiles in projects.json." },
+          "checks": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/check" } },
+          "fix": { "enum": ["auto", "brief", "report"], "description": "Who can fix drift: a tool, someone who fits it to the project, or a person's judgement." }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "check": {
+      "oneOf": [
+        {
+          "description": "A field of the repository in GitHub's API has a value.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "setting", "equals"],
+          "properties": {
+            "kind": { "const": "repository-setting" },
+            "setting": { "type": "string" },
+            "equals": {}
+          }
+        },
+        {
+          "description": "The rulesets on a branch.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "branch", "require"],
+          "properties": {
+            "kind": { "const": "branch-rules" },
+            "branch": { "type": "string" },
+            "require": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+            "merge-methods": { "type": "array", "items": { "enum": ["merge", "squash", "rebase"] } },
+            "approvals": { "type": "integer", "minimum": 0 }
+          }
+        },
+        {
+          "description": "A file exists and contains every string.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path"],
+          "properties": {
+            "kind": { "const": "file" },
+            "path": { "type": "string" },
+            "contains": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        {
+          "description": "Every regular expression matches a value in some workflow.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "matches"],
+          "properties": {
+            "kind": { "const": "workflows-match" },
+            "matches": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+          }
+        },
+        {
+          "description": "Every workflow starts read-only, or sets permissions on every job.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": { "const": "workflow-permissions" }
+          }
+        },
+        {
+          "description": "Workflows pin the same version in an environment variable.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "env", "min"],
+          "properties": {
+            "kind": { "const": "workflow-version" },
+            "env": { "type": "string" },
+            "min": { "type": "string", "pattern": "^v[0-9]" }
+          }
+        }
+      ]
+    }
+  }
+}

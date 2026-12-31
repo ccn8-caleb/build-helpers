@@ -115,6 +115,9 @@ type listedRepository struct {
 	Owner struct {
 		Login string `json:"login"`
 	} `json:"owner"`
+	DefaultBranch string `json:"default_branch"`
+	Archived      bool   `json:"archived"`
+	Fork          bool   `json:"fork"`
 }
 
 // listRepositories lists the repositories of a user or an organization that

@@ -17,6 +17,9 @@ import (
 // Policy is what a set of repositories should look like: the projects it
 // covers and the rules they follow.
 type Policy struct {
+	// SchemaFile is the "$schema" editors read. bh ignores it.
+	SchemaFile string `json:"$schema,omitempty"`
+
 	Owner string `json:"owner"`
 	// Branch is the branch each project's files are read from.
 	Branch   string             `json:"branch"`
@@ -25,7 +28,7 @@ type Policy struct {
 	Projects map[string]Project `json:"projects"`
 	// Excluded names the owner's other repositories, each with the reason
 	// it's left out.
-	Excluded map[string]string `json:"excluded"`
+	Excluded map[string]string `json:"excluded,omitempty"`
 
 	Rules []Rule `json:"-"`
 }
@@ -42,11 +45,11 @@ type Project struct {
 	Name           string   `json:"name"`
 	Suite          string   `json:"suite"`
 	Profile        string   `json:"profile"`
-	VersionFile    string   `json:"version-file"`
-	RequiredChecks []string `json:"required-checks"`
-	GeneratedFrom  string   `json:"generated-from"`
+	VersionFile    string   `json:"version-file,omitempty"`
+	RequiredChecks []string `json:"required-checks,omitempty"`
+	GeneratedFrom  string   `json:"generated-from,omitempty"`
 	// Except turns rules off for this project: rule ID to reason.
-	Except map[string]string `json:"except"`
+	Except map[string]string `json:"except,omitempty"`
 }
 
 // Rule is one thing expected of every project with one of its profiles.
@@ -71,9 +74,7 @@ func LoadPolicy(dir string) (*Policy, error) {
 	if err := decodeFile(filepath.Join(dir, "projects.json"), &p); err != nil {
 		return nil, err
 	}
-	var rules struct {
-		Rules []Rule `json:"rules"`
-	}
+	var rules rulesFile
 	if err := decodeFile(filepath.Join(dir, "rules.json"), &rules); err != nil {
 		return nil, err
 	}
@@ -82,6 +83,12 @@ func LoadPolicy(dir string) (*Policy, error) {
 		return nil, err
 	}
 	return &p, nil
+}
+
+// rulesFile is rules.json.
+type rulesFile struct {
+	SchemaFile string `json:"$schema"`
+	Rules      []Rule `json:"rules"`
 }
 
 // rulesFor returns the rules that apply to a project's profile, including

@@ -47,9 +47,28 @@ settings out of its answer when a token may not see them; a rule about one is th
 couldn't be checked, a repository isn't in the policy, or the policy itself is wrong. `2` for bad
 usage, such as a project or suite the policy doesn't have.
 
+## Start a policy
+
+[`bh align init --owner acme`](/reference/bh/align/init/) writes a policy to start from, to
+`--policy` (default `alignment`):
+
+| File | What's in it |
+| --- | --- |
+| `projects.json` | Every repository of the user or organization, in one suite with one profile, to sort from there. Archived repositories and forks start out excluded |
+| `rules.json` | Three rules: the default branch, a README, and read-only workflow permissions |
+| `README.md` | What each rule means. The rules link to its headings |
+| `projects.schema.json`, `rules.schema.json` | JSON Schemas, so editors complete the fields and flag mistakes |
+
+`--branch` is the branch files are read from, and the default branch expected of every repository;
+left out, it's the one most of them have. `--blank` lists one example repository and doesn't need a
+token. If any of the files exists, nothing is written.
+
+bh checks the policy itself, with or without the schemas. They only help while you edit, and a
+schema can't see a reference to a suite or profile that doesn't exist.
+
 ## The policy
 
-`--policy` (default `alignment`) is a directory with two files. Unknown fields, references to
+`--policy` (default `alignment`) is a directory with two files, and any others you like. Unknown fields, references to
 something that doesn't exist and exceptions without a reason are errors, all reported at once.
 
 **`projects.json`** says which repositories are covered:

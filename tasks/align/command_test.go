@@ -95,7 +95,8 @@ func setup(t *testing.T, repos map[string]fakeRepo, owned ...string) *clitest.En
 				if n == organization {
 					continue
 				}
-				out = append(out, fmt.Sprintf(`{"name": %q, "owner": {"login": "Acme"}}`, n))
+				out = append(out, fmt.Sprintf(`{"name": %q, "owner": {"login": "Acme"}, "default_branch": %q, "archived": %t, "fork": %t}`,
+					n, map[bool]string{true: "main", false: "development"}[n == "blog"], n == "old", n == "forked"))
 			}
 			out = append(out, `{"name": "theirs", "owner": {"login": "someone"}}`)
 			fmt.Fprintf(w, "[%s]", strings.Join(out, ","))
