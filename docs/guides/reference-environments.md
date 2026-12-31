@@ -33,11 +33,16 @@ pipeline variables taken from `terraform output`:
 
 1. A canary deploy of a good image to the pre-environment succeeds.
 2. A stable deploy of the same image to the main service succeeds.
-3. A canary deploy of an image that was never pushed fails (exit `1`), and the pre-environment is
+3. `bh release cleanup` scales the pre-environment from 1 back to 0.
+4. A canary deploy of an image that was never pushed fails (exit `1`), and the pre-environment is
    scaled back to 0.
-4. A canary deploy of an image whose container exits at once fails (exit `1`). On ECS the log shows
-   the container's exit code. On EKS and AKS it shows the container's own last log line.
-5. `bh release cleanup` scales the pre-environment back to 0.
+5. A canary deploy of an image whose container exits at once fails (exit `1`), and the
+   pre-environment is scaled back to 0. On ECS and Container Apps the log shows the container's exit
+   code. On EKS and AKS it shows the container's own last log line.
+
+After steps 1, 3, 4 and 5 the test reads the pre-environment's count with `aws`, `az` or `kubectl`,
+so it doesn't rely on what `bh` says. On EKS, `AWS_REGION` is set to a region the cluster isn't in,
+so `deploy` and `cleanup` have to take the cluster's region from the registry.
 
 The test images are in `testenv/e2e/images/`. Targets you've turned off are skipped, as is a
 whole cloud whose environment isn't up.
