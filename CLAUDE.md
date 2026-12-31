@@ -58,6 +58,8 @@ Every change that adds or alters behaviour updates the docs **in the same change
   value placeholder).
 - `docs/helpers/<group>.md` explains how each command works: rules, edge cases, output, exit codes.
   New group → new page.
+- `docs/get-started.md` is the first lesson. A test runs its commands and compares their output with the
+  page, so a change to what they print changes the page too.
 - `docs/guides/` when a workflow or setup step changes. `docs/index.md` when groups or install
   steps change.
 - `docs/development/` when internals or conventions change.

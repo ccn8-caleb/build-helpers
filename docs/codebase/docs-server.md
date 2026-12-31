@@ -24,7 +24,8 @@ a restart.
 `cmd/docs/site.go` is the core:
 
 - **Setup.** The layout and the assets are compiled into the program. `sectionOrder` and
-  `sectionTitles` set the sidebar's sections, and `newSite` sets up the Markdown converter.
+  `sectionTitles` set the sidebar's sections, `openSections` which of them start unfolded, and
+  `newSite` sets up the Markdown converter.
 - **Serving.** `ServeHTTP` handles the reload token and the assets, and passes the rest to
   `serveContent`, which looks the address up among all the pages.
 - **[`contents`](/code/cmd/docs/#func-site-contents)** lists every page from the three sources. It
@@ -32,7 +33,8 @@ a restart.
 - **`renderHTML`** converts a page and puts it in the layout, for the preview or for the export.
 - **`pages`, `pageURL`, `sectionRank` and `titleOf`** find the Markdown files, and work out each one's
   address, place and title.
-- **`nav`** builds the sidebar.
+- **`nav`** builds the sidebar. The long reference sections are folded, except the one that holds the
+  current page, which `navSection.add` unfolds.
 - **`token`** is a hash of the page files, the server's start time and the build's state. An open page
   asks for it every second, and reloads when it changes.
 - **`mdLinks`** rewrites relative links such as `../helpers/ecs.md`, so the same file works on GitHub
@@ -95,5 +97,11 @@ while the build was running would be missed. `cleanOldBinaries` removes earlier 
 ## Tests
 
 `cmd/docs/site_test.go` opens every page, exports the site and follows every internal link and anchor.
+
+`cmd/docs/lesson_test.go` follows [Get started](../get-started.md) as a reader would. `lessonSteps` takes
+the code blocks from the page, and `TestGetStarted` runs them in one shell with a `bh` built from the
+code, then compares what's printed with what the page shows. The commands in the two pipeline files
+have to pass too. `TestSidebar` checks that the lesson and the guides come first.
+
 `cmd/docs/code_test.go` checks that everything has a doc comment, that every file is described on these
 pages, and that the code pages are complete and in order.

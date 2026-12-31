@@ -35,7 +35,7 @@
 | | |
 | --- | --- |
 | **Version** | The newest tag, in the badge above and the [changelog](CHANGELOG.md) (alpha: commands and flags may still change). Docs at [build-docs.concatn8.com](https://build-docs.concatn8.com) |
-| **Tests** | 247 tests in 25 packages: **90% of statements**, 96% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 90%. [Details](#tests-and-coverage) |
+| **Tests** | 249 tests in 25 packages: **90% of statements**, 96% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 90%. [Details](#tests-and-coverage) |
 | **Real clouds** | `bh release` passes its five scenarios on Amazon ECS, Amazon EKS, Azure Kubernetes Service and Azure Container Apps, in environments the tests create and destroy. [Details](#real-cloud-tests) |
 | **Install** | `go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest` |
 | **Requires** | Go 1.26 or newer to install. Each group calls its tool's own CLI (`terraform`, `kubectl`, `docker`, `aws`, `az`) when you use it |
@@ -57,8 +57,8 @@ with tested commands that give clear output and the same exit codes everywhere: 
 the task ran and found a problem, `2` bad usage. It runs the same in GitLab CI/CD, GitHub Actions
 and on your machine.
 
-The full documentation is at **[build-docs.concatn8.com](https://build-docs.concatn8.com)**: how
-each helper works, guides for GitLab and GitHub, a command reference generated from the code, a
+The full documentation is at **[build-docs.concatn8.com](https://build-docs.concatn8.com)**: a
+first lesson, how each helper works, guides for GitLab and GitHub, a command reference generated from the code, a
 [walk through every file](docs/codebase/index.md), and a code reference of every Go package. The same pages are readable as Markdown in [`docs/`](docs/index.md).
 
 ### Screenshots
@@ -72,6 +72,9 @@ each helper works, guides for GitLab and GitHub, a command reference generated f
 | <img src="docs/readme/phone-gitlab-guide.webp" alt="The Using bh in GitLab CI/CD guide on a phone" width="220"> | <img src="docs/readme/phone-reference-dark.webp" alt="The bh kubernetes deploy reference page on a phone in the dark theme" width="220"> |
 
 ### Getting started
+
+New to `bh`? The [Get started lesson](docs/get-started.md) takes about ten minutes, from installing it to
+a first check in a pipeline, and needs only Go. In short:
 
 1. **Install it** (Go 1.26 or newer). `go install` puts `bh` in `$(go env GOPATH)/bin`, usually
    `~/go/bin`, so make sure that's on your `PATH`:

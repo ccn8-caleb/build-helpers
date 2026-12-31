@@ -70,7 +70,13 @@ To follow future Kanji Nexus style changes, copy the changed tokens or rules int
 - The first `# Heading` is the page's title in the sidebar.
 - Top-level pages come first in the sidebar, then sections (subdirectories) in the order set by
   `sectionOrder` in `cmd/docs/site.go`, with titles from `sectionTitles`. Pages within a section are
-  sorted by file name.
+  sorted by file name. The sections in `openSections` start unfolded; the others unfold when you're on
+  one of their pages.
+- **The lesson,** [Get started](../get-started.md), is run by a test, so its blocks have a fixed form: `sh`
+  for what the reader pastes, then `text` for exactly what it prints. Times may differ. Nothing in it
+  may need a cloud account or a tool other than Go.
+- **The front page** sends readers to a page by what they want to do. When you add a guide, add its
+  row there.
 - **Linking to other pages:** use relative links to the `.md` file, e.g.
   `[Terraform](../helpers/terraform.md#plan-summaries)`. They work on GitHub, and on the site
   they're rewritten to absolute URLs (`/helpers/terraform/#plan-summaries`).
@@ -131,9 +137,11 @@ go run ./cmd/docs -export /tmp/site && python3 -m http.server -d /tmp/site 8000
 
 ## Checks
 
-`go test ./cmd/docs` covers both ways the site is served:
+`go test ./cmd/docs` covers both ways the site is served, and the lesson:
 
 - **Dev server:** every page and reference page renders.
+- **The lesson:** every command on [Get started](../get-started.md) is run, and must print what the page
+  shows.
 - **Static export:** the site is exported and checked the way a static host serves it. Every
   internal link, stylesheet, font and image must be an actual file, with no redirects, and every
   `#anchor` must exist on its target page.
