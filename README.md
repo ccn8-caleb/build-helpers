@@ -13,7 +13,7 @@
 <p align="center">
   <a href="CHANGELOG.md"><img alt="Latest release" src="https://img.shields.io/github/v/tag/ccn8-caleb/build-helpers?sort=semver&label=version&color=84cc16"></a>
   <a href="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml"><img alt="CI" src="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml/badge.svg?branch=master"></a>
-  <a href="#tests-and-coverage"><img alt="Coverage 89%" src="https://img.shields.io/badge/coverage-89%25-22c55e"></a>
+  <a href="#tests-and-coverage"><img alt="Coverage 90%" src="https://img.shields.io/badge/coverage-90%25-22c55e"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-64748b"></a>
 </p>
 
@@ -35,7 +35,7 @@
 | | |
 | --- | --- |
 | **Version** | The newest tag, in the badge above and the [changelog](CHANGELOG.md) (alpha: commands and flags may still change). Docs at [build-docs.concatn8.com](https://build-docs.concatn8.com) |
-| **Tests** | 227 tests in 23 packages: **89% of statements**, 96% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 89%. [Details](#tests-and-coverage) |
+| **Tests** | 247 tests in 25 packages: **90% of statements**, 96% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 90%. [Details](#tests-and-coverage) |
 | **Real clouds** | `bh release` passes its five scenarios on Amazon ECS, Amazon EKS, Azure Kubernetes Service and Azure Container Apps, in environments the tests create and destroy. [Details](#real-cloud-tests) |
 | **Install** | `go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest` |
 | **Requires** | Go 1.26 or newer to install. Each group calls its tool's own CLI (`terraform`, `kubectl`, `docker`, `aws`, `az`) when you use it |
@@ -209,21 +209,20 @@ Coverage on 2026-12-31, in statements:
 | --- | ---: |
 | `internal/app`, `internal/execx`, `internal/workload` | 100% |
 | `internal/steps` | 99% |
-| `internal/runner` | 98% |
-| `tasks/report` | 98% |
-| `tasks/terraform` | 96% |
-| `internal/cli` | 96% |
-| `internal/ci`, `internal/version`, `tasks/run` | 95% |
-| `tasks/docker` | 94% |
-| `tasks/aca`, `tasks/changelog` | 93% |
-| `tasks/kubernetes`, `tasks/github` | 92% |
-| `tasks/release` | 90% |
-| `tasks/static`, `tasks/ecs` | 89% |
-| `internal/report` | 88% |
+| `internal/runner`, `tasks/report` | 98% |
+| `tasks/release` | 97% |
+| `internal/cli`, `tasks/terraform` | 96% |
+| `internal/ci`, `internal/version`, `tasks/align`, `tasks/run` | 95% |
+| `internal/tools`, `tasks/aca`, `tasks/docker` | 94% |
+| `tasks/changelog`, `tasks/kubernetes` | 93% |
+| `tasks/github` | 91% |
+| `tasks/ecs` | 90% |
+| `tasks/static` | 89% |
+| `internal/report` | 87% |
 | `internal/clitest` | 83% |
 | `cmd/docs` | 79% |
 | `testenv/cmd/baoenv` | 56% |
-| **All** | **89%** |
+| **All** | **90%** |
 
 Left without unit tests, on purpose: `cmd/bh` (only `main`), the docs server's watch-and-rebuild
 loop, and `baoenv`'s calls to OpenBao and `az login`. Most of what's left uncovered in the `tasks/`

@@ -58,3 +58,26 @@ func TestFor(t *testing.T) {
 		}
 	}
 }
+
+func TestToolArguments(t *testing.T) {
+	terraform, kubectl := For([]string{"terraform"}), For([]string{"kubectl"})
+	for _, tt := range []struct {
+		name string
+		got  bool
+		want bool
+	}{
+		{"terraform -chdir is a name", terraform.FlagName("-chdir"), true},
+		{"kubectl -pS3cret may hold a value", kubectl.FlagName("-pS3cret"), false},
+		{"kubectl -n is a name", kubectl.FlagName("-n"), true},
+		{"kubectl --namespace is a name", kubectl.FlagName("--namespace"), true},
+		{"terraform plan", terraform.TakesWord(nil), true},
+		{"terraform plan FILE", terraform.TakesWord([]string{"plan"}), false},
+		{"terraform state list", terraform.TakesWord([]string{"state"}), true},
+		{"terraform state show ADDRESS", terraform.TakesWord([]string{"state", "show"}), false},
+		{"kubectl rollout status", kubectl.TakesWord([]string{"rollout"}), true},
+	} {
+		if tt.got != tt.want {
+			t.Errorf("%s: got %v, want %v", tt.name, tt.got, tt.want)
+		}
+	}
+}

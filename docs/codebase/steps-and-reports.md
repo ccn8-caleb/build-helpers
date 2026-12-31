@@ -88,8 +88,8 @@ subcommand's reader. `lastMatch` makes such a reader from a pattern: it takes th
 reads it as `N word` pairs. A line it can't read fully gives no summary rather than a partial one.
 [`FormatSummary`](/code/internal/tools/#func-formatsummary) prints the counts, always in the same order.
 
-`internal/tools/tools_test.go` checks the readers against sample output, and that an unknown tool gets
-nothing.
+`internal/tools/tools_test.go` checks the readers against sample output, the rules for arguments, and
+that an unknown tool gets nothing.
 
 ## internal/report
 

@@ -9,6 +9,8 @@
 
 ### Fixed
 
+- **`bh release deploy --mode canary` on ECS.** If scaling the service up fails, it's now scaled back to
+  0, as on Container Apps and Kubernetes. Before, only a failed deploy did that.
 - **`bh github comment` reference.** The published page showed this repository as the default of
   `--repo`. The default is the repository of the workflow run, from `GITHUB_REPOSITORY`.
 - **`bh run` reports page.** The list of terraform flags whose values are recorded lacked `-backend`,
