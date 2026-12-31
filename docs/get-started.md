@@ -179,6 +179,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
+          cache: false            # there's no Go code of yours to cache
       - run: go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest
       - run: bh run --name "check images" -- bh k8s image-lint k8s/
       - if: always()              # also when the check failed
