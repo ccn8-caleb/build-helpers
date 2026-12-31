@@ -196,7 +196,7 @@ func deployCmd() *cobra.Command {
 
 // cleanupCmd is `bh release cleanup`: work out the target as deploy does,
 // from the registry's provider when --provider isn't set, and scale its
-// service to 0.
+// service to 0. For EKS, the registry also gives the default region.
 func cleanupCmd() *cobra.Command {
 	var (
 		tf       targetFlags
@@ -211,15 +211,20 @@ func cleanupCmd() *cobra.Command {
 			"zero when idle and isn't billed for usage, but requests can still start it, since\n" +
 			"Container Apps can't fully stop an app.\n\n" +
 			"The target is chosen as for deploy. No registry is needed, so set --target\n" +
-			"(DEPLOY_TARGET) or --provider (HOST_PROVIDER) when DOCKER_REGISTRY_URI isn't set.",
+			"(DEPLOY_TARGET) or --provider (HOST_PROVIDER) when DOCKER_REGISTRY_URI isn't set. An EKS\n" +
+			"cluster's region then comes from --region or the aws CLI's configuration.",
 		Example: "  bh release cleanup\n" +
 			"  bh release cleanup -c myapp-staging -s myapp-api-prestaging",
 		Args:              cli.Args(cobra.NoArgs),
 		ValidArgsFunction: cli.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if provider == "" {
-				if uri, ok := cli.LookupEnv("DOCKER_REGISTRY_URI"); ok && uri != "" {
-					if reg, err := docker.ParseRegistry(uri, ""); err == nil {
+			// The registry is optional here, so one that can't be read is
+			// the same as none.
+			registryRegion := ""
+			if uri, ok := cli.LookupEnv("DOCKER_REGISTRY_URI"); ok && uri != "" {
+				if reg, err := docker.ParseRegistry(uri, ""); err == nil {
+					registryRegion = reg.Region
+					if provider == "" {
 						provider = reg.Provider
 					}
 				}
@@ -230,7 +235,7 @@ func cleanupCmd() *cobra.Command {
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), tf.ecs.Timeout)
 			defer cancel()
-			svc, err := target.open(ctx, &tf, provider, "", cmd.ErrOrStderr())
+			svc, err := target.open(ctx, &tf, provider, registryRegion, cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}

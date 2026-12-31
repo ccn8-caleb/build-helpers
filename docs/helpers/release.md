@@ -118,10 +118,12 @@ scales it to 0. On ECS and Kubernetes it waits until the tasks or pods have stop
 replicas to 0 (if it isn't already) and waits until the new revision is provisioned, even if its image
 never started, so cleanup works right after a failed canary. The app scales to zero when idle and
 isn't billed for usage, but a request can still start it, because
-[Container Apps can't fully stop an app](aca.md#scale-an-app). `cleanup` doesn't
-need the registry. It
-works out the target from `DOCKER_REGISTRY_URI` if set, else from `HOST_PROVIDER` or
-`DEPLOY_TARGET`.
+[Container Apps can't fully stop an app](aca.md#scale-an-app).
+
+`cleanup` doesn't need the registry. It chooses the target as `deploy` does, and takes the cloud from
+`HOST_PROVIDER`, or from `DOCKER_REGISTRY_URI` when that isn't set. An EKS cluster's region comes from
+`--region`, then from the ECR registry in `DOCKER_REGISTRY_URI`, then from the `aws` CLI's
+configuration.
 
 ## Exit codes
 
