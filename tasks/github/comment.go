@@ -83,6 +83,25 @@ type Client struct {
 	HTTP  *http.Client
 }
 
+// APIError is an answer from GitHub's API with an error status.
+type APIError struct {
+	Method, Path string
+	StatusCode   int
+	Status       string // such as "404 Not Found"
+	Message      string // the start of the response body
+}
+
+// Error describes the request and GitHub's answer.
+func (e *APIError) Error() string {
+	return fmt.Sprintf("%s %s: %s: %s", e.Method, e.Path, e.Status, e.Message)
+}
+
+// Get requests path (such as /repos/acme/app) and decodes the JSON answer
+// into out. An error status is an [*APIError].
+func (c *Client) Get(ctx context.Context, path string, out any) error {
+	return c.do(ctx, http.MethodGet, path, nil, out)
+}
+
 type issueComment struct {
 	ID      int64  `json:"id"`
 	Body    string `json:"body"`
@@ -160,7 +179,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, bytes.TrimSpace(msg))
+		return &APIError{Method: method, Path: path, StatusCode: resp.StatusCode, Status: resp.Status, Message: string(bytes.TrimSpace(msg))}
 	}
 	if out == nil {
 		return nil

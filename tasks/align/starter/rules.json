@@ -1,0 +1,32 @@
+{
+  "$schema": "./rules.schema.json",
+  "rules": [
+    {
+      "id": "default-branch",
+      "source": {{json (print .Dir "/README.md#default-branch")}},
+      "profiles": ["repository"],
+      "checks": [
+        { "kind": "repository-setting", "setting": "default_branch", "equals": {{json .Branch}} }
+      ],
+      "fix": "auto"
+    },
+    {
+      "id": "readme",
+      "source": {{json (print .Dir "/README.md#readme")}},
+      "profiles": ["repository"],
+      "checks": [
+        { "kind": "file", "path": "README.md" }
+      ],
+      "fix": "brief"
+    },
+    {
+      "id": "workflow-permissions",
+      "source": {{json (print .Dir "/README.md#workflow-permissions")}},
+      "profiles": ["repository"],
+      "checks": [
+        { "kind": "workflow-permissions" }
+      ],
+      "fix": "brief"
+    }
+  ]
+}
