@@ -1,6 +1,7 @@
 package aca
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -192,13 +193,13 @@ func SelectContainer(containers []Container, container, app string) (name, image
 }
 
 // State is where a rollout stands.
-type State int
+type State = workload.State
 
 // Rollout states reported by Progress.
 const (
-	InProgress State = iota
-	Completed
-	Failed
+	InProgress = workload.InProgress
+	Completed  = workload.Completed
+	Failed     = workload.Failed
 )
 
 // Goal is what Wait waits for.
@@ -278,69 +279,45 @@ func orUnknown(s string) string {
 // missing image or a crash loop as soon as the replica retries. A replica
 // list that fails or is empty is no signal either way.
 func (c *Client) Wait(ctx context.Context, group, app, revision string, goal Goal) error {
-	poll := c.Poll
-	if poll <= 0 {
-		poll = 10 * time.Second
-	}
-	last := ""
-	seen := map[string]bool{}
-	fail := func(msg string) error {
-		c.logSystemLogs(group, app, revision)
-		return fmt.Errorf("%s: %s", app, msg)
-	}
-	for {
-		a, err := c.GetApp(ctx, group, app)
-		var rev Revision
-		if err == nil {
-			rev, err = c.GetRevision(ctx, group, app, revision)
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return fail("gave up waiting (" + last + ")")
+	w := workload.Waiter{
+		Name: app, Log: c.Log, Poll: cmp.Or(c.Poll, 10*time.Second),
+		Check: func(ctx context.Context) (State, string, error) {
+			a, err := c.GetApp(ctx, group, app)
+			if err != nil {
+				return Failed, "", err
 			}
-			return err
-		}
-		state, summary := Progress(a, rev, goal)
-		if summary != last {
-			fmt.Fprintf(c.Log, "%s: %s\n", app, summary)
-			last = summary
-		}
-		switch state {
-		case Completed:
-			return nil
-		case Failed:
-			return fail(summary)
-		}
-		if goal != Provisioned {
-			if replicas, err := c.ListReplicas(ctx, group, app, revision); err == nil {
-				for _, p := range ReplicaProblems(replicas) {
-					if key := p.Replica + "/" + p.Container + "/" + p.Reason; !seen[key] {
-						seen[key] = true
-						fmt.Fprintf(c.Log, "  %s\n", p)
-					}
-					if c.FailFast && p.Fatal {
-						return fail(fmt.Sprintf("a replica is in %s (%s)", p.Reason, summary))
-					}
+			rev, err := c.GetRevision(ctx, group, app, revision)
+			if err != nil {
+				return Failed, "", err
+			}
+			state, summary := Progress(a, rev, goal)
+			return state, summary, nil
+		},
+		Explain: func() { c.logSystemLogs(group, app, revision) },
+	}
+	if goal != Provisioned {
+		once := workload.Once{Log: c.Log}
+		w.Watch = func(ctx context.Context) string {
+			replicas, err := c.ListReplicas(ctx, group, app, revision)
+			if err != nil {
+				return ""
+			}
+			for _, p := range ReplicaProblems(replicas) {
+				once.Print(p.Replica+"/"+p.Container+"/"+p.Reason, p)
+				if c.FailFast && p.Fatal {
+					return "a replica is in " + p.Reason
 				}
 			}
-		}
-		select {
-		case <-ctx.Done():
-			return fail("gave up waiting (" + summary + ")")
-		case <-time.After(poll):
+			return ""
 		}
 	}
+	return w.Wait(ctx)
 }
 
-// FatalReasons are container waiting reasons that don't fix themselves:
-// the image can't be pulled (after the platform's own retries), the image
-// name or container config is wrong, or the container keeps exiting. They
-// are the Kubernetes reasons the Kubernetes wait treats as fatal, which is
-// what Container Apps reports underneath.
-var FatalReasons = []string{
-	"ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull",
-	"CreateContainerConfigError", "CreateContainerError", "CrashLoopBackOff",
-}
+// FatalReasons are container waiting reasons that don't fix themselves; see
+// [workload.FatalReasons]. With FailFast, a replica in one of them ends the
+// wait.
+var FatalReasons = workload.FatalReasons
 
 // Problem is a container of a replica that is waiting to start for a
 // reason other than being created.

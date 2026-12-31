@@ -1,6 +1,7 @@
 package kubernetes
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
+	"github.com/ccn8-caleb/build-helpers/internal/workload"
 )
 
 // jobRunCmd is `bh kubernetes job-run`: [Client.RunJob] within --timeout,
@@ -157,7 +159,7 @@ func (c *Client) RunJob(ctx context.Context, file string) (JobResult, error) {
 	name := job.Metadata.Name
 	fmt.Fprintf(c.Log, "job/%s: created\n", name)
 	if err := c.waitJob(ctx, job); err != nil {
-		return JobResult{Name: name}, cli.Failf("job/%s: %v", name, err)
+		return JobResult{Name: name}, cli.Failf("%v", err)
 	}
 	return JobResult{Name: name, Logs: c.succeededLogs(job.Metadata.UID)}, nil
 }
@@ -196,61 +198,35 @@ func SingleJob(data []byte) (Job, error) {
 // same name don't count. Pods that fail or get stuck are logged once each;
 // with FailFast, a stuck one (FatalReasons) ends the wait.
 func (c *Client) waitJob(ctx context.Context, job Job) error {
-	poll := c.Poll
-	if poll <= 0 {
-		poll = 5 * time.Second
-	}
-	name, uid := job.Metadata.Name, job.Metadata.UID
-	last := ""
-	seen := map[string]bool{}
-	fail := func(msg string) error {
-		c.failedLogs(uid)
-		return fmt.Errorf("%s", msg)
-	}
-	for {
-		var j Job
-		if err := c.kubectl(ctx, &j, "get", "job", name); err != nil {
-			if ctx.Err() != nil {
-				return fail("gave up waiting (" + last + ")")
+	name, uid := "job/"+job.Metadata.Name, job.Metadata.UID
+	once := workload.Once{Log: c.Log}
+	return workload.Waiter{
+		Name: name, Log: c.Log, Poll: cmp.Or(c.Poll, 5*time.Second),
+		Check: func(ctx context.Context) (State, string, error) {
+			var j Job
+			if err := c.kubectl(ctx, &j, "get", "job", job.Metadata.Name); err != nil {
+				return Failed, "", fmt.Errorf("%s: %w", name, err)
 			}
-			return err
-		}
-		state, summary := JobProgress(j)
-		if summary != last {
-			fmt.Fprintf(c.Log, "job/%s: %s\n", name, summary)
-			last = summary
-		}
-		switch state {
-		case Completed:
-			return nil
-		case Failed:
-			return fail(summary)
-		}
-		if pods, err := c.jobPods(ctx, uid); err == nil {
+			state, summary := JobProgress(j)
+			return state, summary, nil
+		},
+		Watch: func(ctx context.Context) string {
+			pods, err := c.jobPods(ctx, uid)
+			if err != nil {
+				return ""
+			}
 			for _, p := range pods {
 				if p.Status.Phase == "Failed" {
-					if key := p.Metadata.Name + "/failed"; !seen[key] {
-						seen[key] = true
-						fmt.Fprintf(c.Log, "  pod %s failed%s\n", p.Metadata.Name, exitSummary(p))
-					}
+					once.Print(p.Metadata.Name+"/failed", "pod "+p.Metadata.Name+" failed"+exitSummary(p))
 				}
-				for _, pr := range podProblems(p) {
-					if key := pr.Pod + "/" + pr.Container + "/" + pr.Reason; !seen[key] {
-						seen[key] = true
-						fmt.Fprintf(c.Log, "  %s\n", pr)
-					}
-					if c.FailFast && pr.Fatal {
-						return fail(fmt.Sprintf("a pod is in %s (%s)", pr.Reason, summary))
-					}
+				if reason := c.stuck(&once, podProblems(p), "a pod"); reason != "" {
+					return reason
 				}
 			}
-		}
-		select {
-		case <-ctx.Done():
-			return fail("gave up waiting (" + summary + ")")
-		case <-time.After(poll):
-		}
-	}
+			return ""
+		},
+		Explain: func() { c.failedLogs(uid) },
+	}.Wait(ctx)
 }
 
 // jobPods lists the pods of the Job with this UID.

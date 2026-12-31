@@ -131,9 +131,41 @@ for this version.
 
 ## internal/workload
 
-`internal/workload/workload.go` holds one rule the three deploy targets share:
+What the three deploy targets share, so that they behave the same way everywhere.
+
+### `internal/workload/workload.go`
+
 [`PickContainer`](/code/internal/workload/#func-pickcontainer) chooses which container gets the new
 image. That's the one named by `--container`, or the only one, or the one named like the service.
 Anything else is an error that lists the choices, before anything has changed.
 
-`internal/workload/workload_test.go` has a case for each branch.
+### `internal/workload/wait.go`
+
+A [`Waiter`](/code/internal/workload/#type-waiter) is the wait loop of every deploy, scaling and
+Kubernetes Job. A package fills in what it looks at, and
+[`Wait`](/code/internal/workload/#func-waiter-wait) does the rest:
+
+| Field | What the package provides |
+| --- | --- |
+| `Check` | One look at the rollout: a [`State`](/code/internal/workload/#type-state) (in progress, completed or failed) and a line of text |
+| `Watch` | Optional. Looks for something that will never succeed, such as an image that can't be pulled, and returns the reason to stop now |
+| `Explain` | Optional. Logs why it failed. It needs a timeout of its own, because the wait's context may be the thing that ended |
+
+`Wait` logs the text only when it changes. It ends in one of five ways:
+
+| What happened | Error | Explained |
+| --- | --- | --- |
+| The state is completed | None | No |
+| The state is failed | The text | Yes |
+| `Watch` gave a reason | The reason, with the text | Yes |
+| The context ended | "gave up waiting", with the last text | Yes |
+| `Check` failed while there was still time | That error. It isn't retried | No |
+
+[`Once`](/code/internal/workload/#type-once) prints a line the first time only, for problems that every
+check finds again. [`FatalReasons`](/code/internal/workload/#variables) lists the container states that
+don't fix themselves, for the two targets that run on Kubernetes underneath.
+
+### Tests
+
+`internal/workload/workload_test.go` has a case for each way to pick a container, and
+`internal/workload/wait_test.go` one for each way a wait can end.

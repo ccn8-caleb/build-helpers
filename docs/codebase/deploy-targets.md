@@ -15,7 +15,7 @@ Know one and you know all three:
 | **Client**: runs the CLI, decodes its JSON | [`ecs.Client`](/code/tasks/ecs/#type-client) (`aws`) | [`aca.Client`](/code/tasks/aca/#type-client) (`az`) | [`kubernetes.Client`](/code/tasks/kubernetes/#type-client) (`kubectl`) |
 | **Choose the container** | [`SetImage`](/code/tasks/ecs/#func-setimage) | [`SelectContainer`](/code/tasks/aca/#func-selectcontainer) | Inside `Deploy` |
 | **Judge a rollout** from one snapshot | [`Progress`](/code/tasks/ecs/#func-progress) | [`Progress`](/code/tasks/aca/#func-progress) | [`Progress`](/code/tasks/kubernetes/#func-progress) |
-| **Wait**: poll, log changes, stop | [`Client.Wait`](/code/tasks/ecs/#func-client-wait) | [`Client.Wait`](/code/tasks/aca/#func-client-wait) | [`Client.Wait`](/code/tasks/kubernetes/#func-client-wait) |
+| **Wait**: say what to look at each time round | [`Client.Wait`](/code/tasks/ecs/#func-client-wait) | [`Client.Wait`](/code/tasks/aca/#func-client-wait) | [`Client.Wait`](/code/tasks/kubernetes/#func-client-wait) |
 | **Explain a failure** | `logStoppedTasks` | `logSystemLogs` | `explain` |
 
 Three choices run through all of them:
@@ -27,12 +27,10 @@ Three choices run through all of them:
 - **Explaining never hides the failure.** If the logs can't be read, that's logged, and the original
   error is still the one returned.
 
-`Wait` logs its summary line only when it changes. When the context ends it reports "gave up waiting"
-with the last summary. If the call that reads the rollout fails while there's still time, the wait ends
-with that error; it isn't retried.
-
-Each package has its own `State` type and its own wait loop, since what they look at while waiting
-differs. If you fix something in one loop, check the other two.
+The wait loop itself is shared: each `Wait` fills in a
+[`workload.Waiter`](foundations.md#internalworkloadwaitgo) with what its platform needs, and that polls,
+logs, gives up and explains the same way for all of them. Each package's `State` is the shared one under
+its own name.
 
 ## tasks/ecs
 
@@ -58,13 +56,13 @@ From top to bottom:
 3. **Changing.** `Register` writes the definition to a temporary file, since it can be longer than an
    argument may be. `UpdateService` points the service at it, or sets its count. `RegisterInput`
    removes the fields AWS returns but won't accept, and `SetImage` replaces the image.
-4. **Judging.** `Progress` follows the deployment of one task definition. `Missing` is a state of its
-   own, because "ECS doesn't list it" means *not yet* just after an update and *rolled back* later.
+4. **Judging.** `Progress` follows the deployment of one task definition. `Missing` is a state only
+   ECS has, because "ECS doesn't list it" means *not yet* just after an update and *rolled back* later.
    `ScaleProgress` compares counts, since scaling starts no deployment.
 5. **Waiting.** `Wait` also prints service events. `EventIDs` marks the ones from before the deploy as
    seen, so old events aren't repeated.
 6. **Explaining.** `StoppedTasks` finds the new revision's stopped tasks, and `logStoppedTasks` prints
-   why each one stopped.
+   why each one stopped, within 30 seconds of its own.
 7. **The whole flow.** [`Deploy`](/code/tasks/ecs/#func-client-deploy) describes the service, copies
    its task definition with the new image, registers it, updates the service and waits. `deployCheck`
    remembers whether the deployment has appeared, which settles the two meanings of `Missing`.
@@ -100,7 +98,7 @@ the latest revision first, then waits for that one.
    replica list that can't be read is ignored).
    [`ReplicaProblems`](/code/tasks/aca/#func-replicaproblems) finds the stuck containers. The reason
    is only in a sentence, so `WaitingReason` reads it from there, and a sentence it can't read
-   counts as no signal. `FatalReasons` end the wait; `startingReasons` are normal and not printed.
+   counts as no signal. Those in `FatalReasons` end the wait; `startingReasons` are normal and not printed.
 6. **Explaining.** `logSystemLogs` reads the app's last 100 entries, and
    [`FormatSystemLog`](/code/tasks/aca/#func-formatsystemlog) keeps this revision's and puts each on one
    line, with the help of `oneLine`. A line it can't read is shown as it is, so a change in Azure's
@@ -140,8 +138,9 @@ deployment's name and the timeout.
 4. **Finding problems.** [`PodProblems`](/code/tasks/kubernetes/#func-podproblems) looks only at pods
    running the *new* image, so an old pod that was already crashing doesn't fail the deploy. A reason
    in `FatalReasons` ends the wait when `FailFast` is on.
-5. **Waiting.** `Wait` also keeps the latest problems, which `explain` prints on failure along with the
-   last log lines of the first container that crashed.
+5. **Waiting.** `stuck` logs each new problem, and ends the wait at a fatal one; the Job wait uses it
+   too. `Wait` also keeps the latest problems, which `explain` prints on failure along with the last log
+   lines of the first container that crashed.
 6. **The whole flow.** [`Deploy`](/code/tasks/kubernetes/#func-client-deploy) chooses the container,
    scales first if asked, sets the image, reads the new generation and waits.
    [`Scale`](/code/tasks/kubernetes/#func-client-scale) sets the count and waits.

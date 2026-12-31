@@ -269,7 +269,7 @@ internal/runner/   running commands as timed, recorded steps
 internal/report/   the JSON run reports
 internal/clitest/  fake command-line tools, for testing commands
 internal/version/  the version, and the build read from Go's build info
-internal/workload/ rules shared by the deploy targets (which container to update)
+internal/workload/ shared by the deploy targets: which container to update, and the wait loop
 tasks/<group>/     one package per group: run, report, terraform, github, kubernetes, docker,
                    ecs, aca, release, static, changelog, align
 testenv/           the real-cloud e2e tests and their scripts

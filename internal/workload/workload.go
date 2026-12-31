@@ -1,5 +1,6 @@
-// Package workload holds rules shared by the deploy targets (ECS, Azure
-// Container Apps, Kubernetes), so they behave the same way everywhere.
+// Package workload holds what the deploy targets (ECS, Azure Container Apps,
+// Kubernetes) share, so they behave the same way everywhere: which
+// container a deploy updates ([PickContainer]) and how it waits ([Waiter]).
 package workload
 
 import (

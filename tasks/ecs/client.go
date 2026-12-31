@@ -1,6 +1,7 @@
 package ecs
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -225,17 +226,17 @@ func SetImage(td map[string]any, container, service, image string) (string, erro
 }
 
 // State is where a rollout stands.
-type State int
+type State = workload.State
 
 // Rollout states reported by Progress.
 const (
-	InProgress State = iota
-	Completed
-	Failed
+	InProgress = workload.InProgress
+	Completed  = workload.Completed
+	Failed     = workload.Failed
 	// Missing: the service has no deployment of the task definition. Right
 	// after update-service that can mean ECS hasn't shown it yet; after it
 	// has been seen, that it was rolled back. Deploy tells the two apart.
-	Missing
+	Missing = Failed + 1
 )
 
 // AppearTimeout is how long Deploy waits for ECS to show the deployment it
@@ -311,40 +312,22 @@ func (c *Client) Wait(ctx context.Context, cluster, service, taskDef string, che
 	if seen == nil {
 		seen = map[string]bool{}
 	}
-	poll := c.Poll
-	if poll <= 0 {
-		poll = 10 * time.Second
-	}
-	last := ""
-	for {
-		svc, err := c.DescribeService(ctx, cluster, service)
-		if err != nil {
-			if ctx.Err() != nil {
-				c.logStoppedTasks(context.Background(), cluster, service, taskDef)
-				return fmt.Errorf("%s: gave up waiting (%s)", service, last)
+	return workload.Waiter{
+		Name: service, Log: c.Log, Poll: cmp.Or(c.Poll, 10*time.Second),
+		Check: func(ctx context.Context) (State, string, error) {
+			svc, err := c.DescribeService(ctx, cluster, service)
+			if err != nil {
+				return Failed, "", err
 			}
-			return err
-		}
-		c.logEvents(svc.Events, seen)
-		state, summary := check(svc)
-		if summary != last {
-			fmt.Fprintf(c.Log, "%s: %s\n", service, summary)
-			last = summary
-		}
-		switch state {
-		case Completed:
-			return nil
-		case Failed, Missing:
-			c.logStoppedTasks(ctx, cluster, service, taskDef)
-			return fmt.Errorf("%s: %s", service, summary)
-		}
-		select {
-		case <-ctx.Done():
-			c.logStoppedTasks(context.Background(), cluster, service, taskDef)
-			return fmt.Errorf("%s: gave up waiting (%s)", service, summary)
-		case <-time.After(poll):
-		}
-	}
+			c.logEvents(svc.Events, seen)
+			state, summary := check(svc)
+			if state == Missing {
+				state = Failed
+			}
+			return state, summary, nil
+		},
+		Explain: func() { c.logStoppedTasks(cluster, service, taskDef) },
+	}.Wait(ctx)
 }
 
 // EventIDs returns the IDs of a service's current events, so Wait only
@@ -417,7 +400,9 @@ func (c *Client) StoppedTasks(ctx context.Context, cluster, service, taskDef str
 // logStoppedTasks explains a failed rollout: why its tasks stopped. This
 // is usually the actual error (a crash, a failed health check, an image
 // that can't be pulled). Problems getting it are only logged.
-func (c *Client) logStoppedTasks(ctx context.Context, cluster, service, taskDef string) {
+func (c *Client) logStoppedTasks(cluster, service, taskDef string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	tasks, err := c.StoppedTasks(ctx, cluster, service, taskDef, 5)
 	if err != nil {
 		fmt.Fprintf(c.Log, "(couldn't list stopped tasks: %v)\n", err)

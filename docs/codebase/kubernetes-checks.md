@@ -37,7 +37,8 @@ and returns nothing on any error, so Tab never hangs. `filterPrefix` keeps what 
    whatever `kubectl` does. [`SingleJob`](/code/tasks/kubernetes/#func-singlejob) checks that there's
    exactly one Job in it.
 2. A Job with a fixed name is deleted first, since a Job's spec can't be changed in place.
-3. The Job is created, and `waitJob` polls it.
+3. The Job is created, and `waitJob` waits for it with the
+   [loop the deploys use](foundations.md#internalworkloadwaitgo).
    [`JobProgress`](/code/tasks/kubernetes/#func-jobprogress) judges it by its conditions rather than
    its counts, because a failed pod may still be retried. A pod that can't start (`FatalReasons`)
    ends the wait at once, unless `--fail-fast=false`.
