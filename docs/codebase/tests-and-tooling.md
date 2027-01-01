@@ -66,6 +66,13 @@ app scale out. `idleAndWake` runs at the very end, once the app has had time to 
 `acaShow` and `acaReplicas` read the app with `az`, and `eventually` repeats a check until it's true or its
 time is up.
 
+### `testenv/e2e/local_test.go`
+
+`TestLocal` runs `scenarios` on the kind cluster that `make e2e-local` creates, with the images loaded into
+it instead of pushed. `autoscaler` then installs metrics-server, puts autoscalers on both deployments
+(`testenv/k8s/autoscalers.yaml`), and checks that `bh` and the autoscaler don't undo each other's replica
+counts.
+
 ### `testenv/e2e/gitops_test.go`
 
 `gitops` installs infra-nexus's GitOps layer on a cluster, then checks it from outside: HTTP must
@@ -85,6 +92,7 @@ the hostname, and, once that resolves, for the Let's Encrypt staging certificate
 | `testenv/e2e/images/good/Dockerfile` | An image that works |
 | `testenv/e2e/images/crash/Dockerfile` | An image that prints an error and exits with code 3 |
 | `testenv/k8s/app.yaml` | The deployment and its pre-environment that both clusters run |
+| `testenv/k8s/autoscalers.yaml` | A HorizontalPodAutoscaler for each of them, for the local test |
 | `testenv/delete-load-balancers.sh` | Before an EKS cluster is destroyed: stops Flux, then deletes the Gateways and load balancers, which Terraform doesn't know about and which would block deleting the network |
 | `testenv/delete-task-definitions.sh` | After an ECS environment is destroyed: deletes the task definition revisions `bh` registered |
 | `testenv/.gitignore` | Leaves out Terraform's state and the infra-nexus checkout |
@@ -112,6 +120,7 @@ It isn't part of `bh`, and nobody else needs it to work on this repository.
 | `check` | `vet`, then `cover`: the main CI checks. `test` runs the tests without coverage, and `fmt` formats the code |
 | `docs`, `docs-export` | Preview this site, or export it to `_site/` |
 | `testenv-fetch`, `testenv-check` | Fetch infra-nexus at the commit in `NEXUS_REF`; validate it and compile the real-cloud tests. No cloud account needed |
+| `e2e-local` | The release scenarios and the autoscaler checks on a throwaway kind cluster. Free |
 | `testenv-aws-up`, `e2e-aws-test`, `testenv-aws-down` (and `azure`) | Create an environment, test it, destroy it. **Billed** |
 | `e2e-aws`, `e2e-azure` | All three, destroying the environment even if the tests fail (`testenv-aws-cycle` does the work). With `E2E_SECRETS=openbao`, under [`baoenv`](#testenvcmdbaoenvmaingo). **Billed** |
 

@@ -63,6 +63,23 @@ so `deploy` and `cleanup` have to take the cluster's region from the registry.
 The test images are in `testenv/e2e/images/`. Targets you've turned off are skipped, as is a
 whole cloud whose environment isn't up.
 
+### On a local cluster
+
+`make e2e-local` runs the same five scenarios on a throwaway [kind](https://kind.sigs.k8s.io) cluster. It
+takes about 6 minutes, costs nothing and needs only `docker`, `kind` and `kubectl`, so run it before a
+cloud run when you change anything about Kubernetes deploys. Your own kubeconfig isn't touched, and the
+cluster is deleted afterwards, even if the tests fail.
+
+It also checks `bh release` on deployments with a HorizontalPodAutoscaler, which doesn't depend on a
+cloud:
+
+- a stable deploy keeps the replica count the autoscaler chose;
+- a canary succeeds while the autoscaler raises its count;
+- after a cleanup or a failed canary, the pre-environment stays at 0.
+
+The images are loaded straight into the cluster, so `bh release push`, registries and cluster credentials
+are only tested in the clouds.
+
 ### The GitOps check
 
 On each cluster, after the release scenarios, the test also bootstraps infra-nexus's GitOps layer
