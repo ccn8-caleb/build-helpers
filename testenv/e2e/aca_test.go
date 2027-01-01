@@ -60,11 +60,31 @@ func (tg target) acaShow(t *testing.T, app, query string, out any) {
 	}
 }
 
+// acaLatest is the name of the app's latest revision.
+func (tg target) acaLatest(t *testing.T, app string) (revision string) {
+	t.Helper()
+	tg.acaShow(t, app, "properties.latestRevisionName", &revision)
+	return revision
+}
+
+// acaChange runs an az containerapp command that changes the app.
+func (tg target) acaChange(t *testing.T, app string, args ...string) {
+	t.Helper()
+	args = append([]string{"containerapp"}, append(args, "-g", tg.env["CONTAINER_GROUP"], "-n", app, "-o", "none")...)
+	if r := run(t, nil, "az", args...); r.code != 0 {
+		t.Fatalf("az %s failed", strings.Join(args[:3], " "))
+	}
+}
+
 // acaReplicas counts the replicas of the app's latest revision.
 func (tg target) acaReplicas(t *testing.T, app string) int {
 	t.Helper()
-	var revision string
-	tg.acaShow(t, app, "properties.latestRevisionName", &revision)
+	return tg.revisionReplicas(t, app, tg.acaLatest(t, app))
+}
+
+// revisionReplicas counts the replicas of one revision of the app.
+func (tg target) revisionReplicas(t *testing.T, app, revision string) int {
+	t.Helper()
 	r := run(t, nil, "az", "containerapp", "replica", "list", "-g", tg.env["CONTAINER_GROUP"], "-n", app,
 		"--revision", revision, "--query", "length(@)", "-o", "tsv")
 	n, err := strconv.Atoi(strings.TrimSpace(r.stdout))
@@ -134,19 +154,8 @@ func waitApart(t *testing.T, tg target, image string) {
 // image is one the app can run.
 func pinnedTraffic(t *testing.T, tg target, image string) {
 	t.Run("deploy_pinned_traffic", func(t *testing.T) {
-		group := tg.env["CONTAINER_GROUP"]
-		az := func(args ...string) {
-			t.Helper()
-			args = append([]string{"containerapp"}, append(args, "-g", group, "-n", tg.pre, "-o", "none")...)
-			if r := run(t, nil, "az", args...); r.code != 0 {
-				t.Fatalf("az %s failed", strings.Join(args[:3], " "))
-			}
-		}
-		latest := func() (revision string) {
-			t.Helper()
-			tg.acaShow(t, tg.pre, "properties.latestRevisionName", &revision)
-			return revision
-		}
+		az := func(args ...string) { t.Helper(); tg.acaChange(t, tg.pre, args...) }
+		latest := func() string { t.Helper(); return tg.acaLatest(t, tg.pre) }
 		deploy := func(args ...string) result {
 			return run(t, with(tg.env, map[string]string{"CONTAINER_SERVICE": tg.pre}), bh,
 				append([]string{"aca", "deploy", "-i", image, "--timeout", "10m"}, args...)...)
@@ -179,6 +188,103 @@ func pinnedTraffic(t *testing.T, tg target, image string) {
 		if r := deploy("--wait=false"); r.code != 0 {
 			t.Errorf("with the traffic on the latest revision: exit %d, want 0", r.code)
 		}
+	})
+}
+
+// pinnedApp is the pre-environment as scalePinned leaves it: three active
+// revisions, by name.
+type pinnedApp struct {
+	serving string // has all the traffic, and a minimum of 1
+	idle    string // has no traffic, and a minimum of 1
+	latest  string // what bh aca scale made: no traffic, and a minimum of 0
+}
+
+// scalePinned has bh scale an app to 0 whose traffic is pinned to a revision
+// with a minimum of 1. A revision can't be changed, so the minimum of 0 ends
+// up on a new one only, and bh must fail and name the others. It leaves the
+// app like that for stillRunning. image is one the app can run but doesn't.
+func scalePinned(t *testing.T, tg target, image string) (p pinnedApp) {
+	t.Run("scale_pinned", func(t *testing.T) {
+		bhRun := func(code int, args ...string) result {
+			t.Helper()
+			r := run(t, with(tg.env, map[string]string{"CONTAINER_SERVICE": tg.pre}), bh, append(args, "--timeout", "10m")...)
+			if r.code != code {
+				t.Fatalf("bh %s: exit %d, want %d", strings.Join(args, " "), r.code, code)
+			}
+			return r
+		}
+		minimum := func(revision string) (n int) {
+			t.Helper()
+			r := run(t, nil, "az", "containerapp", "revision", "show", "-g", tg.env["CONTAINER_GROUP"], "-n", tg.pre,
+				"--revision", revision, "--query", "properties.template.scale.minReplicas || `0`", "-o", "tsv")
+			n, err := strconv.Atoi(strings.TrimSpace(r.stdout))
+			if r.code != 0 || err != nil {
+				t.Fatalf("reading the minimum of %s failed: %v", revision, err)
+			}
+			return n
+		}
+		var now pinnedApp
+		bhRun(0, "aca", "scale", "--min-replicas", "1")
+		now.serving = tg.acaLatest(t, tg.pre)
+		tg.acaChange(t, tg.pre, "revision", "set-mode", "--mode", "multiple")
+		tg.acaChange(t, tg.pre, "ingress", "traffic", "set", "--revision-weight", now.serving+"=100")
+		bhRun(0, "aca", "deploy", "-i", image, "--allow-no-traffic")
+		now.idle = tg.acaLatest(t, tg.pre)
+		r := bhRun(1, "aca", "scale", "--min-replicas", "0")
+		for _, want := range []string{now.serving + ": minimum 1, 100% of the traffic", now.idle + ": minimum 1, 0% of the traffic"} {
+			if !strings.Contains(r.stderr, want) {
+				t.Errorf("bh didn't say %q", want)
+			}
+		}
+		now.latest = tg.acaLatest(t, tg.pre)
+		if now.serving == now.idle || now.idle == now.latest {
+			t.Fatalf("want three revisions, got %+v", now)
+		}
+		for revision, want := range map[string]int{now.serving: 1, now.idle: 1, now.latest: 0} {
+			if got := minimum(revision); got != want {
+				t.Errorf("%s has a minimum of %d, want %d", revision, got, want)
+			}
+		}
+		p = now
+	})
+	return p
+}
+
+// stillRunning checks what scaling to 0 left running, once Azure has had
+// time to scale in: the revision with the traffic, and the one without any
+// but with a minimum of 1. Then it runs the commands bh release cleanup
+// prints, after which the cleanup must succeed. It runs after idleAndWake,
+// which waits longer than the cool-down.
+func stillRunning(t *testing.T, tg target, p pinnedApp) {
+	t.Run("aca_pinned_still_runs", func(t *testing.T) {
+		if p.latest == "" {
+			t.Skip("scale_pinned failed")
+		}
+		for revision, want := range map[string]int{p.serving: 1, p.idle: 1, p.latest: 0} {
+			if got := tg.revisionReplicas(t, tg.pre, revision); got != want {
+				t.Errorf("%s has %d replicas, want %d", revision, got, want)
+			}
+		}
+		cleanup := func() result {
+			return run(t, with(tg.env, map[string]string{"DEPLOY_TARGET": "aca", "CONTAINER_SERVICE": tg.pre}), bh, "release", "cleanup", "--timeout", "10m")
+		}
+		r := cleanup()
+		if r.code != 1 {
+			t.Fatalf("cleanup with revisions running: exit %d, want 1", r.code)
+		}
+		commands := 0
+		for _, line := range strings.Split(r.stderr, "\n") {
+			if args := strings.Fields(line); strings.HasPrefix(line, "  az containerapp ") {
+				commands++
+				if r := run(t, nil, "az", append(args[1:], "-o", "none")...); r.code != 0 {
+					t.Fatalf("the command bh printed failed: %s", line)
+				}
+			}
+		}
+		if commands != 3 {
+			t.Errorf("bh printed %d commands, want 3: one moves the traffic, two stop a revision", commands)
+		}
+		eventually(t, 2*time.Minute, "a cleanup that succeeds", func() bool { return cleanup().code == 0 })
 	})
 }
 

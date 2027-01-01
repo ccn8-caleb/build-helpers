@@ -22,7 +22,8 @@ type fakeAZ struct {
 	app        App
 	revisions  []Revision
 	calls      [][]string
-	newRev     string // latestRevisionName after an update
+	active     []Revision // what revision list returns
+	newRev     string     // latestRevisionName after an update
 	logs       string
 	replicas   []string // each replica list's JSON in turn (repeating the last); none means []
 	replicaErr error
@@ -106,6 +107,8 @@ func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
 			f.app.Properties.LatestReadyRevisionName = r.Name
 		}
 		return json.Marshal(r)
+	case args[1] == "revision" && args[2] == "list":
+		return json.Marshal(f.active)
 	case args[1] == "logs":
 		return []byte(f.logs), nil
 	case args[1] == "replica" && args[2] == "list":
@@ -909,5 +912,102 @@ func TestDeployFirstReadFails(t *testing.T) {
 	_, err := c.Deploy(context.Background(), "rg", "nope", "", "reg/api:new", nil, true)
 	if err == nil || !strings.Contains(err.Error(), "az containerapp show: exit status 1") || log.Len() != 0 {
 		t.Errorf("err = %v, log:\n%s", err, log.String())
+	}
+}
+
+// activeRevision is a revision as revision list returns it, from a real app
+// whose traffic was pinned.
+func activeRevision(name string, minimum, traffic int) Revision {
+	r := rev(name, "Provisioned", "Running", "Healthy", minimum)
+	r.Properties.Active, r.Properties.TrafficWeight = true, traffic
+	r.Properties.Template.Scale.MinReplicas = &minimum
+	return r
+}
+
+// On real Container Apps (2027-01-01), scaling a pinned app to 0 left the
+// revision with the traffic running, and one without any but with a minimum
+// of 1. Only the new revision got the 0.
+func TestSetMinReplicasOthersRunning(t *testing.T) {
+	const move = "az containerapp ingress traffic set --name myapp-api --resource-group rg --revision-weight latest=100"
+	const stop = "az containerapp revision deactivate --name myapp-api --resource-group rg --revision "
+	unset := activeRevision("myapp-api--unset", 0, 0)
+	unset.Properties.Template.Scale.MinReplicas = nil
+	inactive := activeRevision("myapp-api--inactive", 1, 0)
+	inactive.Properties.Active = false
+	latest := activeRevision("myapp-api--rev3", 0, 0)
+	for _, tt := range []struct {
+		name    string
+		before  int // the minimum before
+		others  []Revision
+		want    []string // in the error; none means no error
+		without string
+	}{
+		{"pinned", 1, []Revision{activeRevision("myapp-api--rev1", 1, 100), activeRevision("myapp-api--rev2", 2, 0)},
+			[]string{"myapp-api--rev1: minimum 1, 100% of the traffic", "myapp-api--rev2: minimum 2, 0% of the traffic",
+				move, stop + "myapp-api--rev1", stop + "myapp-api--rev2"}, "myapp-api--rev3"},
+		{"already 0", 0, []Revision{activeRevision("myapp-api--rev1", 1, 100)}, []string{"myapp-api--rev1: minimum 1"}, "myapp-api--rev3"},
+		{"no traffic to move", 1, []Revision{activeRevision("myapp-api--rev2", 1, 0)}, []string{stop + "myapp-api--rev2"}, "ingress traffic"},
+		{"the others are idle", 1, []Revision{activeRevision("myapp-api--rev1", 0, 100), unset, inactive}, nil, ""},
+	} {
+		for _, wait := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, wait %v", tt.name, wait), func(t *testing.T) {
+				f := &fakeAZ{
+					app: withTraffic(t, app(Container{"web", "a"}), "Multiple", pinnedTraffic), newRev: "myapp-api--rev3",
+					active: append([]Revision{latest}, tt.others...), revisions: []Revision{latest},
+				}
+				f.app.Properties.Template.Scale.MinReplicas = &tt.before
+				if tt.before == 0 {
+					f.app.Properties.LatestRevisionName = "myapp-api--rev3"
+				}
+				var log bytes.Buffer
+				err := f.client(&log).SetMinReplicas(context.Background(), "rg", "myapp-api", 0, wait)
+				if len(tt.want) == 0 {
+					if err != nil {
+						t.Errorf("err = %v, want none", err)
+					}
+					return
+				}
+				if err == nil {
+					t.Fatal("no error, though the app keeps running")
+				}
+				for _, want := range tt.want {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error lacks %q:\n%v", want, err)
+					}
+				}
+				if strings.Contains(err.Error(), tt.without) {
+					t.Errorf("error mentions %q:\n%v", tt.without, err)
+				}
+			})
+		}
+	}
+}
+
+// Above 0 there's nothing left running by mistake, but the count doesn't
+// reach the revision with the traffic.
+func TestSetMinReplicasPinnedScaleUp(t *testing.T) {
+	f := &fakeAZ{app: withTraffic(t, app(Container{"web", "a"}), "Multiple", pinnedTraffic)}
+	var log bytes.Buffer
+	if err := f.client(&log).SetMinReplicas(context.Background(), "rg", "myapp-api", 2, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := "the traffic is on myapp-api--rev1 (100%), which keeps its own minimum"; !strings.Contains(log.String(), want) {
+		t.Errorf("log lacks %q:\n%s", want, log.String())
+	}
+}
+
+// Revisions that can't be listed are an error too: the app may be running.
+func TestSetMinReplicasCannotListRevisions(t *testing.T) {
+	f := &fakeAZ{app: withTraffic(t, app(Container{"web", "a"}), "Multiple", pinnedTraffic)}
+	var log bytes.Buffer
+	c := f.client(&log)
+	c.Run = failReads(f, "revision", 0, 99)
+	err := c.SetMinReplicas(context.Background(), "rg", "myapp-api", 0, false)
+	if err == nil || !strings.Contains(err.Error(), "couldn't check whether other revisions keep running") {
+		t.Errorf("err = %v", err)
+	}
+	c.Run = failReads(f, "revision", 0, 1)
+	if err := c.SetMinReplicas(context.Background(), "rg", "myapp-api", 0, false); err != nil {
+		t.Errorf("one failed read: %v", err)
 	}
 }

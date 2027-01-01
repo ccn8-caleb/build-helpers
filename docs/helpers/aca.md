@@ -87,8 +87,8 @@ that one first. Going back to single-revision mode
   revision gets.
 - **An app without ingress** has no traffic rules, so there's nothing to check.
 
-`bh release deploy` refuses in the same way, and has no flag to allow it. `bh aca scale` and `bh aca wait`
-don't look at traffic.
+`bh release deploy` refuses in the same way, and has no flag to allow it. Scaling a pinned app to 0 doesn't stop
+it either ([below](#scaling-with-several-active-revisions)). `bh aca wait` doesn't look at traffic.
 
 ### Deploy without traffic on purpose
 
@@ -109,7 +109,7 @@ Whenever you use the flag, `bh` prints on stderr what to look out for:
 Warning: with --allow-no-traffic, a deploy can succeed although nobody gets the new version.
   - Left in a pipeline, it hides that the traffic is pinned to an old revision.
   - bh doesn't move the traffic. When you do, naming a revision pins the app again.
-  - Old revisions stay active. One with a minimum of 1 or more replicas can keep running, and
+  - Old revisions stay active. One with a minimum of 1 or more replicas keeps running, and
     costing money, until you deactivate it.
 To never show this again, set BH_HIDE_NO_TRAFFIC_WARNING=true in your shell profile or CI variables.
 ```
@@ -238,6 +238,37 @@ happens after a 300-second cool-down, which `scale` doesn't wait for.
 
 A replica-count change is a revision-scope change, so it creates a new revision. Setting the count it
 already has doesn't.
+
+### Scaling with several active revisions
+
+In multiple-revision mode old revisions stay active, and Azure can't change a revision that exists. So a new
+count only applies to the new, latest revision. In the [real-cloud tests](../guides/reference-environments.md)
+the revision with the traffic kept its replica after the app was scaled to 0, and so did one without any traffic
+but with a minimum of 1.
+
+`scale --min-replicas 0` and `bh release cleanup` therefore fail (exit `1`) if other active revisions have a
+minimum of 1 or more. The latest revision is at 0 by then. They name the others and print the commands that stop
+them:
+
+```text
+bh aca scale: myapp-api: the latest revision is at 0, but the app keeps running: other revisions have a minimum of their own
+  myapp-api--0000012: minimum 1, 100% of the traffic
+  myapp-api--0000013: minimum 1, 0% of the traffic
+To stop them, run:
+  az containerapp ingress traffic set --name myapp-api --resource-group myapp-rg --revision-weight latest=100
+  az containerapp revision deactivate --name myapp-api --resource-group myapp-rg --revision myapp-api--0000012
+  az containerapp revision deactivate --name myapp-api --resource-group myapp-rg --revision myapp-api--0000013
+```
+
+- **Keep the order.** If you deactivate the revision that has the traffic first, the app answers `404`.
+- **Check the latest revision first** if anybody uses the app: it gets all requests, and its first answer can
+  take most of a minute while it starts from 0.
+- `bh` runs none of these itself, for those two reasons.
+- **For a pre-environment, use single-revision mode** (the default). Azure then stops old revisions by itself,
+  and cleanup has nothing left to report.
+
+Scaling to 1 or more doesn't fail. If the traffic is pinned elsewhere, `scale` says that the revision with the
+traffic keeps its own minimum.
 
 ## Pipeline variables
 

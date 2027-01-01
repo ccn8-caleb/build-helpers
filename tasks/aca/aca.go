@@ -69,7 +69,7 @@ func (t *target) register(cmd *cobra.Command) {
 const noTrafficWarning = `Warning: with --allow-no-traffic, a deploy can succeed although nobody gets the new version.
   - Left in a pipeline, it hides that the traffic is pinned to an old revision.
   - bh doesn't move the traffic. When you do, naming a revision pins the app again.
-  - Old revisions stay active. One with a minimum of 1 or more replicas can keep running, and
+  - Old revisions stay active. One with a minimum of 1 or more replicas keeps running, and
     costing money, until you deactivate it.
 To never show this again, set BH_HIDE_NO_TRAFFIC_WARNING=true in your shell profile or CI variables.
 `
@@ -161,7 +161,9 @@ func scaleCmd() *cobra.Command {
 			"At 0 the app scales to zero when idle and isn't billed for usage, which is how a\n" +
 			"pre-environment is switched off. Container Apps can't fully stop an app: incoming\n" +
 			"requests (or other scale rules) still start replicas. Scaling in to zero happens after\n" +
-			"a 300-second cool-down, which this doesn't wait for.",
+			"a 300-second cool-down, which this doesn't wait for.\n\n" +
+			"In multiple-revision mode the count only applies to the latest revision. If others keep\n" +
+			"the app running after scaling to 0, this fails, names them and shows how to stop them.",
 		Example: "  bh aca scale -g myapp-rg -a myapp-api-prestaging --min-replicas 0\n" +
 			"  bh aca scale -g myapp-rg -a myapp-api-prestaging --min-replicas 1",
 		Args:              cli.Args(cobra.NoArgs),

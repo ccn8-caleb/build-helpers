@@ -51,6 +51,11 @@ One more pins the pre-environment's traffic to its current revision. `bh aca dep
 [refuse and change nothing](../helpers/aca.md#when-the-apps-traffic-is-pinned), must deploy with
 `--allow-no-traffic` without moving the traffic, and must work without the flag after the command it suggests.
 
+The last one scales an app to 0 whose traffic is pinned to a revision with a minimum of 1.
+[Only the new revision gets the 0](../helpers/aca.md#scaling-with-several-active-revisions), so `bh` must fail and
+name the others. At the end of the run those must still have their replica. The commands `bh` prints must then
+stop them.
+
 The main app is then used for what the shared scenarios don't show:
 
 - **Waiting separately:** a deploy with `--wait=false`, then `bh aca wait`.
@@ -115,7 +120,7 @@ but issuing one works the same way as a real one.
 ## Cost
 
 These create billed resources. Each environment is meant to exist only for a test run, from about
-15 minutes (AKS only) to about 30 minutes (Container Apps, most of it deleting the environment; see
+15 minutes (AKS only) to just under an hour (Container Apps, or both targets of a cloud; see
 [the timings](#how-long-a-run-takes)).
 Rough figures, at list prices when this was written (check current pricing):
 
@@ -227,27 +232,28 @@ local file in the fetched checkout, ignored by git.
 
 ### How long a run takes
 
-From the runs in December 2026 (AWS in us-east-1, Azure in eastus), one target at a time:
+From runs between 2026-12-02 and 2027-01-01 (AWS in us-east-1, Azure in eastus), one target at a time:
 
 | Run | Create | Tests | Destroy | Total |
 | --- | --- | --- | --- | --- |
 | ECS only (`TF_VAR_enable_eks=false`) | 1 minute | 21 minutes | 1 minute | 23 minutes |
 | EKS only (`TF_VAR_enable_ecs=false`) | 10 minutes | 1.5 minutes | 9.5 minutes | 21 minutes |
 | AKS only (`TF_VAR_enable_aca=false`) | 6.5 minutes | 1.5 minutes | 6.5 minutes | 15 minutes |
-| Container Apps only (`TF_VAR_enable_aks=false`) | 3 minutes | 4 minutes | 25 minutes | 32 minutes |
+| Container Apps only (`TF_VAR_enable_aks=false`) | 3 minutes | 24 minutes | 23 minutes | 52 minutes |
 
 On Kubernetes the cluster takes the time; the tests themselves take seconds, because
 `bh kubernetes deploy` fails as soon as a pod can't pull its image or keeps crashing.
-On Container Apps, destroying the environment takes the time (about 25 minutes); the tests take 4
-minutes, because [`bh aca`](../helpers/aca.md#how-waiting-works) reads the replicas' state the
-same way. In the 2026-12-09 run a replica reported `ImagePullBackOff` 32 seconds after its revision
+On Container Apps, destroying the environment takes about as long as the tests. Those have many more checks
+than the other targets', and the last one waits about 6 minutes for the app to go idle. A bad image takes
+little of it, because [`bh aca`](../helpers/aca.md#how-waiting-works) reads the replicas' state the same way.
+In the 2026-12-09 run a replica reported `ImagePullBackOff` 32 seconds after its revision
 was created and `CrashLoopBackOff` after 15 seconds, and each failed canary ended within a minute.
 
 On ECS the tests take the time, because a failed canary only fails once the platform gives up on
 it: ECS's deployment circuit breaker took about 10 minutes for an image that doesn't exist.
 Container Apps used to be the same: before `bh` read replica state, it waited for Azure to mark the
-revision `ActivationFailed`, about 10.5 minutes per failed canary, and a run took 49 minutes. Before
-0.1.8 it took 83 minutes, because `bh` didn't recognise `ActivationFailed` and waited out its
+revision `ActivationFailed`, about 10.5 minutes per failed canary, and a run with only the release
+scenarios took 49 minutes instead of 32. Before 0.1.8 it took 83 minutes, because `bh` didn't recognise `ActivationFailed` and waited out its
 timeouts ([#15](https://github.com/ccn8-caleb/build-helpers/issues/15)).
 
 A run with both targets of a cloud takes about the two added together, minus a few minutes of
@@ -258,10 +264,10 @@ check 3.5). The GitOps check is quick because Flux installs the add-ons in about
 it also waits about 3 minutes for the new load balancer's DNS name to resolve. The two clouds can
 run at the same time.
 
-Azure takes longer since the Container Apps checks were added. On 2027-01-01 a run with both targets took
-**52 minutes**: 5 to create, 19 for the tests (Container Apps 12, AKS 1.5, the GitOps check 4.5, and half a
-minute for the idle app at the end) and 23 to destroy. Scaling back in and going idle both wait for Azure's
-cool-down. That run didn't have the checks for an unfinished update and for pinned traffic yet.
+Later runs had more checks. On 2026-12-31 AWS took **55 minutes** with both targets. On 2027-01-01 Azure took
+**52 minutes** with both: 5 to create, 19 for the tests (Container Apps 12, AKS 1.5, the GitOps check 4.5, and
+half a minute for the idle app at the end) and 23 to destroy. The idle check costs little there, because the app
+goes idle while the AKS checks run.
 
 ### Keeping a record of a run
 
@@ -406,7 +412,8 @@ gh variable set E2E_AWS_ROLE_ARN --body "$(terraform -chdir=$NX/bootstrap/aws ou
 **3. Azure:** apply `bootstrap/azure` once, signed in as someone who can create app
 registrations and assign roles on the subscription. It creates an app registration with a
 federated credential for the `e2e` environment. The app gets Contributor on the subscription, plus
-the right to assign **only** `AcrPull` and `Azure Kubernetes Service RBAC Cluster Admin`, enforced
+the right to assign **only** the roles the environment needs (`AcrPull`,
+`Azure Kubernetes Service RBAC Cluster Admin`, `Key Vault Secrets User` and `Key Vault Secrets Officer`), enforced
 by a condition on the role assignment, so it can't grant anyone anything else.
 
 ```sh

@@ -57,17 +57,20 @@ in, and `run` and `with` are helpers.
 
 ### `testenv/e2e/aca_test.go`
 
-What only Container Apps can show, after the scenarios. `pinnedTraffic` pins the pre-environment's traffic to
-its current revision, where `bh` must refuse to deploy unless it gets `--allow-no-traffic`, then runs the command `bh` suggests and
-deploys again.
-The rest uses the main app. `waitApart` deploys and waits as two
-commands. `twoContainersScaling` adds a sidecar and a scale rule through `az rest`, then compares the app's
-template (`acaTemplate`) before and after each deploy: only one image may differ. The sidecar is the first
-container, so a deploy that took the first one would be caught. `load` is the light traffic that makes the
-app scale out. `idleAndWake` runs at the very end, once the app has had time to go idle.
+What only Container Apps can show, after the scenarios. Two use the pre-environment. `pinnedTraffic` pins
+its traffic to its current revision, where `bh` must refuse to deploy unless it gets `--allow-no-traffic`,
+then runs the command `bh` suggests and deploys again. `scalePinned` has `bh` scale such an app to 0,
+which must fail, and compares the minimum of each revision (`pinnedApp`). `stillRunning` counts their
+replicas at the very end, then runs the commands `bh` prints to stop them.
 
-`acaShow` and `acaReplicas` read the app with `az`, and `eventually` repeats a check until it's true or its
-time is up.
+The rest uses the main app. `waitApart` deploys and waits as two commands. `twoContainersScaling` adds a
+sidecar and a scale rule through `az rest`, then compares the app's template (`acaTemplate`) before and
+after each deploy: only one image may differ. The sidecar is the first container, so a deploy that took the
+first one would be caught. `load` is the light traffic that makes the app scale out. `idleAndWake` runs
+after everything else but `stillRunning`, once the app has had time to go idle.
+
+`acaShow`, `acaLatest`, `acaReplicas` and `revisionReplicas` read the app with `az`, and `acaChange` changes
+it. `eventually` repeats a check until it's true or its time is up.
 
 ### `testenv/e2e/local_test.go`
 

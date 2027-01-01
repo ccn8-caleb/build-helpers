@@ -189,6 +189,7 @@ make build          # bin/bh; bh --version shows the version and commit
 make install        # go install from this checkout
 make docs           # docs site on http://localhost:6060, rebuilt on code changes
 make docs-export    # the static site in _site/, as deployed
+make e2e-local      # the release scenarios on a throwaway local cluster (kind), about 6 minutes
 make testenv-check  # terraform fmt/validate of infra-nexus's test environments and a compile check of the e2e tests
 ```
 
@@ -206,17 +207,17 @@ environment variables and exit codes, against fake `aws`, `az`, `kubectl`, `dock
 only programs on `PATH`, so a test can never reach a real cloud. `go test ./cmd/docs` also checks
 every link and anchor in the docs, that every declaration has a doc comment, and that
 every file is described.
-Coverage on 2026-12-31, in statements:
+Coverage on 2027-01-01, in statements:
 
 | Package | Statements |
 | --- | ---: |
-| `internal/app`, `internal/execx`, `internal/workload` | 100% |
+| `internal/app`, `internal/workload` | 100% |
 | `internal/steps` | 99% |
 | `internal/runner`, `tasks/report` | 98% |
-| `tasks/release` | 97% |
+| `tasks/aca`, `tasks/release` | 97% |
 | `internal/cli`, `tasks/terraform` | 96% |
-| `internal/ci`, `internal/version`, `tasks/align`, `tasks/run` | 95% |
-| `internal/tools`, `tasks/aca`, `tasks/docker` | 94% |
+| `internal/ci`, `internal/execx`, `internal/version`, `tasks/align`, `tasks/run` | 95% |
+| `internal/tools`, `tasks/docker` | 94% |
 | `tasks/changelog`, `tasks/kubernetes` | 93% |
 | `tasks/github` | 91% |
 | `tasks/ecs` | 90% |
@@ -240,7 +241,9 @@ below the floor in `tools/coverage-floor`.
 short-lived AWS and Azure environments they run in is in
 [infra-nexus](https://github.com/ccn8-caleb/infra-nexus), fetched at a pinned commit. The tests run five release scenarios against them: a good
 canary, a good stable deploy, a missing image, a crashing container, and the cleanup. They fail if
-`bh` only timed out or couldn't say why.
+`bh` only timed out or couldn't say why. Container Apps get more checks (rejected images, pinned traffic,
+scaling), and both clusters get a GitOps check. `make e2e-local` runs the same scenarios on a local cluster
+for free.
 
 ```sh
 TF_VAR_enable_eks=false make e2e-aws      # create, test, always destroy (billed!)
@@ -249,10 +252,10 @@ TF_VAR_enable_aks=false make e2e-azure
 
 | Target | Last run | Time |
 | --- | --- | --- |
-| Amazon ECS | 0.1.7, 2026-12-02, passed | 23 minutes |
-| Amazon EKS | 0.1.7, 2026-12-02, passed | 21 minutes |
-| Azure Kubernetes Service | after PR #75, 2027-01-01, passed | 52 minutes, both Azure targets together |
-| Azure Container Apps | after PR #75, 2027-01-01, passed | (the same run) |
+| Amazon ECS | PR #74, 2026-12-31, passed | 55 minutes, with EKS |
+| Amazon EKS | PR #74, 2026-12-31, passed | (the same run) |
+| Azure Kubernetes Service | after PR #75, 2027-01-01, passed | 52 minutes, with Container Apps |
+| Azure Container Apps | after PR #79, 2027-01-01, one check failed on a short Azure outage, which [#80](https://github.com/ccn8-caleb/build-helpers/pull/80) handles | 52 minutes |
 
 These create billed resources, so they run by hand, not in CI. Setup, costs and cleanup:
 [Reference environments and real-cloud tests](docs/guides/reference-environments.md).
