@@ -115,6 +115,12 @@ type Revision struct {
 		Replicas          int    `json:"replicas"`
 		Active            bool   `json:"active"`
 		ProvisioningError string `json:"provisioningError"`
+		TrafficWeight     int    `json:"trafficWeight"` // percent
+		Template          struct {
+			Scale struct {
+				MinReplicas *int `json:"minReplicas"` // nil means 0
+			} `json:"scale"`
+		} `json:"template"`
 	} `json:"properties"`
 }
 
@@ -193,6 +199,13 @@ func (c *Client) GetRevision(ctx context.Context, group, app, revision string) (
 	return r, err
 }
 
+// ListRevisions returns the app's active revisions.
+func (c *Client) ListRevisions(ctx context.Context, group, app string) ([]Revision, error) {
+	var rs []Revision
+	err := c.az(ctx, &rs, "revision", "list", "--name", app, "--resource-group", group)
+	return rs, err
+}
+
 // ListReplicas returns the revision's replicas. It's empty when the
 // revision has none, for example once it's scaled to zero.
 func (c *Client) ListReplicas(ctx context.Context, group, app, revision string) ([]Replica, error) {
@@ -247,6 +260,12 @@ func SelectContainer(containers []Container, container, app string) (name, image
 	return containers[i].Name, containers[i].Image, nil
 }
 
+// multipleRevisions reports whether the app keeps old revisions active next to
+// a new one, instead of stopping them.
+func (a App) multipleRevisions() bool {
+	return strings.EqualFold(a.Properties.Configuration.ActiveRevisionsMode, "Multiple")
+}
+
 // NewRevisionTraffic returns the percentage of the app's requests that a new
 // revision would get, and which revisions get the rest, for messages.
 //
@@ -256,7 +275,7 @@ func SelectContainer(containers []Container, container, app string) (name, image
 // give the latest revision: nothing, if they only name fixed revisions.
 func NewRevisionTraffic(a App) (percent int, rest string) {
 	cfg := a.Properties.Configuration
-	if !strings.EqualFold(cfg.ActiveRevisionsMode, "Multiple") || cfg.Ingress == nil || len(cfg.Ingress.Traffic) == 0 {
+	if !a.multipleRevisions() || cfg.Ingress == nil || len(cfg.Ingress.Traffic) == 0 {
 		return 100, ""
 	}
 	var others []string
@@ -684,6 +703,10 @@ func (c *Client) putBack(ctx context.Context, group, app string, prev Update) {
 // provisioned, since it may carry an image that never starts and doesn't
 // need to; above 0 until it's ready. Neither waits for replicas to stop,
 // which takes a 300-second cool-down.
+//
+// The count belongs to a revision, and an existing one can't be changed. So in
+// multiple-revision mode the others keep theirs: at 0, SetMinReplicas returns
+// an error when one of them keeps the app running (othersRunning).
 func (c *Client) SetMinReplicas(ctx context.Context, group, app string, n int, wait bool) error {
 	before, err := c.settled(ctx, group, app)
 	if err != nil {
@@ -704,12 +727,62 @@ func (c *Client) SetMinReplicas(ctx context.Context, group, app string, n int, w
 		}
 		latest = after.Properties.LatestRevisionName
 	}
-	if !wait || latest == "" {
+	if percent, rest := NewRevisionTraffic(before); n > 0 && percent == 0 && rest != "" {
+		fmt.Fprintf(c.Log, "%s: this only affects the latest revision, which gets no traffic; the traffic is on %s, which keeps its own minimum\n", app, rest)
+	}
+	if wait && latest != "" {
+		goal := Ready
+		if n == 0 {
+			goal = Provisioned
+		}
+		if err := c.Wait(ctx, group, app, latest, goal); err != nil {
+			return err
+		}
+	}
+	if n == 0 && before.multipleRevisions() {
+		return c.othersRunning(ctx, group, app, latest)
+	}
+	return nil
+}
+
+// othersRunning returns an error when active revisions other than latest have
+// a minimum of 1 or more: they keep running, and billed, although the app was
+// scaled to 0. It names them and gives the commands that stop them. bh doesn't
+// run those itself, since without the revision that has the traffic the app
+// answers 404, and the latest may not be fit to take over.
+func (c *Client) othersRunning(ctx context.Context, group, app, latest string) error {
+	// One read, through a Waiter because it may fail for a moment.
+	var revisions []Revision
+	err := workload.Waiter{
+		Name: app, Log: c.Log, Poll: cmp.Or(c.Poll, 10*time.Second),
+		Check: func(ctx context.Context) (State, string, error) {
+			var err error
+			revisions, err = c.ListRevisions(ctx, group, app)
+			return Completed, "", err
+		},
+	}.Wait(ctx)
+	if err != nil {
+		return fmt.Errorf("couldn't check whether other revisions keep running: %w", err)
+	}
+	var names, stop strings.Builder
+	traffic := false
+	on := fmt.Sprintf("--name %s --resource-group %s", app, group)
+	for _, r := range revisions {
+		p := r.Properties
+		if r.Name == latest || !p.Active || p.Template.Scale.MinReplicas == nil || *p.Template.Scale.MinReplicas == 0 {
+			continue
+		}
+		fmt.Fprintf(&names, "\n  %s: minimum %d, %d%% of the traffic", r.Name, *p.Template.Scale.MinReplicas, p.TrafficWeight)
+		fmt.Fprintf(&stop, "\n  az containerapp revision deactivate %s --revision %s", on, r.Name)
+		traffic = traffic || p.TrafficWeight > 0
+	}
+	if names.Len() == 0 {
 		return nil
 	}
-	goal := Ready
-	if n == 0 {
-		goal = Provisioned
+	move := ""
+	if traffic {
+		move = "\n  az containerapp ingress traffic set " + on + " --revision-weight latest=100"
 	}
-	return c.Wait(ctx, group, app, latest, goal)
+	return fmt.Errorf("%s: the latest revision is at 0, but the app keeps running: other revisions have a minimum of their own%s\nTo stop them, run:%s%s",
+		app, names.String(), move, stop.String())
 }

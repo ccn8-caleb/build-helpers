@@ -255,6 +255,24 @@ func TestCleanup(t *testing.T) {
 		env.Expect(env.Run(Command(), "release", "cleanup", "-g", "rg", "-s", "api"), 0)
 		env.MustCall("az", "containerapp update", "--min-replicas 0")
 	})
+	// The minimum is already 0, but only on the latest revision.
+	t.Run("aca with another revision running", func(t *testing.T) {
+		env := clitest.New(t)
+		env.Set("DOCKER_REGISTRY_URI", acr)
+		env.On("az", clitest.Reply{Stdout: strings.Replace(appBefore, `"template"`, `"configuration":{"activeRevisionsMode":"Multiple"},"template"`, 1)}, "containerapp show")
+		env.On("az", clitest.Reply{Stdout: `{"name":"api--r1","properties":{"provisioningState":"Provisioned","runningState":"ScaledToZero"}}`}, "revision show")
+		env.On("az", clitest.Reply{Stdout: `[{"name":"api--r1","properties":{"active":true,"template":{"scale":{"minReplicas":0}}}},` +
+			`{"name":"api--r0","properties":{"active":true,"trafficWeight":100,"template":{"scale":{"minReplicas":1}}}}]`}, "revision list")
+		r := env.Run(Command(), "release", "cleanup", "-g", "rg", "-s", "api")
+		env.Expect(r, 1)
+		for _, want := range []string{"api: min replicas already 0", "api--r0: minimum 1, 100% of the traffic",
+			"az containerapp revision deactivate --name api --resource-group rg --revision api--r0"} {
+			if !strings.Contains(r.Stderr, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+			}
+		}
+		env.MustNotCall("az", "deactivate")
+	})
 	t.Run("k8s context", func(t *testing.T) {
 		env := clitest.New(t)
 		env.On("kubectl", clitest.Reply{Once: true, Stdout: k8sBefore}, "get deployment api")

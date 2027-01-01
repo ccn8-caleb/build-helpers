@@ -207,9 +207,11 @@ func cleanupCmd() *cobra.Command {
 		Short: "Scale a pre-environment back to 0 tasks",
 		Long: "The last release step for pre-environments (pre-staging, pre-production): scale the\n" +
 			"service to 0 so it costs nothing until the next canary deploy. On ECS and Kubernetes,\n" +
-			"waits until its tasks or pods have stopped. On Container Apps, sets the minimum replicas to 0: the app scales to\n" +
-			"zero when idle and isn't billed for usage, but requests can still start it, since\n" +
-			"Container Apps can't fully stop an app.\n\n" +
+			"waits until its tasks or pods have stopped.\n\n" +
+			"On Container Apps, sets the minimum replicas to 0: the app scales to zero when idle and\n" +
+			"isn't billed for usage, but requests can still start it, since Container Apps can't fully\n" +
+			"stop an app. It fails if the app has other revisions that keep running\n" +
+			"(multiple-revision mode), and shows how to stop them.\n\n" +
 			"The target is chosen as for deploy. No registry is needed, so set --target\n" +
 			"(DEPLOY_TARGET) or --provider (HOST_PROVIDER) when DOCKER_REGISTRY_URI isn't set. Without a\n" +
 			"private ECR registry, an EKS cluster's region comes from --region or the aws CLI's\n" +

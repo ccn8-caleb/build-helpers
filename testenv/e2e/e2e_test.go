@@ -447,6 +447,7 @@ func TestAzure(t *testing.T) {
 	tag := push(t, base)
 
 	var aca target
+	var pinned pinnedApp
 	t.Run("aca", func(t *testing.T) {
 		if out["aca_app"] == "" {
 			t.Skip("Container Apps are disabled (enable_aca = false)")
@@ -470,6 +471,7 @@ func TestAzure(t *testing.T) {
 		}
 		first, second := out["DOCKER_REGISTRY_URI"]+"/"+out["DEST_IMAGE"]+":"+tag, strings.TrimSpace(r.stdout)
 		pinnedTraffic(t, aca, second)
+		pinned = scalePinned(t, aca, first)
 		waitApart(t, aca, second)
 		twoContainersScaling(t, aca, first, second)
 	})
@@ -499,5 +501,6 @@ func TestAzure(t *testing.T) {
 	})
 	if aca.main != "" {
 		idleAndWake(t, aca)
+		stillRunning(t, aca, pinned)
 	}
 }

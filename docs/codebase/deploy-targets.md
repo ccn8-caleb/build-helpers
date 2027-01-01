@@ -106,15 +106,16 @@ the latest revision first, then waits for that one. `noTrafficWarning` is what `
    [`FormatSystemLog`](/code/tasks/aca/#func-formatsystemlog) keeps this revision's and puts each on one
    line, with the help of `oneLine`. A line it can't read is shown as it is, so a change in Azure's
    format never hides the cause.
-7. **The whole flow.** [`Deploy`](/code/tasks/aca/#func-client-deploy) can set the minimum replicas in
-   the same update as the image, so that a canary starts with something to check. It stops before changing
-   anything if the new revision would get no traffic, unless `AllowNoTraffic` is set. If the update fails and the app is now `Failed`,
-   Azure rejected it and will reject every later one as well, so `putBack` applies the previous image and
-   minimum again. It goes by the state alone, because the app still shows its old image, and names both
-   values, because Azure remembers the rejected ones. Like `ship`'s scale-down, it has a time limit of its
-   own (`putBackTimeout`).
-   [`SetMinReplicas`](/code/tasks/aca/#func-client-setminreplicas) does nothing if the count is already
-   right.
+7. **The whole flow.** [`Deploy`](/code/tasks/aca/#func-client-deploy) can set the minimum replicas in the
+   same update as the image, so that a canary starts with something to check. It stops before changing
+   anything if the new revision would get no traffic, unless `AllowNoTraffic` is set. If the update fails
+   and the app is now `Failed`, Azure rejected it and will reject every later one as well, so `putBack`
+   applies the previous image and minimum again. It goes by the state alone, because the app still shows
+   its old image, and names both values, because Azure remembers the rejected ones. Like `ship`'s
+   scale-down, it has a time limit of its own (`putBackTimeout`).
+   [`SetMinReplicas`](/code/tasks/aca/#func-client-setminreplicas) changes nothing if the count is already
+   right. At 0, `othersRunning` then looks for other active revisions that keep the app running, and fails with
+   the commands that stop them.
 
 ### Tests
 
