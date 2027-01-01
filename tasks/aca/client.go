@@ -131,6 +131,28 @@ func (c *Client) GetApp(ctx context.Context, group, app string) (App, error) {
 	return a, err
 }
 
+// settled returns the app once Azure isn't updating it. While Azure is, show
+// gives the values from before the update, so a decision made from them is
+// lost when it finishes: a minimum that's "already 0" becomes 1. An update
+// can outlive the az that started it (one stopped at a time limit, or
+// --no-wait), or be somebody else's.
+func (c *Client) settled(ctx context.Context, group, app string) (App, error) {
+	for first := true; ; first = false {
+		a, err := c.GetApp(ctx, group, app)
+		if err != nil || a.Properties.ProvisioningState != "InProgress" {
+			return a, err
+		}
+		if first {
+			fmt.Fprintf(c.Log, "%s: waiting for Azure to finish an update that's still running\n", app)
+		}
+		select {
+		case <-ctx.Done():
+			return a, fmt.Errorf("%s: gave up waiting: Azure is still working on an earlier update", app)
+		case <-time.After(cmp.Or(c.Poll, 10*time.Second)):
+		}
+	}
+}
+
 // GetRevision returns one revision of the app.
 func (c *Client) GetRevision(ctx context.Context, group, app, revision string) (Revision, error) {
 	var r Revision
@@ -314,6 +336,17 @@ func (c *Client) Wait(ctx context.Context, group, app, revision string, goal Goa
 	return w.Wait(ctx)
 }
 
+// WaitLatest waits until the app's latest revision is [Healthy]. During an
+// update the latest revision is still the one before it, so it waits for the
+// update first.
+func (c *Client) WaitLatest(ctx context.Context, group, app string) error {
+	a, err := c.settled(ctx, group, app)
+	if err != nil {
+		return err
+	}
+	return c.Wait(ctx, group, app, a.Properties.LatestRevisionName, Healthy)
+}
+
 // FatalReasons are container waiting reasons that don't fix themselves; see
 // [workload.FatalReasons]. With FailFast, a replica in one of them ends the
 // wait.
@@ -486,10 +519,11 @@ type DeployResult struct {
 // may create no new revision; Deploy then follows the existing latest
 // revision.
 //
-// If the update fails because Azure rejects it, Deploy puts the app back as
-// it was (putBack) before it returns the error.
+// It waits for an update that's still running first. If its own update fails
+// because Azure rejects it, Deploy puts the app back as it was (putBack)
+// before it returns the error.
 func (c *Client) Deploy(ctx context.Context, group, app, container, image string, minReplicas *int, wait bool) (DeployResult, error) {
-	before, err := c.GetApp(ctx, group, app)
+	before, err := c.settled(ctx, group, app)
 	if err != nil {
 		return DeployResult{}, err
 	}
@@ -523,7 +557,8 @@ func (c *Client) Deploy(ctx context.Context, group, app, container, image string
 	return res, c.Wait(ctx, group, app, rev, Healthy)
 }
 
-// putBackTimeout is how long undoing a rejected update may take.
+// putBackTimeout is how long undoing a rejected update may take, with the
+// wait for Azure to finish it.
 const putBackTimeout = 5 * time.Minute
 
 // putBack undoes an update Azure rejected, by applying prev: the image and
@@ -539,13 +574,15 @@ const putBackTimeout = 5 * time.Minute
 // out would be the rejected one.
 //
 // An app that isn't Failed is left alone: the update never got that far
-// (az couldn't reach Azure, say). What it does, and any failure, is only
+// (az couldn't reach Azure, say), or Azure accepted it and only az was
+// stopped. In that last case Azure may still be at it, so putBack waits for
+// that first. What it does, and any failure, is only
 // logged, as the caller returns the rejection. It has its own time limit,
 // so it still runs when ctx has ended.
 func (c *Client) putBack(ctx context.Context, group, app string, prev Update) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), putBackTimeout)
 	defer cancel()
-	now, err := c.GetApp(ctx, group, app)
+	now, err := c.settled(ctx, group, app)
 	if err != nil {
 		fmt.Fprintf(c.Log, "%s: couldn't check the app after the failed update: %v\n", app, err)
 		return
@@ -569,15 +606,15 @@ func (c *Client) putBack(ctx context.Context, group, app string, prev Update) {
 // SetMinReplicas sets the app's minimum replica count. At 0 the app scales
 // to zero when idle and isn't billed for usage, but incoming requests can
 // still start it: Container Apps has no way to fully stop an app. If the
-// count is already n, it changes nothing (an update would still create a
-// revision).
+// count is already n, it changes nothing. It waits for an update that's
+// still running before it looks.
 //
 // With wait, it waits for the resulting revision: at 0 until it's
 // provisioned, since it may carry an image that never starts and doesn't
 // need to; above 0 until it's ready. Neither waits for replicas to stop,
 // which takes a 300-second cool-down.
 func (c *Client) SetMinReplicas(ctx context.Context, group, app string, n int, wait bool) error {
-	before, err := c.GetApp(ctx, group, app)
+	before, err := c.settled(ctx, group, app)
 	if err != nil {
 		return err
 	}

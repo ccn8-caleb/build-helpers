@@ -83,7 +83,8 @@ Before each command runs, `prepareFlags` does two things in this order:
 
 `internal/execx/execx.go` is how commands run external tools. Every function starts in `command`,
 which checks the tool is on `PATH`, logs the command line to stderr as `+ aws ecs ...`, and ties the
-process to the context. They differ in where the tool's output goes:
+process to the context. Each ends with `result`, which explains an error when `bh` itself stopped the
+tool. They differ in where the tool's output goes:
 
 | Function | Tool's stdout | Tool's stderr | Use it for |
 | --- | --- | --- | --- |
@@ -97,7 +98,16 @@ process to the context. They differ in where the tool's output goes:
 [`internal/steps`](steps-and-reports.md#internalsteps) to capture a step's output. They belong to the
 whole process, so steps can't run at the same time.
 
-`internal/execx/execx_test.go` runs each function with a real shell.
+**Stopping a tool.** When the context ends (a time limit, Ctrl-C), the tool is told to stop, and killed if
+it's still there after 10 seconds (`grace`). Many tools are scripts around another program: `az` starts
+Python. Stopping only the script would leave that program working, and `bh` waiting for its output. So
+in a CI job each tool gets a process group of its own, and the whole group is stopped
+(`internal/execx/group_unix.go`). In a terminal it stays in the terminal's group, because a tool outside it
+is suspended when it asks for a password or an MFA code. There `bh` stops the tool itself and stops
+waiting for the rest. `internal/execx/group_other.go` is for systems without process groups.
+
+`internal/execx/execx_test.go` runs each function with a real shell, and `internal/execx/stop_test.go`
+stops a script that started another program.
 
 ## internal/ci
 

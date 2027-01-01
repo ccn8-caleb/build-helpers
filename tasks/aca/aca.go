@@ -160,8 +160,7 @@ func scaleCmd() *cobra.Command {
 	return cmd
 }
 
-// waitCmd is `bh aca wait`: it looks up the app's latest revision and waits
-// for that one to be [Healthy].
+// waitCmd is `bh aca wait`: [Client.WaitLatest] within --timeout.
 func waitCmd() *cobra.Command {
 	var t target
 	cmd := &cobra.Command{
@@ -177,12 +176,7 @@ func waitCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 			defer cancel()
-			c := t.client(cmd)
-			a, err := c.GetApp(ctx, t.group, t.app)
-			if err != nil {
-				return cli.Failf("%v", err)
-			}
-			if err := c.Wait(ctx, t.group, t.app, a.Properties.LatestRevisionName, Healthy); err != nil {
+			if err := t.client(cmd).WaitLatest(ctx, t.group, t.app); err != nil {
 				return cli.Failf("%v", err)
 			}
 			return nil

@@ -19,7 +19,8 @@ bh aca deploy -g myapp-rg -a myapp-api -i myregistry.azurecr.io/myapp-api:main__
 
 **How it works**
 
-1. `az containerapp show` reads the app's containers and current revision.
+1. `az containerapp show` reads the app's containers and current revision, once Azure isn't
+   [still updating the app](#when-azure-is-still-updating-the-app).
 2. It picks the container to update: `--container` (`CONTAINER_NAME`), else the only container,
    else the one named like the app. If none of those applies, it stops before changing anything and
    lists the containers. `bh` always names the container for `az`, because which container
@@ -134,6 +135,26 @@ myapp-api: revision myapp-api--x7k2p9q: Provisioned, Activating, health None, 1 
   "gave up waiting", without Azure's verdict.
 - Scaling to zero doesn't read replicas: it only waits for the revision to be provisioned.
 
+## When Azure is still updating the app
+
+An update can go on after the `az` that started it: another pipeline's, one started with `--no-wait`, or
+one whose `az` was stopped because a time limit passed. Until Azure is done, the app's
+`provisioningState` is `InProgress` and reading it gives the image and replica count from **before** the
+update. Acting on those goes wrong: scaling to 0 would find "already 0", and Azure would then finish
+setting it to 1.
+
+So `deploy`, `scale` and `wait` first wait until the app isn't `InProgress`:
+
+```text
+myapp-api: waiting for Azure to finish an update that's still running
+```
+
+- The wait counts towards `--timeout`. If Azure is still busy then, the command exits `1` without changing
+  anything.
+- **When `deploy`'s own time runs out during its update,** it stops `az`, waits up to 5 more minutes for
+  Azure to finish, and puts the previous image back only if Azure rejected the new one. Azure usually needs
+  less than 30 seconds.
+
 ## Scale an app
 
 [`bh aca scale --min-replicas N`](/reference/bh/aca/scale/) sets the app's minimum replica count
@@ -152,7 +173,8 @@ idle an app is a minimum of **0**: it scales to zero when there's no traffic and
 usage while at zero, but a request (or another scale rule) starts it again. Scaling in to zero
 happens after a 300-second cool-down, which `scale` doesn't wait for.
 
-A replica-count change is a revision-scope change, so it creates a new revision.
+A replica-count change is a revision-scope change, so it creates a new revision. Setting the count it
+already has doesn't.
 
 ## Pipeline variables
 
