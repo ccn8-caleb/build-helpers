@@ -149,6 +149,9 @@ bh run --vals env.yaml --report bh-report.json -- terraform plan -detailed-exitc
 With your own KMS key, AWS also needs `kms:Decrypt` on it. The OpenBao and AWS rows were checked against the
 calls `vals` really makes (AWS with a stand-in). Key Vault's is from the documentation.
 
+*2027-01-01, later:* the AWS and Key Vault rows were checked in real accounts, and each permission was
+enough. That includes `kms:Decrypt` for a key of our own.
+
 ### Which store to choose
 
 bh has no default. The guide compares them:
