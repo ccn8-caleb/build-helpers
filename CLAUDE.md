@@ -18,6 +18,8 @@ session can't read that repository, say so before starting.
   validates its `environments/bh-e2e`, and compile-checks the e2e tests (CI runs it; needs
   terraform and github.com, no cloud access). The environments' Terraform lives in infra-nexus,
   not here: this repository holds the mechanism (fetch, apply, test, destroy, clean up).
+- `make e2e-local`: the release scenarios and the autoscaler checks on a throwaway kind cluster (free,
+  about 6 minutes; needs docker, kind and kubectl).
 - `make e2e-aws` / `make e2e-azure`: create a real cloud environment, run `bh release` against it,
   destroy it. **Creates billed resources: only run when the user asks**, and check nothing is left
   behind afterwards. Details: `docs/guides/reference-environments.md`.

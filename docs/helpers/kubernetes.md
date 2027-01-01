@@ -68,6 +68,12 @@ for apps that are expected to restart a few times while they start.
 waits until exactly `N` are available, or for `0`, until every pod is gone. Unlike Container Apps,
 a deployment at 0 replicas is fully stopped.
 
+**With a HorizontalPodAutoscaler,** `deploy` changes only the image, so the autoscaler's replica count
+stays. At 0 replicas Kubernetes stops autoscaling, so a deployment scaled to 0 stays there until something
+scales it up again. Scaling to any other count outside the autoscaler's range doesn't last: the
+autoscaler changes it back, and if `scale` is still waiting, it fails with "replicas changed to N by
+something else".
+
 ## AKS and EKS credentials
 
 [`bh kubernetes kubeconfig`](/reference/bh/kubernetes/kubeconfig/) fetches a managed cluster's

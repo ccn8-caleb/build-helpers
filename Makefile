@@ -5,7 +5,7 @@ TF      ?= terraform
 # rollouts, so they get a long timeout.
 E2E_TIMEOUT ?= 150m
 
-.PHONY: build test vet fmt check cover install clean docs docs-export testenv-check testenv-fetch
+.PHONY: build test vet fmt check cover install clean docs docs-export testenv-check testenv-fetch e2e-local
 
 build:
 	$(GO) build -trimpath -ldflags "-s -w" -o $(BIN) ./cmd/bh
@@ -113,6 +113,16 @@ testenv-%-down: testenv-fetch
 # that's already up.
 e2e-%-test:
 	$(GO) test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) -v -run 'Test(?i:$*)$$' ./testenv/e2e
+
+# make e2e-local: the same release scenarios, and the autoscaler checks, on a
+# throwaway kind cluster. Free; needs docker, kind and kubectl. Your own
+# kubeconfig isn't touched.
+LOCAL_KUBECONFIG := $(CURDIR)/testenv/.kind-kubeconfig
+e2e-local:
+	kind create cluster --name bh-e2e --kubeconfig $(LOCAL_KUBECONFIG) --wait 2m
+	@E2E_LOCAL_KUBECONFIG=$(LOCAL_KUBECONFIG) $(MAKE) e2e-local-test; status=$$?; \
+	kind delete cluster --name bh-e2e --kubeconfig $(LOCAL_KUBECONFIG); \
+	rm -f $(LOCAL_KUBECONFIG); exit $$status
 
 # make e2e-aws / e2e-azure: create, test and always destroy. With
 # E2E_SECRETS=openbao, the whole run gets short-lived credentials from
