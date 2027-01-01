@@ -10,7 +10,7 @@ output may still change between releases.
 
 ## [0.3.1] — 2027-01-01 — Secrets for `bh run`, and cancelled jobs that stop safely
 
-`bh run` can now give a command its secrets, straight from OpenBao or a cloud secret store, without ever showing them. It also stops commands safely: a cancelled job gives `terraform apply` time to save its state and release its lock. And it no longer loses output, even when the job dies. **Two things change in how `bh run` behaves:** a cancelled command now gets time to finish instead of being killed at once, and in CI the output of a long command is shown while it runs.
+`bh run` can now give a command its secrets, straight from OpenBao or a cloud secret store, without ever showing them. It also stops commands safely: a cancelled job gives `terraform apply` time to save its state and release its lock. It no longer drops lines from a command's output, and when a job dies, the log and the report say more about what happened. **Two things change in how `bh run` behaves:** a cancelled command now gets time to finish instead of being killed at once, and in CI the output of a long command is shown while it runs.
 
 ### Added
 
@@ -35,8 +35,8 @@ output may still change between releases.
   Kintsugi's public repository. It now uses OpenBao's own `bao` commands, which work with any OpenBao
   server, and compares OpenBao with your own `aws` and `az` sign-ins. `baoenv`'s error messages no
   longer point to the old tool either.
-- **A cancelled GitLab job could still break a `terraform apply`.** GitLab signals every process in the job, and bh
-  then sent the command a second signal, at which terraform quits without saving. bh now leaves it to GitLab's.
+- **A cancelled GitLab job no longer breaks a `terraform apply`.** GitLab signals every process in the job itself, and
+  terraform quits without saving at a second signal. So bh doesn't send one there, and waits for the command to stop.
 - **`bh run` no longer loses output.** In CI, when a command wrote a lot to stdout and stderr at the same
   time, lines could be missing from the log, broken or out of order, and the summary on the status line could be
   wrong. With `-v`, a line could end up inside another. And when another program had made the log non-blocking, as

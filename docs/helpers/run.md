@@ -331,8 +331,11 @@ bh run: can't use the secrets in env.yaml, so migrate.sh didn't start
 | --- | --- |
 | `the store doesn't have it, or not under that key` | The path and the `#/key` at the end |
 | `the secret has no keys to take one from` | It's plain text, not JSON: leave out the `#/key` |
-| `permission denied` | That the job may [read this secret](#signing-in) |
+| `permission denied` | That the job may [read this secret](#signing-in). On AWS, also that `AWS_REGION` is the secret's region: with rights to that secret only, a wrong region gives this too |
+| `permission denied to the KMS key the secret is encrypted with` | That the job has `kms:Decrypt` on that key |
 | `the sign-in has expired, or isn't valid`, `the job isn't signed in to the store` | The job's [sign-in](#signing-in) |
+| `no AWS region is set` | Set `AWS_REGION` to the secret's region |
+| `the AWS profile doesn't exist` | The name in `AWS_PROFILE` |
 | `couldn't reach the store` | The address, such as `BAO_ADDR`, and the network |
 | `vals doesn't know a store called "…"` | The spelling of the store's name. On its own, `vals` would pass the address on as the value |
 | `the secret is empty` | The store has it, with nothing in it |
@@ -445,12 +448,38 @@ bh signs in to nothing. `vals` does, from the job's environment:
 - **An AWS secret encrypted with your own KMS key** also needs `kms:Decrypt` on that key.
 - **With more than one sign-in in a job,** `vals` may pick another than `aws` or `az` would. For Azure,
   `AZKV_AUTH=cli` makes it use `az login`'s.
+- **A role you've just given on a Key Vault** can take a few minutes to work. Until then, bh says `permission denied`.
 - **Every other store,** and every option of an address, is in
   [`vals`' documentation](https://github.com/helmfile/vals#supported-backends).
 
-> **What's been tested:** OpenBao 2.7.3 with `vals` 0.54.0. The two AWS stores were tested against a
-> stand-in for AWS, which also showed the permissions above to be the calls `vals` makes. Azure Key Vault
-> hasn't been tested: its row is from `vals`' and Azure's documentation.
+> **What's been tested:** on 2027-01-01, with `vals` 0.54.0: OpenBao 2.7.3, and both AWS stores and Key Vault in
+> real accounts. Each permission in the table was enough on its own, with `kms:Decrypt` added for secrets encrypted
+> with our own KMS key. AWS was signed in with a profile and with a role's `AWS_…` variables. Azure was signed in with
+> `az login`, a client secret, a certificate, and GitHub's token as below.
+
+**To read a Key Vault from GitHub without a stored password,** let an app in Microsoft Entra ID trust your
+repository (a *federated credential*), and give it `Key Vault Secrets User`. Then hand `vals` GitHub's own token:
+
+```yaml
+permissions:
+  contents: read
+  id-token: write # lets the job ask GitHub for a token
+steps:
+  # ... install bh and vals
+  - env:
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_FEDERATED_TOKEN_FILE: ${{ runner.temp }}/azure-token
+    run: |
+      curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+        "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" |
+        jq -r .value > "$AZURE_FEDERATED_TOKEN_FILE"
+      bh run --vals env.yaml -- ./migrate.sh
+```
+
+- **The subject that the app trusts has to match the token's exactly.** Newer repositories have numbers in it, as in
+  `repo:OWNER@123/REPO@456:ref:refs/heads/main`. `gh api repos/OWNER/REPO/actions/oidc/customization/sub` shows yours.
+- **The token only lasts a few minutes,** so get it in the step that uses it.
 
 **This is for secrets a pipeline step needs.** A running app should read its own from the store, with its
 own identity: ECS, Container Apps and Kubernetes (with external-secrets) can all do that, and then the

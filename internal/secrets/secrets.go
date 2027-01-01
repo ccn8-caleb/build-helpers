@@ -115,9 +115,12 @@ var reasons = []struct {
 }{
 	{"the store doesn't have it, or not under that key", regexp.MustCompile(`no value found for key|no secret found for path|NotFound|does not exist`)},
 	{"the secret has no keys to take one from, so its address shouldn't end with #/key", regexp.MustCompile(`unmarshal errors|as yaml`)},
-	{"the sign-in has expired, or isn't valid", regexp.MustCompile(`Expired|InvalidClientTokenId|UnrecognizedClient|InvalidSignature`)},
+	{"the sign-in has expired, or isn't valid", regexp.MustCompile(`Expired|InvalidClientTokenId|UnrecognizedClient|InvalidSignature|AADSTS`)},
+	{"permission denied to the KMS key the secret is encrypted with", regexp.MustCompile(`Access to KMS|kms:Decrypt`)},
 	{"permission denied", regexp.MustCompile(`permission denied|AccessDenied|Forbidden|Code: 403`)},
 	{"the job isn't signed in to the store", regexp.MustCompile(`isn't set|missing client token|get credentials|refresh cached credentials|IMDS|Credential: |az login`)},
+	{"no AWS region is set", regexp.MustCompile(`Missing Region`)},
+	{"the AWS profile doesn't exist", regexp.MustCompile(`failed to get shared config profile`)},
 	{"couldn't reach the store", regexp.MustCompile(`connection refused|no such host|timeout|deadline exceeded|certificate`)},
 }
 
