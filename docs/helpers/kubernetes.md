@@ -41,6 +41,7 @@ It polls the deployment every 5 seconds and judges it the way `kubectl rollout s
 | The `Progressing` condition is `False` with `ProgressDeadlineExceeded` (the deployment's `progressDeadlineSeconds`, 10 minutes by default) | Failed, exit `1` |
 | The container's image is no longer the one deployed (`kubectl rollout undo`, or another deploy) | Rolled back, exit `1` |
 | A new pod is stuck in `ImagePullBackOff`, `InvalidImageName`, `ErrImageNeverPull`, `CreateContainerConfigError`, `CreateContainerError` or `CrashLoopBackOff` | Failed at once, exit `1` (with `--fail-fast`, the default) |
+| A status read fails (the API server doesn't answer, say) | Tried again at the next check. Gives up after 5 in a row, exit `1` |
 | `--timeout` (default `10m`) passes | Gave up, exit `1` |
 
 While waiting, it prints each problem of a **new** pod (one running the new image) as it appears,

@@ -425,14 +425,23 @@ func (c *Client) Deploy(ctx context.Context, name, container, image string, repl
 	if err := c.kubectl(ctx, nil, "set", "image", "deployment/"+name, res.Container+"="+image); err != nil {
 		return res, err
 	}
-	after, err := c.GetDeployment(ctx, name)
-	if err != nil {
-		return res, err
-	}
 	if !wait {
 		return res, nil
 	}
-	gen := after.Metadata.Generation
+	// One read, through a Waiter because it may fail for a moment, and the
+	// image has already changed.
+	var gen int64
+	err = workload.Waiter{
+		Name: name, Log: c.Log, Poll: cmp.Or(c.Poll, 5*time.Second),
+		Check: func(ctx context.Context) (State, string, error) {
+			after, err := c.GetDeployment(ctx, name)
+			gen = after.Metadata.Generation
+			return Completed, "", err
+		},
+	}.Wait(ctx)
+	if err != nil {
+		return res, err
+	}
 	return res, c.Wait(ctx, name, res.Container, image, func(d Deployment) (State, string) {
 		return Progress(d, gen, res.Container, image)
 	})

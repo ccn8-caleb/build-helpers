@@ -641,7 +641,7 @@ func TestDeployUpdateFailsElsewhere(t *testing.T) {
 // the deploy's own.
 func TestDeployRejectedImageNotPutBack(t *testing.T) {
 	for _, tt := range []struct{ name, failing, want string }{
-		{"reading the app fails", "show", "couldn't check the app after the failed update: az containerapp show: expired"},
+		{"reading the app fails", "show", "couldn't check the app after the failed update: myapp-api: couldn't read its status 5 times in a row: az containerapp show: expired"},
 		{"the previous image is refused too", "update", "putting reg/api:old back failed too: az containerapp update: expired"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -742,7 +742,7 @@ func TestUpdateNeverFinishes(t *testing.T) {
 	defer cancel()
 	var log bytes.Buffer
 	_, err := f.client(&log).Deploy(ctx, "rg", "myapp-api", "", "reg/api:new", nil, true)
-	if err == nil || !strings.Contains(err.Error(), "Azure is still working on an earlier update") {
+	if err == nil || !strings.Contains(err.Error(), "gave up waiting (waiting for Azure to finish an update") {
 		t.Errorf("err = %v", err)
 	}
 	if f.called("update") != "" {
@@ -845,5 +845,69 @@ func TestDeploySplitTraffic(t *testing.T) {
 	}
 	if want := "will get 20% of the traffic; the rest stays on myapp-api--rev0 (80%)"; !strings.Contains(log.String(), want) {
 		t.Errorf("log lacks %q:\n%s", want, log.String())
+	}
+}
+
+// failReads makes reads fail for a moment, as Azure's 503 did in a real run
+// on 2027-01-01: the calls to sub after the first ok ones, n times.
+func failReads(f *fakeAZ, sub string, ok, n int) func(context.Context, ...string) ([]byte, error) {
+	seen := 0
+	return func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[1] == sub {
+			if seen++; seen > ok && seen <= ok+n {
+				return nil, errors.New("exit status 1 (Service Unavailable)")
+			}
+		}
+		return f.run(ctx, args...)
+	}
+}
+
+// A status read that fails says nothing about the deploy, which goes on.
+func TestDeploySurvivesFailedRead(t *testing.T) {
+	for _, tt := range []struct {
+		name, sub string
+		ok, n     int
+		updating  int
+		reject    string
+		want      string // in the log
+	}{
+		// The first `show` is the one before the deploy.
+		{"the revision, once", "revision", 1, 1, 0, "", "trying again (1 of 5): az containerapp revision: exit status 1"},
+		{"the app, right after the update", "show", 1, 4, 0, "", "trying again (4 of 5)"},
+		{"the app, during an earlier update", "show", 1, 2, 3, "", "trying again (2 of 5)"},
+		{"the app, after Azure rejected the image", "show", 1, 1, 0, "reg/api:new", "back on reg/api:old"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeAZ{
+				app: app(Container{"web", "reg/api:old"}), newRev: "myapp-api--rev2", updating: tt.updating, reject: tt.reject,
+				revisions: []Revision{
+					rev("myapp-api--rev2", "Provisioned", "Activating", "None", 1),
+					rev("myapp-api--rev2", "Provisioned", "Running", "Healthy", 1),
+				},
+			}
+			var log bytes.Buffer
+			c := f.client(&log)
+			c.Run = failReads(f, tt.sub, tt.ok, tt.n)
+			_, err := c.Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:new", nil, true)
+			if (err != nil) != (tt.reject != "") {
+				t.Errorf("err = %v", err)
+			}
+			if !strings.Contains(log.String(), tt.want) {
+				t.Errorf("log lacks %q:\n%s", tt.want, log.String())
+			}
+		})
+	}
+}
+
+// Before anything has changed, a failed read ends the command at once: it's
+// probably a mistyped name.
+func TestDeployFirstReadFails(t *testing.T) {
+	f := &fakeAZ{app: app(Container{"web", "reg/api:old"})}
+	var log bytes.Buffer
+	c := f.client(&log)
+	c.Run = failReads(f, "show", 0, 1)
+	_, err := c.Deploy(context.Background(), "rg", "nope", "", "reg/api:new", nil, true)
+	if err == nil || !strings.Contains(err.Error(), "az containerapp show: exit status 1") || log.Len() != 0 {
+		t.Errorf("err = %v, log:\n%s", err, log.String())
 	}
 }

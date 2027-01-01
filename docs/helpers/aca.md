@@ -133,7 +133,18 @@ app and the revision every 10 seconds. Container Apps has no single "rollout fin
 | A replica's container is waiting with `ImagePullBackOff`, `InvalidImageName`, `ErrImageNeverPull`, `CreateContainerConfigError`, `CreateContainerError` or `CrashLoopBackOff` | Failed at once, exit `1` (with `--fail-fast`, the default) |
 | `Activating`, `Degraded` (at least one replica failed) or `Unhealthy` | Still waiting: replicas may still be starting |
 | Anything else, including states the API reference doesn't list | Still waiting |
+| A status read fails (Azure answers `503`, say) | Tried again at the next check. Gives up after 5 in a row, exit `1` |
 | `--timeout` (default `15m`) passes | Gave up, exit `1` |
+
+**A failed status read isn't a failed deploy.** Azure's API can be unavailable for a moment while the new
+revision starts normally. `bh` then says so and carries on:
+
+```text
+myapp-api: couldn't read its status, trying again (1 of 5): az containerapp revision: exit status 1
+```
+
+Above it is what `az` printed, sometimes a long traceback. The read before the deploy isn't tried again, so a
+mistyped app name fails at once.
 
 **When it fails,** it prints the revision's last 30 system log entries. That's where Container Apps
 reports image pull failures, failing probes and containers that exit on start. `az` only gives

@@ -205,7 +205,7 @@ func (c *Client) waitJob(ctx context.Context, job Job) error {
 		Check: func(ctx context.Context) (State, string, error) {
 			var j Job
 			if err := c.kubectl(ctx, &j, "get", "job", job.Metadata.Name); err != nil {
-				return Failed, "", fmt.Errorf("%s: %w", name, err)
+				return Failed, "", err
 			}
 			state, summary := JobProgress(j)
 			return state, summary, nil

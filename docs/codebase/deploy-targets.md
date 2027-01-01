@@ -88,7 +88,7 @@ the latest revision first, then waits for that one. `noTrafficWarning` is what `
    document, so it calls `Run` itself.
 2. **Reading.** [`App`](/code/tasks/aca/#type-app), `Revision`, `Replica` and `ReplicaContainer`, with
    `GetApp`, `GetRevision` and `ListReplicas`. `settled` is `GetApp` for deciding on a change: it waits
-   while Azure is updating the app, because until then the app shows its old values.
+   while Azure is updating the app (`waitSettled`), because until then the app shows its old values.
 3. **Changing.** [`Update`](/code/tasks/aca/#type-update) describes a change, and its `Args` turns that
    into an `az` command line. `SelectContainer` always names the container, since which one `az` picks
    by itself isn't documented. [`NewRevisionTraffic`](/code/tasks/aca/#func-newrevisiontraffic) works out
