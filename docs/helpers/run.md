@@ -41,15 +41,31 @@ elsewhere it's left out. A failure always shows the output, indented under its l
 ```
 
 **Every line the command writes is kept.** When stdout and stderr go to the same place, as in a CI log, they're
-also in the order they were written. Two things to know:
+also in the order they were written. Elsewhere than on GitHub, a pass's output is left out, as above. Use `-v` to
+have it.
 
-- **Elsewhere than on GitHub, a pass's output is left out,** as above. Use `-v` to have it.
-- **In CI, bh holds the output until the command ends.** If bh itself is killed before that, without a signal
-  first, the output is lost with it. That can happen when a job is [cancelled on GitHub](#on-github), or when the
-  output is too big for the job's memory. For a command that runs long or writes hundreds of megabytes, use `-v`,
-  which shows each line as it comes.
+**Long runs are shown live.** In CI, bh holds a command's output until it ends, to keep a quick one to a single line.
+Once it has run for 30 seconds or written 1 MB, bh shows what there is, and the rest as it comes:
 
-A command ended by a signal says which one: `==> make: FAILED (exit 143, SIGTERM) in 30.0s`.
+```text
+==> terraform apply: still running, so here is its output as it comes
+...terraform's output, up to now and from now on...
+==> terraform apply: ok in 2m05s (3 added, 0 changed, 0 destroyed)
+```
+
+So if the job dies, the log has the output up to that moment. **A "still running" line with no result line after it
+means that bh was killed.** `-q` turns this off, and then everything bh holds is lost if it's killed.
+
+A command ended by a signal says which one: `==> make: FAILED (exit 143, SIGTERM) in 30.0s`. If the job ran out of
+memory, bh says that too, where Linux counts it (in version 2 of its control groups):
+
+```text
+==> terraform plan: FAILED (exit 137, SIGKILL) in 48.0s
+    the job ran out of memory: the system killed a program while this ran
+```
+
+That program is usually the command, or one that it started, and bh itself goes on. Something else in the same
+container could also be the one that was killed.
 
 `-v` (`--verbose`) streams the output in CI too, and `-q` (`--quiet`) keeps only the status lines
 and failures on a terminal.
@@ -87,7 +103,7 @@ So when you press Ctrl-C or a job is cancelled, bh tells the command to stop, an
 shows signs of life:**
 
 ```text
-==> terraform apply: told to stop (got SIGTERM), and given time to do it safely
+==> terraform apply: told to stop (the job was cancelled or timed out; got SIGTERM), and given time to do it safely
 ...what it wrote until now, and what it still writes...
 ==> terraform apply: FAILED (exit 1) in 42.0s
 bh run: stopped: got SIGTERM
@@ -107,26 +123,50 @@ bh run: stopped: got SIGTERM
 | --- | --- |
 | Ctrl-C in a terminal | The terminal's own SIGINT. bh adds nothing, since terraform quits without saving at a second one |
 | SIGINT elsewhere | SIGINT, and so does everything it started |
-| SIGTERM | SIGTERM, for the command alone, as its helpers (terraform's providers) have to outlive it. If it was a script, what it leaves running gets SIGINT |
+| SIGTERM, or [the end of the step's shell](#on-github) | SIGTERM, for the command alone, as its helpers (terraform's providers) have to outlive it. If it was a script, what it leaves running gets SIGINT, unless that ends within a second |
+| SIGTERM in [a GitLab job](#on-gitlab) | GitLab's own SIGTERM. bh adds one only if the command still runs after 15 seconds |
 
 More signals after the first change nothing.
 
 **Your CI system has a limit of its own,** and nothing bh does can extend it. A `--grace` that's longer doesn't
-help there.
+help there. It's short for a `terraform apply`, so don't cancel one if you can help it. To see afterwards what
+didn't get to its end, use [a report](#reports): a command that bh didn't see end is `unfinished` in it, and
+[`bh report summary`](report.md#summary) in a last step that always runs shows that.
 
 ### On GitHub
 
-GitHub sends the signal only to the step's shell, and [ends everything about 10 seconds
-later](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation). The shell doesn't
-pass it on, so neither bh nor the command hears of it. Put `exec` before bh, as the last line of the step. It makes
-bh take the shell's place:
+GitHub sends the signals to the step's shell only, and [ends the step after about 10
+seconds](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation). The shell doesn't
+pass them on. bh can hear of the cancel in two ways:
+
+| The step has | bh hears of it | The command has |
+| --- | --- | --- |
+| `exec bh run …` as its last line | At once, as bh has taken the shell's place | 10 seconds, and is then killed |
+| `bh run …` | After 7.5 seconds, when the shell is gone | Until the job's other steps are done. Its output is in the log for the first 5 seconds of that |
+
+**Use `exec` unless the command needs longer than 10 seconds to stop.** Without it, the command goes on while the steps
+with `if: always()` run, so a last step like that gives it more time:
 
 ```yaml
-- run: exec bh run -v -- terraform apply -auto-approve tfplan
+- run: bh run -- terraform apply -auto-approve tfplan
+- if: cancelled()
+  run: sleep 60        # time for the apply to stop
 ```
 
-Ten seconds is short for an apply, so don't cancel one if you can help it. To keep a newer push from doing that,
-leave `cancel-in-progress` off in the workflow's `concurrency`.
+A program you put in the background with `&`, such as a server for later steps, isn't stopped when its step ends.
+
+To keep a newer push from cancelling an apply, leave `cancel-in-progress` off in the workflow's `concurrency`.
+
+### On GitLab
+
+GitLab's runner hears of a cancel the next time it reports to GitLab, which can take a minute. In a job in a container
+it then sends SIGTERM to every process, the innermost first, and ends the job about 20 seconds later. You don't need
+`exec`. `after_script` still runs, in a container of its own, so keep the report in the project's directory.
+
+**terraform's providers get that signal as well, even before terraform,** and bh can't prevent that.
+
+> **What's been tested:** real cancels on GitHub's `ubuntu-24.04` and on GitLab 19.7 with the Docker executor. Jobs on
+> other runners may get more or less time.
 
 ## Many directories
 
@@ -469,13 +509,18 @@ that isn't a bh report, or is one of another schema version.
 | `omitted_args` | How many arguments and flag values were left out of `command` (missing when none) |
 | `dir` | The directory it ran in: `-C`'s, or the `--each` match (`.` by default) |
 | `started`, `duration_ms` | When it started (UTC, to the second) and how long it took |
-| `exit_code`, `outcome` | The command's exit code; `ok`, `changes` (see [Exit codes](#exit-codes)), `failed` (any other non-zero exit) or `error` (it couldn't start; `error` then says why) |
+| `exit_code`, `outcome` | The command's exit code; `ok`, `changes` (see [Exit codes](#exit-codes)), `failed` (any other non-zero exit), `error` (it couldn't start; `error` then says why) or `unfinished` (see below) |
 | `signal` | The signal that ended the command, such as `SIGTERM`; missing when none did |
+| `out_of_memory` | `true` when the command failed and the system killed a program for lack of memory while it ran; missing otherwise |
 | `summary` | The counts from the table under [Output](#output), when bh recognised them. For a `secrets` step, how many variables came from each kind of store |
 | `messages` | Only for a command that failed with [`--messages`](#known-messages): the known messages its output had |
 | `secrets` | Only for a [`--vals`](#secrets) `secrets` step: the names of the `variables` it read, and `vals_version`. Never a value or an address |
 | `bh_version`, `bh_build` | The bh that wrote the record, and the commit it was built from (`-modified` when built with uncommitted changes), or its release tag when that's all it knows |
 | `ci` | The platform, pipeline number, job, commit, branch or tag, and the run's URL; missing outside CI |
+
+**A record is there from the moment the command starts,** with the outcome `unfinished` and the exit code `-1`, and
+gets the rest when it ends. One that's still `unfinished` when the job is over is of a command that bh didn't see end,
+because bh was killed. If you check reports yourself, count an `unfinished` as a failure.
 
 **What a record leaves out.** A command line can carry secrets (`-var token=…`, a URL with a
 password, `-pS3cret`), and which words are a flag's value can't be told without knowing the tool.
@@ -506,7 +551,7 @@ isn't recorded either; the tool's own files and pipes carry it, as they did befo
 summary. Read reports with `jq` for anything else:
 
 ```sh
-jq -r '.records[] | select(.outcome == "failed" or .outcome == "error") | "\(.dir): \(.name) exit \(.exit_code)"' bh-report.json
+jq -r '.records[] | select(.outcome != "ok" and .outcome != "changes") | "\(.dir): \(.name) exit \(.exit_code)"' bh-report.json
 jq '[.records[].duration_ms] | add / 1000' bh-report.json   # seconds spent
 ```
 

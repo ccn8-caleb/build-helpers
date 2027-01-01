@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccn8-caleb/build-helpers/internal/ci"
 	"github.com/ccn8-caleb/build-helpers/internal/clitest"
@@ -103,5 +104,76 @@ func TestTail(t *testing.T) {
 	b.Write([]byte("defg"))
 	if b.String() != "defg" {
 		t.Errorf("tail = %q", b.String())
+	}
+}
+
+// TestUnfinishedRecord: the report has a command from when it starts, and
+// only once when it has ended.
+func TestUnfinishedRecord(t *testing.T) {
+	env := clitest.New(t)
+	rep := filepath.Join(env.Dir(), "bh.json")
+	seen := filepath.Join(env.Dir(), "seen.json")
+	env.On("apply", clitest.Reply{Script: "cat " + rep + " > " + seen})
+	env.On("init", clitest.Reply{})
+	r := &Runner{Reporter: steps.Reporter{W: &bytes.Buffer{}, Mode: steps.Quiet}, ReportFile: rep}
+	r.Step(context.Background(), "a", ".", argv("init"), argv("apply"))
+	records := func(path string) []report.Record {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := report.Parse(path, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc.Records
+	}
+	if got := records(seen); len(got) != 2 || got[0].Outcome != report.OK || got[1].Outcome != report.Unfinished || got[1].ExitCode != -1 || got[1].Name != "apply" {
+		t.Errorf("while it ran: %+v", got)
+	}
+	if got := records(rep); len(got) != 2 || got[1].Outcome != report.OK || got[1].ExitCode != 0 {
+		t.Errorf("afterwards: %+v", got)
+	}
+}
+
+// TestOutOfMemory: a failure says so when the system killed something while
+// the command ran, and a pass doesn't.
+func TestOutOfMemory(t *testing.T) {
+	defer func(f func() (int, bool)) { memoryKills = f }(memoryKills)
+	env := clitest.New(t)
+	for _, c := range []struct {
+		name  string
+		exit  int
+		kills []int
+		ok    bool
+		want  bool
+	}{
+		{"killed", 9, []int{1, 2}, true, true},
+		{"earlier kills", 9, []int{1, 1}, true, false},
+		{"passed", 0, []int{1, 2}, true, false},
+		{"not counted", 9, []int{0, 0}, false, false},
+	} {
+		n := -1
+		memoryKills = func() (int, bool) { n++; return c.kills[min(n, 1)], c.ok }
+		env.On("apply", clitest.Reply{Exit: c.exit}, c.name)
+		_, out, recs := step(t, env, false, Command{Argv: []string{"apply", c.name}})
+		if got := strings.Contains(out, "    the job ran out of memory: "); got != c.want || recs[0].OutOfMemory != c.want {
+			t.Errorf("%s: said %v, recorded %v\n%s", c.name, got, recs[0].OutOfMemory, out)
+		}
+	}
+}
+
+// TestSignalWait: only in a GitLab job in a container is the command
+// signalled by someone else too.
+func TestSignalWait(t *testing.T) {
+	for _, c := range []struct {
+		platform, disposable string
+		want                 time.Duration
+	}{{ci.GitLab, "true", gitlabWait}, {ci.GitLab, "", 0}, {ci.GitHub, "true", 0}, {ci.Local, "", 0}} {
+		t.Setenv("CI_DISPOSABLE_ENVIRONMENT", c.disposable)
+		if got := (&Runner{Env: ci.Env{Platform: c.platform}}).signalWait(); got != c.want {
+			t.Errorf("%s, %q: %v, want %v", c.platform, c.disposable, got, c.want)
+		}
 	}
 }

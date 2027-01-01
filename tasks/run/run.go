@@ -56,7 +56,8 @@ func Command() *cobra.Command {
 			"directory has changes and none failed).\n\n" +
 			"On a terminal the command's output streams as usual, prompts included. In CI each run is\n" +
 			"a status line, with the output in a collapsed group on GitHub, or in full when it fails;\n" +
-			"-v streams it and --quiet keeps only the status lines and failures.\n\n" +
+			"-v streams it and --quiet keeps only the status lines and failures. Once a command has\n" +
+			"run for 30 seconds or written 1 MB, its output is shown as it comes (not with --quiet).\n\n" +
 			"When bh is stopped (Ctrl-C, a cancelled job), it tells COMMAND to stop and lets it finish\n" +
 			"safely, for as long as it keeps writing output. After a minute of silence, or --grace,\n" +
 			"bh ends it.\n\n" +
@@ -164,6 +165,9 @@ func (o options) run(ctx context.Context, cmd *cobra.Command, argv []string) err
 	r := &runner.Runner{
 		Reporter: steps.Reporter{W: stderr, Mode: o.mode(env)}, Env: env, Stdin: cmd.InOrStdin(),
 		ReportFile: o.reportFile, Warn: stderr, Who: cmd.CommandPath(), Grace: o.grace,
+	}
+	if !o.quiet {
+		r.Reporter.LiveAfter, r.Reporter.LiveSize = steps.DefaultLiveAfter, steps.DefaultLiveSize
 	}
 	if o.vals != "" {
 		if err := o.readSecrets(ctx, r, name); err != nil {

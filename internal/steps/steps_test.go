@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -222,5 +223,77 @@ func TestFormatDuration(t *testing.T) {
 		if got := FormatDuration(d); got != want {
 			t.Errorf("FormatDuration(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+// safeBuffer is a buffer that a step's timer may write to as well.
+type safeBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *safeBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestLive: a step's output is shown before it ends, once it takes long or
+// writes a lot, and then not again.
+func TestLive(t *testing.T) {
+	const live = "==> apply: still running, so here is its output as it comes\n"
+	durations := regexp.MustCompile(`in [0-9.]+s`)
+	for _, c := range []struct {
+		name string
+		r    Reporter
+		fail bool
+		want string
+	}{
+		{"long, passes", Reporter{Mode: GitHub, LiveAfter: time.Millisecond}, false, live + "one\ntwo\n==> apply: ok in Xs (note)\n"},
+		{"long, fails", Reporter{Mode: Quiet, LiveAfter: time.Millisecond}, true, live + "one\ntwo\n==> apply: FAILED (exit 1) in Xs (note)\n"},
+		{"a lot", Reporter{Mode: Quiet, LiveSize: 5}, false, live + "one\ntwo\n==> apply: ok in Xs (note)\n"},
+		{"short", Reporter{Mode: Quiet, LiveAfter: time.Hour, LiveSize: 100}, true, "==> apply: FAILED (exit 1) in Xs (note)\n    one\n    two\n"},
+		{"never", Reporter{Mode: Quiet}, false, "==> apply: ok in Xs (note)\n"},
+	} {
+		out := &safeBuffer{}
+		c.r.W = out
+		var err error
+		if c.fail {
+			err = exitErr(t)
+		}
+		res := c.r.RunTimed("apply", nil, func(string) string { return "note" }, func() error {
+			fmt.Fprint(execx.Stdout, "one\n")
+			for i := 0; c.r.LiveAfter == time.Millisecond && !strings.Contains(out.String(), "one") && i < 1000; i++ {
+				time.Sleep(5 * time.Millisecond)
+			}
+			fmt.Fprint(execx.Stdout, "two") // the line is ended for it
+			return err
+		})
+		if got := durations.ReplaceAllString(out.String(), "in Xs"); got != c.want {
+			t.Errorf("%s:\n%s\nwant:\n%s", c.name, got, c.want)
+		}
+		if res.Output != "one\ntwo" {
+			t.Errorf("%s: Output = %q", c.name, res.Output)
+		}
+	}
+}
+
+// TestLiveHoldsLittle: what was shown isn't kept in memory.
+func TestLiveHoldsLittle(t *testing.T) {
+	out := &safeBuffer{}
+	res := Reporter{W: out, Mode: Quiet, LiveSize: 1000}.RunTimed("x", nil, nil, func() error {
+		for range 200 {
+			fmt.Fprintln(execx.Stdout, strings.Repeat("x", 999))
+		}
+		return nil
+	})
+	if len(res.Output) > 64<<10 || strings.Count(out.String(), "x\n") != 200 {
+		t.Errorf("kept %d bytes, showed %d lines of 200", len(res.Output), strings.Count(out.String(), "x\n"))
 	}
 }

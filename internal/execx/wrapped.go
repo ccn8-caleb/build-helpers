@@ -48,12 +48,64 @@ func WithSignals(parent context.Context) (ctx context.Context, stop func()) {
 	}
 }
 
+// ShellGone is the cause of a context that ended because the process that
+// started bh is gone (see [WatchParent]).
+type ShellGone struct{}
+
+// Error says what happened.
+func (ShellGone) Error() string { return "the shell that started bh is gone" }
+
+// What WatchParent goes by; tests replace them.
+var (
+	// parentID is the process that started bh, or once that one is gone, the
+	// system's or the container's first process.
+	parentID = os.Getppid
+	// inBackground reports whether a shell started bh with &.
+	inBackground = func() bool { return signal.Ignored(os.Interrupt) }
+)
+
+// WatchParent returns a context that ends, with [ShellGone] as its cause, when
+// the process that started bh is gone. It's for a CI system that signals only
+// the shell of a job's step when the job is cancelled: bh then hears nothing,
+// but the shell doesn't outlive it.
+//
+// A shell that puts a program in the background on purpose, with &, has it
+// ignore SIGINT. Such a program may well outlive its shell, so then the context
+// is ctx itself. So call this before [WithSignals], which changes what SIGINT
+// does.
+func WatchParent(ctx context.Context) (context.Context, context.CancelFunc) {
+	parent := parentID()
+	if parent <= 1 || inBackground() {
+		return ctx, func() {}
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	go func() {
+		t := time.NewTicker(200 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if parentID() != parent {
+					cancel(ShellGone{})
+					return
+				}
+			}
+		}
+	}()
+	return ctx, func() { cancel(nil) }
+}
+
 // Stopping is how a command from [StartWrapped] is stopped.
 type Stopping struct {
 	// Grace is how long the command may write nothing, once it's told to stop,
 	// before it's ended. Every byte it writes gives it that long again.
 	Grace time.Duration
-	// Told is called just before the command is told to stop, and Ended just
+	// Wait is how long to hold back a SIGTERM, for when whoever stopped bh
+	// signals the command as well. 0 passes it on at once.
+	Wait time.Duration
+	// Told is called when ctx ends, before the command is told, and Ended just
 	// before it's ended for its silence.
 	Told, Ended func()
 }
@@ -69,6 +121,11 @@ type wrapped struct {
 
 // endWait is how long to wait for the output of a command that was ended.
 const endWait = 2 * time.Second
+
+// restWait is how long what the command leaves running gets to end by
+// itself. The command may have told it to, and a second signal at the same
+// moment can make a shell forget the first.
+const restWait = time.Second
 
 // StartWrapped starts c, a command of the user's own choice, with its output
 // going to c.Stdout and c.Stderr (nil throws it away). wait waits for it to
@@ -87,7 +144,9 @@ const endWait = 2 * time.Second
 //   - SIGINT elsewhere goes to its whole process group, as in a terminal.
 //   - SIGTERM, or an end without a signal, goes to the command alone: its
 //     helpers, such as terraform's providers, have to outlive it. If it was a
-//     script and leaves programs running, those get SIGINT once it's gone.
+//     script and leaves programs running, those get SIGINT, unless they end
+//     within a second of it. With stop.Wait, all of this comes later, if it's
+//     still needed by then.
 func StartWrapped(ctx context.Context, c *exec.Cmd, stop Stopping) (wait func() error, err error) {
 	w := &wrapped{cmd: c, stop: stop, group: ownGroup(c)}
 	var copies []func() error
@@ -178,14 +237,17 @@ func (w *wrapped) wait(ctx context.Context, copies []func() error) error {
 	var err, copyErr error
 	var ended time.Time // when it was ended for its silence
 	var tick <-chan time.Time
-	running, open, told := true, true, false
+	running, open := true, true
+	told, sent := false, false // that ctx has ended, and that bh has told the command
+	var send time.Time         // when to
+	var rest time.Time         // when to tell what the command left behind
 	done := ctx.Done()
 	for running || open || (told && ended.IsZero() && w.group && groupAlive(w.cmd.Process)) {
 		select {
 		case err = <-exited:
 			running = false
-			if told && w.group && !interrupted(ctx) {
-				signalTo(w.cmd.Process, true, os.Interrupt) // what it left behind
+			if sent && w.group && !interrupted(ctx) {
+				rest = time.Now().Add(restWait)
 			}
 		case copyErr = <-copied:
 			open = false
@@ -196,13 +258,27 @@ func (w *wrapped) wait(ctx context.Context, copies []func() error) error {
 			tick = t.C
 			w.stop.Told()
 			w.wrote.Store(time.Now().UnixNano())
-			w.tell(ctx, running)
+			if w.stop.Wait == 0 || interrupted(ctx) {
+				w.tell(ctx, running)
+				sent = true
+			} else {
+				send = time.Now().Add(w.stop.Wait)
+			}
 		case <-tick:
+			if !sent && time.Now().After(send) {
+				w.tell(ctx, running)
+				sent = true
+				w.wrote.Store(time.Now().UnixNano()) // its time starts now
+			}
+			if !rest.IsZero() && time.Now().After(rest) {
+				signalTo(w.cmd.Process, true, os.Interrupt)
+				rest = time.Time{}
+			}
 			if !ended.IsZero() {
 				if time.Since(ended) > endWait {
 					w.close() // something out of reach still holds it
 				}
-			} else if time.Since(time.Unix(0, w.wrote.Load())) > w.stop.Grace {
+			} else if sent && time.Since(time.Unix(0, w.wrote.Load())) > w.stop.Grace {
 				w.stop.Ended()
 				ended = time.Now()
 				_ = w.cmd.Process.Kill()

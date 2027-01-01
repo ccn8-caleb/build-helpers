@@ -100,6 +100,32 @@ func TestSummaryMarkdown(t *testing.T) {
 	}
 }
 
+// TestSummaryUnfinished: a command that bh didn't see the end of stands out,
+// and so does one that ran out of memory.
+func TestSummaryUnfinished(t *testing.T) {
+	oom := rec("test", ".", records.Failed, 1000)
+	oom.ExitCode, oom.Signal, oom.OutOfMemory = 137, "SIGKILL", true
+	killed := rec("apply", ".", records.Unfinished, 0)
+	killed.ExitCode = -1
+	path := write(t, rec("init", ".", records.OK, 1000), oom, killed)
+	env := clitest.New(t)
+	r := env.Run(Command(), "report", "summary", path)
+	env.Expect(r, 0)
+	for _, want := range []string{"exit 137 (SIGKILL); out of memory\n", "UNFINISHED  ?", "the job was cancelled or killed",
+		"3 commands: 1 ok, 1 failed, 1 didn't finish; 2.0s in all"} {
+		if !strings.Contains(r.Stdout, want) {
+			t.Errorf("no %q in:\n%s", want, r.Stdout)
+		}
+	}
+	r = env.Run(Command(), "report", "summary", "-o", "markdown", path)
+	env.Expect(r, 0)
+	for _, want := range []string{"### bh report: 2 of 3 commands failed or didn't finish\n", "| ❌ | apply |"} {
+		if !strings.Contains(r.Stdout, want) {
+			t.Errorf("no %q in:\n%s", want, r.Stdout)
+		}
+	}
+}
+
 func TestSummaryJobs(t *testing.T) {
 	a := rec("terraform test", ".", records.OK, 1000)
 	a.CI = &records.CI{Platform: "github", Pipeline: "212", Job: "test"}
