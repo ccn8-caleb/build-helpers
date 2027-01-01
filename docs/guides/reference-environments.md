@@ -47,6 +47,15 @@ the app can still be scaled to 0 and back to 1. Two more scale the pre-environme
 [still updating it](../helpers/aca.md#when-azure-is-still-updating-the-app): after a canary whose time ran
 out, and during an update that something else started.
 
+The main app is then used for what the shared scenarios don't show:
+
+- **Waiting separately:** a deploy with `--wait=false`, then `bh aca wait`.
+- **Two containers and autoscaling:** the test adds a second container and an HTTP scale rule with 1 to 3
+  replicas. A deploy must change one container's image and nothing else, also while the app is scaled out
+  under light traffic, and after Azure rejects an image.
+- **Going idle:** with a minimum of 0, the app must go down to no replicas by itself, and answer a request
+  again. The cool-down takes 5 minutes, so this is checked last, after AKS.
+
 After steps 1, 3, 4 and 5 the test reads the pre-environment's count with `aws`, `az` or `kubectl`,
 so it doesn't rely on what `bh` says. On EKS, `AWS_REGION` is set to a region the cluster isn't in,
 so `deploy` and `cleanup` have to take the cluster's region from the registry.
@@ -75,6 +84,12 @@ environment has no `flux_cluster_settings` output, so a new pin that moves them 
 The environments' identities and the secrets'
 stores come from infra-nexus too, so with the [bootstrap identities](#running-from-github-actions),
 apply the bootstraps again from the new pin before the first run with them.
+
+On AKS, the test then gives the Gateway a public hostname and a certificate for it from Let's Encrypt's
+**staging** service, the way infra-nexus's `kubernetes/README.md` describes. The hostname is the free one
+Azure gives a public IP (`bh-e2e-<run>.<region>.cloudapp.azure.com`), so it needs no domain, account or
+email. The test passes when the site serves a staging certificate for that name. Browsers don't trust those,
+but issuing one works the same way as a real one.
 
 ## Cost
 
