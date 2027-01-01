@@ -236,6 +236,14 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 	})
 }
 
+// noAccessRegistry, noAccessName and noAccessImage are an image in a
+// registry the container apps can't pull from.
+const (
+	noAccessRegistry = "ghcr.io/ccn8-caleb"
+	noAccessName     = "bh-e2e-no-access"
+	noAccessImage    = noAccessRegistry + "/" + noAccessName + ":1"
+)
+
 // rejectedImage deploys an image Azure rejects while it updates a container
 // app (#48): one in a registry the app can't pull from. Azure then rejects
 // every later update too, until one names a good image, so bh has to put
@@ -243,7 +251,6 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 // with bh aca deploy on the main app, which must still scale to 0 and back
 // afterwards (the environment caps apps at 1 replica).
 func rejectedImage(t *testing.T, tg target) {
-	const registry, name = "ghcr.io/ccn8-caleb", "bh-e2e-no-access"
 	image := func(t *testing.T, app string) string {
 		t.Helper()
 		r := run(t, nil, "az", "containerapp", "show", "-g", tg.env["CONTAINER_GROUP"], "-n", app,
@@ -271,7 +278,7 @@ func rejectedImage(t *testing.T, tg target) {
 		before := image(t, tg.pre)
 		r := run(t, with(tg.env, map[string]string{
 			"DEPLOY_TARGET": "aca", "CONTAINER_SERVICE": tg.pre, "DEPLOYMENT_MODE": "canary",
-			"DOCKER_REGISTRY_URI": registry, "DEST_IMAGE": name, "TAG": "1",
+			"DOCKER_REGISTRY_URI": noAccessRegistry, "DEST_IMAGE": noAccessName, "TAG": "1",
 		}), bh, "release", "deploy", "--timeout", "10m")
 		putBack(t, r, tg.pre, before)
 		tg.scaledBack(t, r)
@@ -279,7 +286,7 @@ func rejectedImage(t *testing.T, tg target) {
 	t.Run("deploy_rejected_image", func(t *testing.T) {
 		before := image(t, tg.main)
 		env := with(tg.env, map[string]string{"CONTAINER_SERVICE": tg.main})
-		r := run(t, env, bh, "aca", "deploy", "-i", registry+"/"+name+":1", "--timeout", "10m")
+		r := run(t, env, bh, "aca", "deploy", "-i", noAccessImage, "--timeout", "10m")
 		putBack(t, r, tg.main, before)
 		tg.wantCount(t, tg.main, 1)
 		for _, n := range []int{0, 1} {
@@ -439,12 +446,13 @@ func TestAzure(t *testing.T) {
 	buildImages(t)
 	tag := push(t, base)
 
+	var aca target
 	t.Run("aca", func(t *testing.T) {
 		if out["aca_app"] == "" {
 			t.Skip("Container Apps are disabled (enable_aca = false)")
 		}
 		// An Azure registry without a cluster means Container Apps.
-		tg := target{
+		aca = target{
 			name: "aca", env: base, main: out["aca_app"], pre: out["aca_pre_app"],
 			crashSays: "exit code '3'", // from the revision's system logs
 			count: func(app string) []string {
@@ -452,9 +460,17 @@ func TestAzure(t *testing.T) {
 					"--query", "properties.template.scale.minReplicas", "-o", "tsv"}
 			},
 		}
-		scenarios(t, tg, tag)
-		rejectedImage(t, tg)
-		unfinishedUpdate(t, tg, tag)
+		scenarios(t, aca, tag)
+		rejectedImage(t, aca)
+		unfinishedUpdate(t, aca, tag)
+		// The good image again, under a second tag: a change to deploy.
+		r := run(t, with(base, map[string]string{"SOURCE_IMAGE": "bh-e2e-app:good", "TAG": "again-" + runID}), bh, "release", "push")
+		if r.code != 0 {
+			t.Fatal("pushing the good image again failed")
+		}
+		first, second := out["DOCKER_REGISTRY_URI"]+"/"+out["DEST_IMAGE"]+":"+tag, strings.TrimSpace(r.stdout)
+		waitApart(t, aca, second)
+		twoContainersScaling(t, aca, first, second)
 	})
 	t.Run("aks", func(t *testing.T) {
 		if out["aks_cluster"] == "" {
@@ -478,5 +494,9 @@ func TestAzure(t *testing.T) {
 		}
 		kc := kubeconfig(t, "-p", "azure", "-g", out["CONTAINER_GROUP"], "--cluster", out["aks_cluster"])
 		gitops(t, kc, "aks", "azure", "Key Vault")
+		publicCertificate(t, kc, out["CONTAINER_GROUP"], "Key Vault")
 	})
+	if aca.main != "" {
+		idleAndWake(t, aca)
+	}
 }

@@ -3,16 +3,19 @@
 package e2e
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -125,6 +128,91 @@ func gitops(t *testing.T, kc, cluster, env, storeSays string) {
 			if !strings.Contains(resp.body, want) {
 				t.Errorf("podinfo's answer doesn't say %q", want)
 			}
+		}
+	})
+}
+
+// publicCertificate gives the AKS cluster's Gateway a public hostname and a
+// Let's Encrypt staging certificate for it, the way infra-nexus's
+// kubernetes/README.md describes, and checks the certificate from outside.
+// The hostname is the free one Azure gives a public IP with a DNS label. The
+// patches go into Flux's gateway Kustomization instead of infra-nexus, and
+// Flux applies them. It runs after gitops, which needs the private CA's
+// certificate that this replaces.
+func publicCertificate(t *testing.T, kc, group, storeSays string) {
+	t.Run("public_certificate", func(t *testing.T) {
+		kubectl := func(args ...string) result {
+			return run(t, nil, "kubectl", append([]string{"--kubeconfig", kc}, args...)...)
+		}
+		location := run(t, nil, "az", "group", "show", "-n", group, "--query", "location", "-o", "tsv")
+		if location.code != 0 {
+			t.Fatal("reading the environment's location failed")
+		}
+		label := "bh-e2e-" + runID
+		host := label + "." + strings.TrimSpace(location.stdout) + ".cloudapp.azure.com"
+		addr := gatewayAddress(t, kubectl)
+
+		type patch struct {
+			Target map[string]string `json:"target"`
+			Patch  string            `json:"patch"`
+		}
+		apply := func(patches ...patch) {
+			t.Helper()
+			b, err := json.Marshal(map[string]any{"spec": map[string]any{"patches": patches}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r := kubectl("-n", "flux-system", "patch", "kustomizations.kustomize.toolkit.fluxcd.io", "gateway", "--type", "merge", "-p", string(b)); r.code != 0 {
+				t.Fatal("patching Flux's gateway Kustomization failed")
+			}
+		}
+		dns := patch{map[string]string{"kind": "EnvoyProxy", "name": "public"}, `- op: add
+  path: /spec/provider/kubernetes/envoyService/annotations
+  value:
+    service.beta.kubernetes.io/azure-dns-label-name: ` + label + "\n"}
+		certificate := patch{map[string]string{"kind": "Certificate", "name": "public-gateway"}, `- op: replace
+  path: /spec/issuerRef/name
+  value: letsencrypt-staging
+- op: replace
+  path: /spec/dnsNames
+  value: [` + host + "]\n"}
+
+		// The name has to resolve before the certificate is asked for: asking
+		// too early makes resolvers remember that it doesn't exist. So this
+		// asks a public one, not the machine's own.
+		apply(dns)
+		public := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, "1.1.1.1:53")
+		}}
+		eventually(t, 10*time.Minute, host+" to resolve", func() bool {
+			ips, err := public.LookupHost(context.Background(), host)
+			t.Logf("%s: %v %v", host, ips, err)
+			return slices.Contains(ips, addr)
+		})
+		apply(dns, certificate)
+
+		// Nothing trusts staging certificates, so the client doesn't verify
+		// the chain; the test checks the issuer and the name instead.
+		insecure := &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
+		t.Cleanup(func() {
+			if t.Failed() {
+				kubectl("-n", "envoy-gateway-system", "describe", "certificates,certificaterequests,orders,challenges")
+			}
+		})
+		eventually(t, 10*time.Minute, "a certificate from Let's Encrypt's staging service", func() bool {
+			conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", host+":443", insecure)
+			if err != nil {
+				t.Logf("%s: %v", host, err)
+				return false
+			}
+			defer conn.Close()
+			leaf := conn.ConnectionState().PeerCertificates[0]
+			t.Logf("%s: issued by %s for %v", host, leaf.Issuer, leaf.DNSNames)
+			return strings.Contains(leaf.Issuer.String(), "STAGING") && leaf.VerifyHostname(host) == nil
+		})
+		client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: insecure}}
+		if resp := retryGet(t, client, "https://"+host+"/"); resp.code != http.StatusOK || !strings.Contains(resp.body, storeSays) {
+			t.Errorf("got %d, want 200 from podinfo", resp.code)
 		}
 	})
 }
