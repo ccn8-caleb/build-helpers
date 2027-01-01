@@ -8,6 +8,17 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.3.2] — 2027-01-01 — A guide to giving a pipeline step its secrets
+
+A new guide shows how to give a pipeline step its secrets: which store to choose, how to put a secret in it, and how GitHub and GitLab jobs read it without a stored password. It covers OpenBao, AWS Parameter Store, AWS Secrets Manager and Azure Key Vault. `bh` itself hasn't changed.
+
+### Added
+
+- **A guide to giving a pipeline step its secrets.** It compares OpenBao, AWS Parameter Store, AWS Secrets Manager and Azure
+  Key Vault, and has the commands and jobs to use each from GitHub and GitLab without a stored password. It also says how
+  running apps should get theirs. See [Give a pipeline step its
+  secrets](https://build-docs.concatn8.com/guides/secrets/).
+
 ## [0.3.1] — 2027-01-01 — Secrets for `bh run`, and cancelled jobs that stop safely
 
 `bh run` can now give a command its secrets, straight from OpenBao or a cloud secret store, without ever showing them. It also stops commands safely: a cancelled job gives `terraform apply` time to save its state and release its lock. It no longer drops lines from a command's output, and when a job dies, the log and the report say more about what happened. **Two things change in how `bh run` behaves:** a cancelled command now gets time to finish instead of being killed at once, and in CI the output of a long command is shown while it runs.

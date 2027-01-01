@@ -28,7 +28,7 @@ account and no cluster.
 | Deploy a container to Azure Container Apps | [Deploying to Azure Container Apps](guides/gitlab-ci.md#deploying-to-azure-container-apps) |
 | Deploy a container to Kubernetes | [Deploying to Kubernetes](guides/gitlab-ci.md#deploying-to-kubernetes-aks-eks) |
 | Catch unpinned images and invalid manifests | [Lint images](helpers/kubernetes.md#lint-image-references) and [validate manifests](helpers/kubernetes.md#validate-manifests) |
-| Give a pipeline step a secret from OpenBao, AWS or Azure, without showing it | [Secrets](helpers/run.md#secrets) |
+| Give a pipeline step a secret from OpenBao, AWS or Azure, without showing it | [Give a pipeline step its secrets](guides/secrets.md) |
 | See which step of a job failed, and which is slow | [Reports](helpers/report.md#in-a-pipeline) |
 
 **Look something up**
