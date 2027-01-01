@@ -1,7 +1,7 @@
 // Command baoenv runs a command with short-lived cloud credentials from an
-// OpenBao server (Kintsugi's development OpenBao, set up with its
-// `baosetup -cloud-engines` and `-consumer build-helpers`), for local
-// real-cloud test runs:
+// OpenBao server, for local real-cloud test runs. Any server works once it
+// has the AWS and Azure secrets engines, a role for the consumer in each and
+// a token for it (the guide below has the commands):
 //
 //	go run ./testenv/cmd/baoenv -cloud aws -- make testenv-aws-cycle
 //	E2E_SECRETS=openbao make e2e-azure        # the same, through the Makefile
@@ -79,7 +79,7 @@ func newBao() (*bao, error) {
 	if token == "" {
 		file := os.Getenv("OPENBAO_TOKEN_FILE")
 		if file == "" {
-			return nil, errors.New("set OPENBAO_TOKEN_FILE to the consumer's token (kintsugi/infra/openbao/secrets/build-helpers-token), or OPENBAO_TOKEN")
+			return nil, errors.New("set OPENBAO_TOKEN_FILE to the file with the consumer's token, or OPENBAO_TOKEN (setup: https://build-docs.concatn8.com/guides/reference-environments/#local-credentials-from-openbao)")
 		}
 		raw, err := os.ReadFile(file)
 		if err != nil {
@@ -99,7 +99,7 @@ type secret struct {
 
 // call makes one API request and decodes the answer. An error names the
 // request and gives OpenBao's reason, with a hint for the two usual causes:
-// the server isn't running, or the consumer doesn't have the engine role.
+// the server isn't running, or the token can't read that path.
 func (b *bao) call(ctx context.Context, method, path string, query url.Values) (secret, error) {
 	u := b.addr + "/v1/" + path
 	if len(query) > 0 {
@@ -112,7 +112,7 @@ func (b *bao) call(ctx context.Context, method, path string, query url.Values) (
 	req.Header.Set("X-Vault-Token", b.token)
 	resp, err := b.http.Do(req)
 	if err != nil {
-		return secret{}, fmt.Errorf("OpenBao at %s: %w (is Kintsugi's OpenBao running?)", b.addr, err)
+		return secret{}, fmt.Errorf("OpenBao at %s: %w (is OpenBao running?)", b.addr, err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -126,7 +126,7 @@ func (b *bao) call(ctx context.Context, method, path string, query url.Values) (
 		// OpenBao's errors can be multi-line ("1 error occurred:\n\t* ..."); one line reads better.
 		msg := strings.Join(strings.Fields(strings.Join(s.Errors, "; ")), " ")
 		if resp.StatusCode == http.StatusForbidden {
-			msg += " (does the consumer have this engine role? baosetup -consumer ... -consumer-aws-role-arn / -consumer-azure-app-object-id)"
+			msg += " (has the token expired, or does its policy not allow this path?)"
 		}
 		return secret{}, fmt.Errorf("%s %s: HTTP %d %s", method, path, resp.StatusCode, msg)
 	}

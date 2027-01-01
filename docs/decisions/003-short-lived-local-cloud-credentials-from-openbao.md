@@ -4,6 +4,13 @@
 
 Decided (2026-12-02).
 
+**Update (2027-01-01):** `baosetup` and the OpenBao setup this record describes are no longer in
+Kintsugi's repository. The decision stands, but the setup now uses OpenBao's own `bao` commands, so it
+works with any OpenBao server:
+[the guide](../guides/reference-environments.md#local-credentials-from-openbao) has them. The AWS
+credentials' field names, one of the open points below, were confirmed on the pinned plugin with a
+stand-in for AWS. The Azure points are still open.
+
 ## Context
 
 The real-cloud tests ([decision 002](002-test-releases-against-short-lived-cloud-environments.md))
