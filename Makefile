@@ -126,7 +126,7 @@ e2e-local:
 
 # make e2e-aws / e2e-azure: create, test and always destroy. With
 # E2E_SECRETS=openbao, the whole run gets short-lived credentials from
-# Kintsugi's OpenBao (testenv/cmd/baoenv; set OPENBAO_TOKEN_FILE), instead of
+# an OpenBao server (testenv/cmd/baoenv; set OPENBAO_TOKEN_FILE), instead of
 # your own aws/az sign-ins.
 E2E_SECRETS ?=
 e2e-%:
