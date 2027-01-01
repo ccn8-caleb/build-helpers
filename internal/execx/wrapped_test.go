@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -44,6 +45,8 @@ func TestStartWrapped(t *testing.T) {
 	tests := []struct {
 		name, script string
 		cause        error
+		wait         time.Duration
+		all          bool // every process gets the signal first, as GitLab does it
 		grace        time.Duration
 		want, not    string // in the output
 		exit         int    // -1: ended by a signal
@@ -51,22 +54,37 @@ func TestStartWrapped(t *testing.T) {
 		under        time.Duration
 	}{
 		// Longer than the grace period, but never silent for that long.
-		{"SIGTERM, saves and ends", counts, sigterm, time.Second, "saved, 1 signals", "", 5, false, 9 * time.Second},
-		{"SIGINT, saves and ends", counts, sigint, time.Second, "saved, 1 signals", "", 5, false, 9 * time.Second},
-		{"no signal, saves and ends", counts, nil, time.Second, "saved, 1 signals", "", 5, false, 9 * time.Second},
+		{"SIGTERM, saves and ends", counts, sigterm, 0, false, time.Second, "saved, 1 signals", "", 5, false, 9 * time.Second},
+		{"SIGINT, saves and ends", counts, sigint, 0, false, time.Second, "saved, 1 signals", "", 5, false, 9 * time.Second},
+		{"no signal, saves and ends", counts, nil, 0, false, time.Second, "saved, 1 signals", "", 5, false, 9 * time.Second},
 		// As terraform and its providers: the helper must not be told to end.
 		{"SIGTERM, a helper outlives it", `sleep 20 & h=$!; trap 'sleep 0.3; kill -0 $h && echo helper alive; kill $h; exit 4' TERM; echo ready; wait`,
-			sigterm, 5 * time.Second, "helper alive", "", 4, false, 9 * time.Second},
+			sigterm, 0, false, 5 * time.Second, "helper alive", "", 4, false, 9 * time.Second},
 		// The script dies of SIGTERM; the tool it ran still gets to save.
 		{"SIGTERM, a script around a tool", `sh -c '` + strings.ReplaceAll(counts, "'", `"`) + `'; echo next`,
-			sigterm, time.Second, "saved, 1 signals", "next", -1, false, 9 * time.Second},
+			sigterm, 0, false, time.Second, "saved, 1 signals", "next", -1, false, 9 * time.Second},
+		// The script tells its helper itself, so bh mustn't as well.
+		{"SIGTERM, a helper told by the command", `#bash
+trap 'kill $h; exit 3' TERM
+(n=0; trap 'n=$((n+1))' INT TERM; echo ready; while [ $n -eq 0 ]; do sleep 0.1; done
+for i in 1 2 3 4 5; do sleep 0.1; done; echo "helper saved, $n signals") & h=$!
+while :; do sleep 0.1; done`,
+			sigterm, 0, false, 5 * time.Second, "helper saved, 1 signals", "", 3, false, 5 * time.Second},
 		{"SIGTERM, doesn't respond", `trap '' INT TERM; echo ready; sleep 20; echo next`,
-			sigterm, 500 * time.Millisecond, "ready", "next", -1, true, 5 * time.Second},
+			sigterm, 0, false, 500 * time.Millisecond, "ready", "next", -1, true, 5 * time.Second},
 		{"SIGINT, doesn't respond", `trap '' INT TERM; echo ready; sleep 20; echo next`,
-			sigint, 500 * time.Millisecond, "ready", "next", -1, true, 5 * time.Second},
+			sigint, 0, false, 500 * time.Millisecond, "ready", "next", -1, true, 5 * time.Second},
+		// As on GitLab: it has been told already, and mustn't be told again.
+		{"SIGTERM, each process gets it", counts, sigterm, time.Minute, true, time.Second, "saved, 1 signals", "", 5, false, 9 * time.Second},
+		{"SIGTERM, each process gets it, a script around a tool", `trap 'exit 1' TERM; (` + counts + `) & wait`,
+			sigterm, time.Minute, true, time.Second, "saved, 1 signals", "", 1, false, 9 * time.Second},
+		{"SIGTERM, passed on later", counts, sigterm, 500 * time.Millisecond, false, time.Second, "saved, 1 signals", "", 5, false, 9 * time.Second},
+		// Told before it's ended, though it's silent for longer than it may be.
+		{"SIGTERM, passed on later, silent", `trap 'echo saved; exit 3' TERM; echo ready; sleep 1.2; sleep 9`,
+			sigterm, time.Second, false, 400 * time.Millisecond, "saved", "", 3, false, 5 * time.Second},
 		// It has ended, but left something that holds its output.
 		{"SIGTERM, only a leftover", `(trap '' INT; echo ready; exec sleep 20) & exit 0`,
-			sigterm, 500 * time.Millisecond, "ready", "", 0, true, 5 * time.Second},
+			sigterm, 0, false, 500 * time.Millisecond, "ready", "", 0, true, 5 * time.Second},
 	}
 	defer func(f func() bool) { hasTerminal = f }(hasTerminal)
 	hasTerminal = func() bool { return false }
@@ -76,12 +94,22 @@ func TestStartWrapped(t *testing.T) {
 				t.Parallel()
 				ctx, cancel := context.WithCancelCause(context.Background())
 				defer cancel(nil)
-				out := &readyWriter{ready: func() { cancel(tt.cause) }}
-				c := exec.Command("sh", "-c", tt.script)
+				shell := "sh"
+				if strings.HasPrefix(tt.script, "#bash") {
+					shell = "bash" // in sh, a program in the background can't trap SIGINT
+				}
+				c := exec.Command(shell, "-c", tt.script)
+				out := &readyWriter{ready: func() {
+					if tt.all {
+						signalTo(c.Process, true, syscall.SIGTERM)
+						time.Sleep(300 * time.Millisecond)
+					}
+					cancel(tt.cause)
+				}}
 				c.Stdout, c.Stderr = out, out
 				told, ended := 0, 0
 				start := time.Now()
-				wait, err := StartWrapped(ctx, c, Stopping{Grace: tt.grace, Told: func() { told++ }, Ended: func() { ended++ }})
+				wait, err := StartWrapped(ctx, c, Stopping{Grace: tt.grace, Wait: tt.wait, Told: func() { told++ }, Ended: func() { ended++ }})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -176,5 +204,49 @@ func TestWithSignals(t *testing.T) {
 	}
 	if got := (Signalled{syscall.SIGHUP}).Error(); got != "got signal hangup" {
 		t.Error(got)
+	}
+}
+
+func TestWatchParent(t *testing.T) {
+	defer func(f func() int, g func() bool) { parentID, inBackground = f, g }(parentID, inBackground)
+	inBackground = func() bool { return false }
+	var parent atomic.Int64
+	parent.Store(4321)
+	parentID = func() int { return int(parent.Load()) }
+
+	ctx, stop := WatchParent(context.Background())
+	defer stop()
+	select {
+	case <-ctx.Done():
+		t.Fatal("ended while the shell was there")
+	case <-time.After(500 * time.Millisecond):
+	}
+	parent.Store(1)
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("didn't notice that the shell was gone")
+	}
+	if !errors.Is(context.Cause(ctx), ShellGone{}) {
+		t.Errorf("cause: %v", context.Cause(ctx))
+	}
+
+	// One that stops in the normal way isn't ShellGone.
+	parent.Store(4321)
+	ctx, stop = WatchParent(context.Background())
+	stop()
+	if <-ctx.Done(); errors.Is(context.Cause(ctx), ShellGone{}) {
+		t.Error("stopped, but the cause is ShellGone")
+	}
+
+	// In the background (&), and without a shell to begin with.
+	inBackground = func() bool { return true }
+	if ctx, _ := WatchParent(context.Background()); ctx != context.Background() {
+		t.Error("watches the shell of a program in the background")
+	}
+	inBackground = func() bool { return false }
+	parent.Store(1)
+	if ctx, _ := WatchParent(context.Background()); ctx != context.Background() {
+		t.Error("watches process 1")
 	}
 }

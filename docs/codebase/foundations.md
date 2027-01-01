@@ -129,11 +129,21 @@ can be halfway through something, so there's no fixed time to stop.
 4. From then on, each tick checks how long the command has been silent. After
    [`Stopping.Grace`](/code/internal/execx/#type-stopping) it's killed, with its group.
 
+[`WatchParent`](/code/internal/execx/#func-watchparent) is for GitHub, which signals only the step's shell. It ends the
+context when the process that started `bh` is gone (`ShellGone`), unless `bh` was put in the background with `&`. `main`
+uses it in GitHub Actions only.
+
 `WithSignals` makes the context that Ctrl-C and `SIGTERM` end, with the signal as its cause (`Signalled`), which
 `interrupted` reads.
 
 `internal/execx/wrapped_test.go` stops scripts in each of these ways, and has them count the signals they get.
 `internal/execx/patient_test.go` fills a pipe that doesn't wait.
+
+### `internal/execx/memory.go`
+
+[`MemoryKills`](/code/internal/execx/#func-memorykills) reads how many programs Linux has killed for lack of memory in
+`bh`'s control group, which is the container in a container. Without that count (another system, or version 1 of
+control groups) it says so, and `bh` keeps quiet about memory. `internal/execx/memory_test.go` gives it files of its own.
 
 `internal/execx/execx_test.go` runs each function with a real shell, and `internal/execx/stop_test.go`
 stops a script that started another program.

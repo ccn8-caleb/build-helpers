@@ -44,8 +44,11 @@ with more to report. In order, it:
    `changes`
 4. prints the line, with the output after it if the step failed
 
-[`Reporter.ShowNow`](/code/internal/steps/#func-reporter-shownow) is for a step that's being stopped. It shows what
-`capture` holds and has the rest follow as it comes, and the step's end then doesn't show it again.
+**Live output.** `capture` holds the output, and can go live: it then shows what it has and passes on the rest as it
+comes, and the step's end doesn't show it again. That happens when the step has run for `LiveAfter` (a timer calls
+`show`), when it has written more than `LiveSize` (in `Write`), or when it's being stopped
+([`ShowNow`](/code/internal/steps/#func-reporter-shownow)). Output that `bh` still holds is lost if `bh` is killed, and
+fills its memory, so from then on it keeps only the last 64 KiB. Both limits are off unless the caller sets them.
 
 It returns a [`Result`](/code/internal/steps/#type-result), whose `ExitCode` and `Signal` follow the
 shell's convention: a process ended by signal *n* exits 128 + *n*.
@@ -105,6 +108,11 @@ that an unknown tool gets nothing.
 [`Record`](/code/internal/report/#type-record)s. `CIOf` turns the detected CI system into the record's
 `ci` field. Adding a field is safe; any other change to them needs a new `Schema`.
 
+**Unfinished records.** A record is written twice: when its command starts, as
+[`Unfinished`](/code/internal/report/#constants), and when it ends. The second takes the place of the first, which
+`Append` finds by its run ID, since a run has one command going at a time. If `bh` is killed in between, the first
+stays, and that's how a later step can tell.
+
 **Writing.** [`Append`](/code/internal/report/#func-append) reads the file, adds the records, writes a
 temporary file next to it and renames that over the original, so a reader never sees half a report.
 It refuses a file that isn't a report it understands, rather than overwrite it. `Parse` is the
@@ -152,11 +160,17 @@ and takes away the variables in `githubFiles`, through which a step can show som
 
 [`execx.StartWrapped`](foundations.md#internalexecxwrappedgo) runs it, and stops it with care when the context ends:
 only after `Grace` without output is it killed ([`DefaultGrace`](/code/internal/runner/#constants) if that isn't set).
+`why` puts what stopped `bh` into words. `signalWait` is for GitLab, which signals the command itself: `bh` then holds
+back its own signal, because a second one makes terraform quit without saving.
+
+**Out of memory.** `command` asks [`execx.MemoryKills`](foundations.md#internalexecxmemorygo) before and after. If the
+count went up and the command failed, the record and the status line say so.
 
 [`Runner.Work`](/code/internal/runner/#func-runner-work) is a step that `bh` does itself with the help of a
 tool, such as reading secrets: it gets a status line and a record like a command's, but the tool's output
-goes to `bh`, or nowhere, and not to the log. `record`, `add` and `warnLost` are what it shares with `Step`: starting a
-record, writing it, and saying so when it couldn't be written.
+goes to `bh`, or nowhere, and not to the log. `record`, `addStarted`, `add` and `warnLost` are what it shares with `Step`:
+making a record, writing it at the start and at the end, and saying so when it couldn't be written. Live output is off
+here, and for a command that got secrets.
 
 ### `internal/runner/finder.go`
 

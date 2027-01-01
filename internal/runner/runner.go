@@ -69,6 +69,9 @@ type Runner struct {
 	reportErr error
 }
 
+// memoryKills counts the programs killed for lack of memory. Tests replace it.
+var memoryKills = execx.MemoryKills
+
 // DefaultGrace is how long a command may be silent while it stops. It's
 // longer than the 10 seconds between terraform's messages while it waits for a
 // change to finish.
@@ -101,6 +104,10 @@ func (r Result) Passed() bool { return r.Outcome == report.OK || r.Outcome == re
 // needs.
 func (r *Runner) Step(ctx context.Context, name, dir string, cmds ...Command) Result {
 	r.step = name
+	rep := r.Reporter
+	if r.Withhold {
+		rep.LiveAfter, rep.LiveSize = 0, 0 // there's nothing to show
+	}
 	var last report.Record
 	// RunTimed reads pass after the step, so it gets the codes of the
 	// command that ran last: an earlier one's failure never passes as a
@@ -108,7 +115,7 @@ func (r *Runner) Step(ctx context.Context, name, dir string, cmds ...Command) Re
 	pass := map[int]string{}
 	summary := func(string) string { return tools.FormatSummary(last.Summary) }
 	reported := r.reportErr
-	r.Reporter.RunTimed(name, pass, summary, func() error {
+	rep.RunTimed(name, pass, summary, func() error {
 		var err error
 		for i, c := range cmds {
 			if i == len(cmds)-1 {
@@ -124,6 +131,9 @@ func (r *Runner) Step(ctx context.Context, name, dir string, cmds ...Command) Re
 		}
 		return err
 	})
+	if last.OutOfMemory {
+		fmt.Fprintln(r.Reporter.W, "    the job ran out of memory: the system killed a program while this ran")
+	}
 	if r.Withhold && r.Messages != nil && last.Outcome == report.Failed {
 		fmt.Fprintf(r.Reporter.W, "    its output had %s\n", had(last.Messages))
 	}
@@ -151,10 +161,13 @@ func had(messages []string) string {
 // isn't installed.
 func (r *Runner) Work(name, dir string, argv []string, work func(*report.Record) error) Result {
 	rec := r.record(name, dir, argv)
+	r.addStarted(rec)
+	rep := r.Reporter
+	rep.LiveAfter, rep.LiveSize = 0, 0 // argv's output isn't to be shown
 	summary := func(string) string { return tools.FormatSummary(rec.Summary) }
 	reported := r.reportErr
 	start := time.Now()
-	r.Reporter.RunTimed(name, nil, summary, func() error {
+	rep.RunTimed(name, nil, summary, func() error {
 		err := work(&rec)
 		rec.DurationMS = time.Since(start).Milliseconds()
 		res := steps.Result{Err: err}
@@ -175,6 +188,14 @@ func (r *Runner) Work(name, dir string, argv []string, work func(*report.Record)
 	})
 	r.warnLost(reported)
 	return Result{Outcome: rec.Outcome, ExitCode: rec.ExitCode, Error: rec.Error}
+}
+
+// addStarted writes that a command has started, so that the report says so if
+// bh is killed before the command ends. add puts the finished record in its
+// place.
+func (r *Runner) addStarted(rec report.Record) {
+	rec.Outcome, rec.ExitCode = report.Unfinished, -1
+	r.add(rec)
 }
 
 // add writes a record to the report, if there is one. After a first failure
@@ -219,11 +240,13 @@ func (r *Runner) command(ctx context.Context, dir string, c Command) (report.Rec
 		name = report.Name(argv)
 	}
 	rec := r.record(name, dir, argv)
+	r.addStarted(rec)
 	if r.Echo {
 		fmt.Fprintf(execx.Stderr, "+ %s %s\n", argv[0], strings.Join(argv[1:], " "))
 	}
 	start := time.Now()
 	out, find := &tail{max: 64 << 10}, newFinder(r.Messages)
+	kills, counted := memoryKills()
 	err := r.exec(ctx, dir, argv, out, find)
 	rec.DurationMS = time.Since(start).Milliseconds()
 	rec.Summary = tools.Summary(argv, out.String())
@@ -242,6 +265,8 @@ func (r *Runner) command(ctx context.Context, dir string, c Command) (report.Rec
 		} else {
 			rec.Outcome, rec.Signal = report.Failed, res.Signal()
 			rec.Messages = find.found
+			after, _ := memoryKills()
+			rec.OutOfMemory = counted && after > kills
 		}
 	}
 	return rec, err
@@ -284,8 +309,9 @@ func (r *Runner) exec(ctx context.Context, dir string, argv []string, out io.Wri
 	}
 	wait, err := execx.StartWrapped(ctx, c, execx.Stopping{
 		Grace: grace,
+		Wait:  r.signalWait(),
 		Told: func() {
-			r.Reporter.ShowNow(fmt.Sprintf("%s: told to stop (%v), and given time to do it safely", r.step, context.Cause(ctx)))
+			r.Reporter.ShowNow(fmt.Sprintf("%s: told to stop (%v), and given time to do it safely", r.step, r.why(ctx)))
 		},
 		Ended: func() {
 			r.Reporter.ShowNow(fmt.Sprintf("%s: wrote nothing for %v after it was told to stop, so bh ends it", r.step, grace))
@@ -295,6 +321,33 @@ func (r *Runner) exec(ctx context.Context, dir string, argv []string, out io.Wri
 		return &startError{err}
 	}
 	return wait()
+}
+
+// gitlabWait is how long to hold back a SIGTERM in a GitLab job. GitLab ends
+// the job before that (about 12 seconds after bh gets the signal, with runner
+// 19.7), so it's only for a signal that came from something else.
+const gitlabWait = 15 * time.Second
+
+// signalWait is [execx.Stopping.Wait] here. When a job in a container is
+// cancelled, GitLab's runner sends SIGTERM to each of its processes, the
+// innermost first. By the time bh gets it, the command has had one, and a
+// second would make terraform quit without saving its state.
+func (r *Runner) signalWait() time.Duration {
+	if r.Env.Platform == ci.GitLab && os.Getenv("CI_DISPOSABLE_ENVIRONMENT") == "true" {
+		return gitlabWait
+	}
+	return 0
+}
+
+// why says what stopped bh, for a status line. In CI, a signal is how a
+// job is cancelled, also at its time limit.
+func (r *Runner) why(ctx context.Context) string {
+	cause := context.Cause(ctx)
+	var sig execx.Signalled
+	if r.Env.Platform != ci.Local && (errors.As(cause, &sig) || errors.Is(cause, execx.ShellGone{})) {
+		return "the job was cancelled or timed out; " + cause.Error()
+	}
+	return cause.Error()
 }
 
 // githubFiles are the variables with the files through which a step shows

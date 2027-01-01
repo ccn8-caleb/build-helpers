@@ -100,6 +100,35 @@ func TestAppend(t *testing.T) {
 	}
 }
 
+// TestAppendUnfinished: a finished record takes the place of its own run's
+// unfinished one, and of no other.
+func TestAppendUnfinished(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.json")
+	killed := Record{Name: "apply", RunID: "a", Outcome: Unfinished, ExitCode: -1}
+	started := Record{Name: "test", RunID: "b", Outcome: Unfinished, ExitCode: -1}
+	other := Record{Name: "lint", RunID: "c", Outcome: OK}
+	ended := Record{Name: "test", RunID: "b", Outcome: Failed, ExitCode: 1, OutOfMemory: true}
+	next := Record{Name: "plan", RunID: "b", Outcome: OK}
+	for _, r := range []Record{killed, started, other, ended, next} {
+		if err := Append(path, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := Parse(path, data)
+	if err != nil || !reflect.DeepEqual(doc.Records, []Record{killed, ended, other, next}) {
+		t.Errorf("%v\n%s", err, data)
+	}
+	for _, want := range []string{`"outcome": "unfinished"`, `"exit_code": -1`, `"out_of_memory": true`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("no %s in the file", want)
+		}
+	}
+}
+
 func TestAppendRefuses(t *testing.T) {
 	dir := t.TempDir()
 	for name, content := range map[string]string{

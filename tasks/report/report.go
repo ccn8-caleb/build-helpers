@@ -35,7 +35,8 @@ func summaryCmd() *cobra.Command {
 		Short: "Show a report's commands as a table of steps, outcomes and durations",
 		Long: "Read the report in FILE (default: BH_REPORT; - for stdin) and print a table of the\n" +
 			"commands it records, in order: each one's step, directory, outcome, duration, and its\n" +
-			"exit code and summary when it has them, then a line of totals. --format markdown prints\n" +
+			"exit code and summary when it has them, then a line of totals. UNFINISHED is a command that\n" +
+			"bh didn't see end, because bh was killed or the command still runs. --format markdown prints\n" +
 			"a heading and a markdown table, for bh github summary or bh github comment.\n\n" +
 			"Run it last in a job, even when an earlier step failed (if: always() on GitHub, when:\n" +
 			"always on GitLab), to see every step that recorded something. A Job column appears when\n" +
@@ -143,13 +144,18 @@ func Markdown(w io.Writer, recs []records.Record) {
 		fmt.Fprintln(w, "### bh report: no commands recorded")
 		return
 	}
-	failed := 0
+	failed, unfinished := 0, 0
 	for _, r := range recs {
-		if r.Outcome == records.Failed || r.Outcome == records.Error {
+		switch r.Outcome {
+		case records.Failed, records.Error:
 			failed++
+		case records.Unfinished:
+			unfinished++
 		}
 	}
 	switch {
+	case unfinished > 0:
+		fmt.Fprintf(w, "### bh report: %d of %s failed or didn't finish\n\n", failed+unfinished, commands(len(recs)))
 	case failed > 0:
 		fmt.Fprintf(w, "### bh report: %d of %s failed\n\n", failed, commands(len(recs)))
 	case len(recs) == 1:
@@ -191,6 +197,7 @@ func Totals(recs []records.Record) string {
 	var parts []string
 	for _, o := range []struct{ outcome, label string }{
 		{records.OK, "ok"}, {records.Changes, "with changes"}, {records.Failed, "failed"}, {records.Error, "couldn't start"},
+		{records.Unfinished, "didn't finish"},
 	} {
 		if n := counts[o.outcome]; n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n, o.label))
@@ -212,12 +219,17 @@ func commands(n int) string {
 func details(r records.Record) string {
 	var parts []string
 	switch {
+	case r.Outcome == records.Unfinished:
+		parts = append(parts, "bh didn't see it end: the job was cancelled or killed, or it's still running")
 	case r.Error != "":
 		parts = append(parts, r.Error)
 	case r.Signal != "":
 		parts = append(parts, fmt.Sprintf("exit %d (%s)", r.ExitCode, r.Signal))
 	case r.ExitCode != 0:
 		parts = append(parts, fmt.Sprintf("exit %d", r.ExitCode))
+	}
+	if r.OutOfMemory {
+		parts = append(parts, "out of memory")
 	}
 	if s := tools.FormatSummary(r.Summary); s != "" {
 		parts = append(parts, s)
@@ -230,6 +242,9 @@ func details(r records.Record) string {
 
 // duration is a record's duration as bh's status lines print it.
 func duration(r records.Record) string {
+	if r.Outcome == records.Unfinished {
+		return "?"
+	}
 	return steps.FormatDuration(time.Duration(r.DurationMS) * time.Millisecond)
 }
 
@@ -238,6 +253,8 @@ func outcomeWord(outcome string) string {
 	switch outcome {
 	case records.Failed, records.Error:
 		return "FAILED"
+	case records.Unfinished:
+		return "UNFINISHED"
 	}
 	return outcome
 }

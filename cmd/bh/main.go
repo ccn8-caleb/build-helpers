@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/ccn8-caleb/build-helpers/internal/app"
+	"github.com/ccn8-caleb/build-helpers/internal/ci"
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 	"github.com/ccn8-caleb/build-helpers/internal/execx"
 )
@@ -18,8 +19,13 @@ import (
 // cancels, and exits with the code [cli.Execute] returns. stop is called
 // before os.Exit, which would skip a deferred call.
 func main() {
-	ctx, stop := execx.WithSignals(context.Background())
+	ctx, unwatch := context.Background(), func() {}
+	if ci.Detect(nil).Platform == ci.GitHub {
+		ctx, unwatch = execx.WatchParent(ctx)
+	}
+	ctx, stop := execx.WithSignals(ctx)
 	code := cli.Execute(ctx, app.NewRoot(), os.Stderr)
 	stop()
+	unwatch()
 	os.Exit(code)
 }

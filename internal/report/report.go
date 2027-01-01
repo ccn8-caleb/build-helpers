@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +46,10 @@ const (
 	Changes = "changes" // it passed and reported changes: terraform plan -detailed-exitcode's exit 2
 	Failed  = "failed"  // the command ran and exited non-zero, or was killed
 	Error   = "error"   // the command couldn't be started (not found, say)
+	// Unfinished is a record's outcome from when the command starts until it
+	// ends. One that stays like that is of a command that bh didn't see the end
+	// of, because bh was killed. Its ExitCode is -1.
+	Unfinished = "unfinished"
 )
 
 // Document is a report file.
@@ -70,7 +75,8 @@ type Record struct {
 	Started    time.Time `json:"started"`
 	DurationMS int64     `json:"duration_ms"`
 	// ExitCode is the command's exit code, or 128 plus the signal's
-	// number when a signal ended it, as a shell reports it.
+	// number when a signal ended it, as a shell reports it. It's -1 while
+	// Outcome is Unfinished.
 	ExitCode int    `json:"exit_code"`
 	Outcome  string `json:"outcome"`
 	// Signal names the signal that ended the command, such as SIGTERM.
@@ -78,6 +84,9 @@ type Record struct {
 	// Error says why the command couldn't be started, with Outcome Error,
 	// or why a step of bh's own failed when no exit code can say it.
 	Error string `json:"error,omitempty"`
+	// OutOfMemory says that the system killed a program for lack of memory
+	// while the command ran, and the command failed.
+	OutOfMemory bool `json:"out_of_memory,omitempty"`
 	// Summary is a tool's own summary when bh recognises one, such as
 	// terraform test's counts.
 	Summary map[string]int `json:"summary,omitempty"`
@@ -121,7 +130,9 @@ func CIOf(env ci.Env) *CI {
 }
 
 // Append adds records to the report at path, creating it (and its
-// directory) if it doesn't exist. It refuses a file that isn't a report,
+// directory) if it doesn't exist. A record takes the place of the
+// [Unfinished] one of the same run, if there is one: a run has one command
+// going at a time, and records it when it starts and when it ends. Append refuses a file that isn't a report,
 // or is one of another schema version, rather than overwrite it. The new
 // file replaces the old one in one rename, so a reader never sees half a
 // report; two processes appending at the same moment can still lose one
@@ -138,7 +149,14 @@ func Append(path string, records ...Record) error {
 			return fmt.Errorf("%w; not overwriting it", err)
 		}
 	}
-	doc.Records = append(doc.Records, records...)
+	for _, rec := range records {
+		i := slices.IndexFunc(doc.Records, func(r Record) bool { return r.Outcome == Unfinished && r.RunID == rec.RunID })
+		if i < 0 {
+			doc.Records = append(doc.Records, rec)
+		} else {
+			doc.Records[i] = rec
+		}
+	}
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err

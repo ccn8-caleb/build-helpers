@@ -57,7 +57,20 @@ func ModeFor(verbose bool, env ci.Env) Mode {
 type Reporter struct {
 	W    io.Writer
 	Mode Mode
+	// LiveAfter and LiveSize are when [Reporter.RunTimed] stops holding a
+	// step's output and shows it as it comes: once the step has run for that
+	// long, or written that many bytes. 0 is never. Output that bh still holds
+	// is lost if bh is killed, and takes up memory.
+	LiveAfter time.Duration
+	LiveSize  int
 }
+
+// The usual [Reporter.LiveAfter] and [Reporter.LiveSize]: long enough that a
+// quick step stays one line.
+const (
+	DefaultLiveAfter = 30 * time.Second
+	DefaultLiveSize  = 1 << 20
+)
 
 // Run runs fn as the step called name and reports how it went. Unless the
 // mode is Verbose, output that fn's execx calls write is captured while it
@@ -172,7 +185,8 @@ var signalNames = map[syscall.Signal]string{
 
 // RunTimed is [Reporter.Run] with the step's duration and exit code in its
 // status line, which it prints in every mode (after the output, when
-// Verbose):
+// Verbose). A long step's output is shown before it ends, as of
+// [Reporter.LiveAfter]:
 //
 //	==> terraform test: ok in 4.2s (3 passed, 0 failed)
 //	==> terraform plan: changes in 1.1s (1 to add, 0 to change, 0 to destroy)
@@ -197,7 +211,10 @@ func (r Reporter) RunTimed(name string, pass map[int]string, summary func(out st
 		res.Err = fn()
 		res.Output = tail.String()
 	} else {
-		out := &capture{}
+		out := &capture{w: r.W, name: name, size: r.LiveSize}
+		if r.LiveAfter > 0 {
+			defer time.AfterFunc(r.LiveAfter, out.show).Stop()
+		}
 		execx.Stdout, execx.Stderr = out, out
 		res.Err = fn()
 		res.Output, shown = out.end()
@@ -250,55 +267,88 @@ func (r Reporter) RunTimed(name string, pass map[int]string, summary func(out st
 }
 
 // ShowNow prints note as a status line, and then what the step that's running
-// has written so far, if it's being captured. From there on its output is shown
-// as it comes, and not again at the end. It's for when the step may not
-// get to its end: output that bh still holds when it's killed is lost.
+// has written so far, if it's being held. From there on its output is shown as
+// it comes, and not again at the end. It's for when the step may not get to its
+// end.
 func (r Reporter) ShowNow(note string) {
-	w := execx.Patient(r.W)
-	fmt.Fprintf(w, "==> %s\n", note)
+	fmt.Fprintf(execx.Patient(r.W), "==> %s\n", note)
 	if c, ok := execx.Stdout.(*capture); ok {
-		c.show(w)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.goLive()
 	}
 }
 
-// capture keeps a step's output until the step ends, or until show.
+// capture holds a step's output until the step ends, or until it goes live:
+// then what there is gets shown, and the rest as it comes.
 type capture struct {
-	mu   sync.Mutex
-	buf  bytes.Buffer
-	live io.Writer // where it's shown as it comes, after show
+	w    io.Writer
+	name string // of the step
+	size int    // how much to hold, or 0 for any amount
+
+	mu    sync.Mutex
+	buf   bytes.Buffer
+	live  bool
+	ended bool
+	tail  tailBuffer // what buf is for, once it's live
 }
 
 // Write adds p, and shows it if it's time to.
 func (c *capture) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.buf.Write(p)
-	if c.live != nil {
-		return c.live.Write(p)
+	if !c.live && c.size > 0 && c.buf.Len()+len(p) > c.size {
+		c.announce()
 	}
-	return len(p), nil
+	if c.live {
+		c.tail.Write(p)
+		return c.w.Write(p)
+	}
+	return c.buf.Write(p)
 }
 
-// show writes what there is to w, and has the rest follow as it comes.
-func (c *capture) show(w io.Writer) {
+// show goes live with a line that says so, unless it's too late for that.
+func (c *capture) show() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.live == nil {
-		c.live = w
-		w.Write(c.buf.Bytes())
+	if !c.live && !c.ended {
+		c.announce()
 	}
 }
 
-// end returns the whole output, and whether it has been shown. If it has, its
-// last line is ended, so that the status line gets one of its own.
+// announce says that the output will be live, and goes live. If bh is
+// killed after this, it's also what shows that the step never ended.
+func (c *capture) announce() {
+	fmt.Fprintf(c.w, "==> %s: still running, so here is its output as it comes\n", c.name)
+	c.goLive()
+}
+
+// goLive shows what there is and has the rest follow. c.mu is held.
+func (c *capture) goLive() {
+	if c.live {
+		return
+	}
+	c.live, c.tail.max = true, 64<<10
+	c.w.Write(c.buf.Bytes())
+	c.tail.Write(c.buf.Bytes())
+	c.buf = bytes.Buffer{} // it can be large
+}
+
+// end returns the output, or only the end of it if it was shown, and whether
+// it was. The last line shown is ended, so that the status line gets one of
+// its own.
 func (c *capture) end() (out string, shown bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out = c.buf.String()
-	if c.live != nil && out != "" && !strings.HasSuffix(out, "\n") {
-		fmt.Fprintln(c.live)
+	c.ended = true
+	if !c.live {
+		return c.buf.String(), false
 	}
-	return out, c.live != nil
+	out = c.tail.String()
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		fmt.Fprintln(c.w)
+	}
+	return out, true
 }
 
 // FormatDuration prints a step's duration for people: tenths of a second

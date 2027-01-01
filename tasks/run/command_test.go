@@ -494,7 +494,7 @@ func TestRunValsStopped(t *testing.T) {
 	if err := cmd.ExecuteContext(ctx); err == nil || err.Error() != "stopped: got SIGTERM" {
 		t.Errorf("err = %v", err)
 	}
-	if !strings.Contains(out.String(), "==> migrate: told to stop (got SIGTERM)") || !strings.Contains(out.String(), "==> migrate: FAILED (exit 7)") {
+	if !strings.Contains(out.String(), "==> migrate: told to stop (the job was cancelled or timed out; got SIGTERM)") || !strings.Contains(out.String(), "==> migrate: FAILED (exit 7)") {
 		t.Errorf("output:\n%s", out.String())
 	}
 	if strings.Contains(out.String(), "q8Vz") || strings.Contains(out.String(), "saved") {

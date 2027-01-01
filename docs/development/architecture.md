@@ -138,7 +138,8 @@ a line per directory instead of every tool's full output:
   it), `summary` returns the note itself, and `Verbose` prints a header, streams the output and
   keeps its last 64 KiB for `summary`. `pass` maps exit codes that count as passing to the word
   shown instead of `ok` (`{2: "changes"}` for `terraform plan -detailed-exitcode`). It returns a
-  `steps.Result` (duration, output, error, status) for the run's record.
+  `steps.Result` (duration, output, error, status) for the run's record. With `LiveAfter` and `LiveSize`, it stops
+  holding the output of a step that runs long or writes a lot, and shows it as it comes.
 
 The status lines match `bh kubernetes rollout-wait`'s, which groups its parallel output itself
 with `execx.Combined`.
@@ -153,7 +154,8 @@ GitLab's `CI_COMMIT_REF_SLUG` rules to a branch name.
 ## `internal/report`
 
 The records `bh run` writes with `--report` ([format](../helpers/run.md#reports)).
-`report.Append` reads the file, adds records and replaces it in one rename; it refuses a file that
+`report.Append` reads the file, adds records and replaces it in one rename. A finished record takes the place of the
+`unfinished` one from when its command started. `Append` refuses a file that
 isn't a report of its schema. `report.CommandWords` is the only way a command line gets into a
 record: it keeps the program, leading plain words, flag names and the values of flags known to
 be safe for the tools it knows ([`internal/tools`](#internaltools)), and counts what it leaves out.
