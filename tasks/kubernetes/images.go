@@ -15,6 +15,8 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 )
 
+// imageLintCmd is `bh kubernetes image-lint`: [LintImages] over every YAML
+// file, with all the findings printed before it fails.
 func imageLintCmd() *cobra.Command {
 	var requireDigest bool
 	cmd := &cobra.Command{
@@ -122,6 +124,8 @@ func CheckImage(ref string, requireDigest bool) string {
 	return ""
 }
 
+// yamlFiles lists the .yaml and .yml files under paths, skipping hidden
+// directories below them.
 func yamlFiles(paths []string) ([]string, error) {
 	var files []string
 	for _, root := range paths {

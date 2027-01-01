@@ -90,7 +90,7 @@ echo "$TOKEN" | bh docker login -r registry.example.com -u deploy --password-std
 
 **How it works**
 
-- **The region comes from the ECR host,** and the Azure registry name from the ACR host, so neither
+- **The region comes from the private ECR host,** and the Azure registry name from the ACR host, so neither
   needs its own setting.
 - **Cloud registries need the provider's CLI to be signed in already** (`aws`, `az` or `gcloud`).
   In GitHub Actions that's a login action such as `aws-actions/configure-aws-credentials` or

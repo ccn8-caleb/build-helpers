@@ -8,6 +8,106 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.3.0] — 2027-01-01 — `bh align`, a Get started lesson, and deploys that tell the truth
+
+The 0.3.0 milestone: `bh` can now check whole repositories, not just build and deploy from them. `bh align` finds the ones that have drifted from a policy you keep as data. New users get a ten-minute first lesson, and the docs site explains every file of the code. Deploys are also more honest: on Azure Container Apps, `bh` no longer reports success when nobody gets the new version, or when an app scaled to 0 keeps running. **If you use multiple-revision mode there, some deploys and cleanups that used to pass will now fail,** with the commands that fix it.
+
+### Added
+
+- **`bh aca deploy --allow-no-traffic`** deploys to such an app on purpose, to try a revision before you move
+  the traffic to it. It prints a warning about what to look out for, which
+  `BH_HIDE_NO_TRAFFIC_WARNING=true` hides for good.
+- **`bh align check` finds repositories that have drifted from a shared policy.** Describe your
+  repositories and what you expect of them in two JSON files (default branch, rulesets, files,
+  workflow permissions and pinned versions), and it reports what doesn't match, as text, markdown
+  or JSON. It only reads. Exceptions carry a reason, and what it can't check is never reported as
+  aligned.
+- **`bh align init` writes a starter policy for your own repositories.** It lists every repository
+  of a GitHub user or organization, adds three common rules with a README that explains them, and
+  JSON Schemas so your editor completes and checks the files. `--blank` writes it without asking
+  GitHub.
+- **Inside the code.** New pages on the docs site explain every file in the repository, section by
+  section, and how the parts work together. A test fails when a file isn't described.
+- **Extending and reusing the code.** A page on what another Go program can import from `bh`, how to
+  mount a group in your own tool, where to add things, and what the limits are.
+- **Code reference: what each file declares.** Each package's page lists its source files with their
+  functions, types and variables, and every declaration now has a doc comment, unexported ones too.
+- **More real-cloud tests on Azure:** Container Apps with two containers, with autoscaling, going idle and
+  waking, and with `bh aca wait` on its own; and a Let's Encrypt staging certificate on AKS.
+- **The real-cloud tests check infra-nexus's GitOps layer.** On EKS and AKS, after the release
+  scenarios, the test bootstraps Flux at the pinned infra-nexus commit, waits for it to install
+  Envoy Gateway, cert-manager, external-secrets and podinfo, then checks from outside the cluster
+  that HTTP redirects to HTTPS and that podinfo answers over HTTPS, with the certificate checked
+  against the cluster's private CA, with a message read from the cloud's secret store. The
+  environments come from infra-nexus as of its external-secrets change (`NEXUS_REF`), which adds
+  the secrets, their stores and the identities that read them; re-apply the bootstraps from it.
+- **`make e2e-local`** runs the release tests on a throwaway local Kubernetes cluster, for free. It also
+  checks `bh release` on deployments with a HorizontalPodAutoscaler.
+- **Get started.** A first lesson on the docs site, from installing `bh` to a check in a pipeline, in
+  about ten minutes and with only Go. A test runs every command on the page.
+
+### Changed
+
+- **The EKS test node is a `t3.large`,** since the GitOps layer needs more pods than a
+  `t3.medium` takes. `make testenv-aws-down` deletes the load balancers Kubernetes created before
+  destroying (`testenv/delete-load-balancers.sh`), so none is left behind and the VPC deletes.
+- **The real-cloud tests check that pre-environments really scale back.** After a canary, a cleanup and
+  both failed canaries, they read the count from the cloud or the cluster. `bh release cleanup` now runs
+  while the canary is still up. Before, it ran last, when the pre-environment was already at 0.
+- **The EKS tests run with `AWS_REGION` set to another region,** so they fail if `bh release` doesn't take
+  the cluster's region from the registry.
+- **The docs site's front page** starts from what you want to do, and sends you to the right page.
+- **The docs site's sidebar** puts the lesson and the guides first, and folds the long reference
+  sections.
+- **The real-cloud tests use infra-nexus's platform modules** (`NEXUS_REF`), where Flux reconciles each
+  module and app on its own. The GitOps check waits for all of them, whatever they're called. It now
+  fails, rather than skips, when the pinned commit has no GitOps configuration for a cluster.
+- **Azure's Container Apps start from an image in Microsoft's registry,** so ECR Public's rate limit can't
+  stop the environment from being created. The bootstrap identities haven't changed since the last pin.
+- **The AKS test node is a `Standard_D4s_v4`.** AKS's own pods leave too little CPU on a `Standard_D2s_v4`
+  for the GitOps layer. It needs 4 vCPUs of DSv4 quota.
+
+### Fixed
+
+- **`bh aca deploy` no longer reports success when nobody gets the new version.** If an app in
+  multiple-revision mode has its traffic pinned to older revisions, the deploy now fails before changing
+  anything and shows the command that sends traffic to the latest revision. `bh release deploy` does the
+  same. With traffic split between revisions, it says what share the new one gets.
+- **A Container Apps image that Azure rejects no longer blocks the app.** Azure refuses some images while
+  it updates an app, such as one in a registry the app can't pull from. It then rejected every later
+  update too, so a failed `bh release` canary couldn't be scaled back to 0. `bh aca deploy` and
+  `bh release deploy` now put the previous image and minimum replica count back before they report the
+  error (#48).
+- **Scaling a Container App to 0 no longer reports success while it keeps running.** In multiple-revision
+  mode the new count only applies to the latest revision, so others, such as the one the traffic is pinned to,
+  kept running and costing money. `bh aca scale --min-replicas 0` and `bh release cleanup` now fail in that
+  case, name those revisions and print the commands that stop them.
+- **`bh release deploy --mode canary` on ECS.** If scaling the service up fails, it's now scaled back to
+  0, as on Container Apps and Kubernetes. Before, only a failed deploy did that.
+- **`bh github comment` reference.** The published page showed this repository as the default of
+  `--repo`. The default is the repository of the workflow run, from `GITHUB_REPOSITORY`.
+- **`bh run` reports page.** The list of terraform flags whose values are recorded lacked `-backend`,
+  `-input` and `-lock`.
+- **`bh release deploy` and `cleanup` on EKS with images in ECR Public.** They looked for the cluster in
+  `us-east-1`, wherever it was, because that's where `bh` logs in to `public.ecr.aws`. Now they use
+  `--region` or the `aws` CLI's own region (`AWS_REGION`). If your cluster is in `us-east-1` and
+  neither is set, set one.
+- **`bh release cleanup` on EKS.** It now looks for the cluster in the ECR registry's region, as `deploy`
+  does and the docs say. Before, it used the `aws` CLI's region, so it could fail to find the cluster.
+  `--region` still wins.
+- **A short outage no longer fails a good deploy.** While waiting for a deploy, a replica count or a
+  Kubernetes Job, one status read that failed (Azure answering `503`, for example) ended the command with an
+  error. It's now logged and tried again, and only 5 failures in a row end the wait. This applies to
+  Container Apps, ECS and Kubernetes.
+- **GitHub Actions examples.** In a repository without Go code, they showed a "Restore cache failed"
+  warning on every run. They now turn off `setup-go`'s cache.
+- **`--timeout` now stops `az`.** In a pipeline, `bh` stopped only the script that `az` is, then waited for
+  the program behind it however long that took, so a hanging `az` hung the job. It now stops everything a
+  tool started, and the error says that the time ran out.
+- **Scaling a Container App while Azure is still updating it.** `bh aca scale`, `bh release cleanup` and a
+  failed canary could see the old replica count, report "already 0", and leave the app running at 1 when
+  the update finished. They now wait for the update first, as do `bh aca deploy` and `bh aca wait`.
+
 ## [0.2.0] — 2026-12-10 — `bh run`, every CI step wrapped, reported and checked
 
 The 0.2.0 milestone: bh is now the wrapper every CI step runs through, not just a set of deploy helpers. `bh run` (decision 004, from 0.1.18) records each step as a report, the terraform shortcuts run on it, `bh report summary` (0.1.19) turns a job's report into a table, and `bh k8s validate --crd` checks custom resources against their CRDs as strictly as built-in kinds.

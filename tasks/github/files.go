@@ -45,6 +45,8 @@ func kvFileCmd(name, envVar, short string) *cobra.Command {
 	}
 }
 
+// summaryCmd is `bh github summary`: it joins the files, or reads stdin when
+// none are given, and appends the result to the job summary.
 func summaryCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "summary [FILE...]",
@@ -89,6 +91,8 @@ func FormatKV(key, value string) string {
 	return fmt.Sprintf("%s<<%s\n%s\n%s\n", key, delim, value, delim)
 }
 
+// randomDelimiter is a new heredoc delimiter for [FormatKV]: random, so a
+// value can't end its own heredoc early and add entries of its own.
 func randomDelimiter() string {
 	buf := make([]byte, 8)
 	_, _ = rand.Read(buf)

@@ -43,7 +43,8 @@ kubeconfig, which suits runners that already have cluster access. Without one, i
 EKS cluster's credentials (`CONTAINER_CLUSTER`, plus `CONTAINER_GROUP` for AKS) into a temporary
 kubeconfig, used only for this command and deleted afterwards. See
 [AKS and EKS credentials](kubernetes.md#aks-and-eks-credentials). For EKS the region comes from the
-ECR registry unless `--region` is set.
+private ECR registry unless `--region` is set. ECR Public (`public.ecr.aws`) has no region, so with it,
+set `--region` or the `aws` CLI's own region (`AWS_REGION`).
 
 ## Pipeline variables
 
@@ -111,22 +112,31 @@ With `DEPLOYMENT_MODE=canary`, `deploy`:
 
 On Container Apps, "scaling" is the minimum replica count. It's set in the same update as the image,
 so the new revision starts with replicas whose health can be checked, and it goes back to 0 if the
-deploy fails.
+deploy fails. If Azure rejects the image outright, `bh` puts the previous one back first, because Azure
+would otherwise reject the change to 0 as well ([details](aca.md#deploy-an-image)). If Azure is still
+updating the app when the deploy fails, `bh`
+[waits for that](aca.md#when-azure-is-still-updating-the-app) before it sets the minimum to 0.
+
+If the app's traffic is pinned to an older revision, `deploy` fails without deploying, in either mode
+([details](aca.md#when-the-apps-traffic-is-pinned)).
 
 When you're done with it (typically after the real deploy), [`bh release cleanup`](/reference/bh/release/cleanup/)
 scales it to 0. On ECS and Kubernetes it waits until the tasks or pods have stopped. On Container Apps it sets the minimum
 replicas to 0 (if it isn't already) and waits until the new revision is provisioned, even if its image
 never started, so cleanup works right after a failed canary. The app scales to zero when idle and
 isn't billed for usage, but a request can still start it, because
-[Container Apps can't fully stop an app](aca.md#scale-an-app). `cleanup` doesn't
-need the registry. It
-works out the target from `DOCKER_REGISTRY_URI` if set, else from `HOST_PROVIDER` or
-`DEPLOY_TARGET`.
+[Container Apps can't fully stop an app](aca.md#scale-an-app). If the app has other revisions that keep running,
+cleanup fails and shows how to stop them ([details](aca.md#scaling-with-several-active-revisions)).
+
+`cleanup` doesn't need the registry. It chooses the target as `deploy` does, and takes the cloud from
+`HOST_PROVIDER`, or from `DOCKER_REGISTRY_URI` when that isn't set. An EKS cluster's region comes from
+`--region`, then from a private ECR registry in `DOCKER_REGISTRY_URI`, then from the `aws` CLI's
+configuration.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | Pushed, deployed and running, or cleaned up |
-| `1` | A push, login or rollout failed, or AWS returned an error. The log says why |
-| `2` | Settings are missing or contradictory: no cluster or service, an unknown or not-yet-supported target, `HOST_PROVIDER` not matching the registry, a bad tag |
+| `1` | A push, login or rollout failed, the cloud or the cluster returned an error, or something keeps running after a cleanup. The log says why |
+| `2` | Settings are missing or contradictory: no cluster or service, an unknown target, `HOST_PROVIDER` not matching the registry, a bad tag |

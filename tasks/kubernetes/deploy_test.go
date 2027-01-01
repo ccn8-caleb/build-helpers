@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -164,6 +165,32 @@ func TestDeployCompletes(t *testing.T) {
 	}
 	if setCall != "set image deployment/api api=new -n prod --context ctx" {
 		t.Errorf("set call = %q", setCall)
+	}
+}
+
+// The API server can be away for a moment, both right after the image change
+// and while the rollout goes on.
+func TestDeploySurvivesFailedReads(t *testing.T) {
+	f := &fakeKubectl{
+		before: dep("old", 1, 1, 2, 2, 2, 2),
+		states: []Deployment{dep("new", 2, 1, 2, 2, 0, 2), dep("new", 2, 2, 2, 2, 2, 2)},
+	}
+	var log bytes.Buffer
+	c := f.client(&log)
+	reads := 0
+	c.Run = func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[0] == "get" && args[1] == "deployment" {
+			if reads++; reads == 2 || reads == 4 {
+				return nil, errors.New("connection refused")
+			}
+		}
+		return f.run(ctx, args...)
+	}
+	if _, err := c.Deploy(context.Background(), "api", "", "new", nil, true); err != nil {
+		t.Fatalf("Deploy: %v\n%s", err, log.String())
+	}
+	if n := strings.Count(log.String(), "trying again (1 of 5)"); n != 2 {
+		t.Errorf("%d reads tried again, want 2:\n%s", n, log.String())
 	}
 }
 

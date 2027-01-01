@@ -41,6 +41,7 @@ It polls the deployment every 5 seconds and judges it the way `kubectl rollout s
 | The `Progressing` condition is `False` with `ProgressDeadlineExceeded` (the deployment's `progressDeadlineSeconds`, 10 minutes by default) | Failed, exit `1` |
 | The container's image is no longer the one deployed (`kubectl rollout undo`, or another deploy) | Rolled back, exit `1` |
 | A new pod is stuck in `ImagePullBackOff`, `InvalidImageName`, `ErrImageNeverPull`, `CreateContainerConfigError`, `CreateContainerError` or `CrashLoopBackOff` | Failed at once, exit `1` (with `--fail-fast`, the default) |
+| A status read fails (the API server doesn't answer, say) | Tried again at the next check. Gives up after 5 in a row, exit `1` |
 | `--timeout` (default `10m`) passes | Gave up, exit `1` |
 
 While waiting, it prints each problem of a **new** pod (one running the new image) as it appears,
@@ -67,6 +68,12 @@ for apps that are expected to restart a few times while they start.
 [`bh kubernetes scale --replicas N`](/reference/bh/kubernetes/scale/) sets the replica count and
 waits until exactly `N` are available, or for `0`, until every pod is gone. Unlike Container Apps,
 a deployment at 0 replicas is fully stopped.
+
+**With a HorizontalPodAutoscaler,** `deploy` changes only the image, so the autoscaler's replica count
+stays. At 0 replicas Kubernetes stops autoscaling, so a deployment scaled to 0 stays there until something
+scales it up again. Scaling to any other count outside the autoscaler's range doesn't last: the
+autoscaler changes it back, and if `scale` is still waiting, it fails with "replicas changed to N by
+something else".
 
 ## AKS and EKS credentials
 

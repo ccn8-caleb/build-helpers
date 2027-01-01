@@ -37,6 +37,8 @@ import (
 	"time"
 )
 
+// main checks the flags and exits with the code of the command it ran, or 1
+// when the credentials couldn't be set up (2 for bad usage or no token).
 func main() {
 	cloud := flag.String("cloud", "", "aws or azure")
 	consumer := flag.String("consumer", "build-helpers", "the consumer's name in OpenBao (its engine roles and policy)")
@@ -66,6 +68,8 @@ type bao struct {
 	http        *http.Client
 }
 
+// newBao returns a client for the server and token in the environment. The
+// token can come from a file, so it needn't be in a shell's history.
 func newBao() (*bao, error) {
 	addr := os.Getenv("OPENBAO_ADDR")
 	if addr == "" {
@@ -93,6 +97,9 @@ type secret struct {
 	Errors  []string       `json:"errors"`
 }
 
+// call makes one API request and decodes the answer. An error names the
+// request and gives OpenBao's reason, with a hint for the two usual causes:
+// the server isn't running, or the consumer doesn't have the engine role.
 func (b *bao) call(ctx context.Context, method, path string, query url.Values) (secret, error) {
 	u := b.addr + "/v1/" + path
 	if len(query) > 0 {
@@ -126,6 +133,8 @@ func (b *bao) call(ctx context.Context, method, path string, query url.Values) (
 	return s, nil
 }
 
+// str returns the first of keys whose value in m is a string that isn't
+// empty, or "".
 func str(m map[string]any, keys ...string) string {
 	for _, k := range keys {
 		if v, ok := m[k].(string); ok && v != "" {
@@ -197,6 +206,9 @@ func environ(base []string, env map[string]string) []string {
 	return out
 }
 
+// run gets the credentials for cloud, runs command with them in its
+// environment, and returns the command's exit code. The deferred calls revoke
+// the lease and remove az's directory however it ends.
 func run(cloud, consumer, ttl string, command []string) (int, error) {
 	b, err := newBao()
 	if err != nil {

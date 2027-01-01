@@ -15,7 +15,7 @@ import (
 )
 
 // Version is the current release.
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 // Stage marks the release's maturity. The 0.x series is alpha: commands,
 // flags and output may still change between releases. Clear it at 1.0.
@@ -44,6 +44,9 @@ func Build() BuildInfo {
 	return fromBuildInfo(info)
 }
 
+// fromBuildInfo picks the build's details, best source first: the VCS stamps,
+// then the commit in a pseudo-version, then a release tag. Only one of
+// Revision and Release is ever set.
 func fromBuildInfo(info *debug.BuildInfo) BuildInfo {
 	var b BuildInfo
 	for _, s := range info.Settings {
@@ -94,6 +97,8 @@ func fromPseudoVersion(v string) (rev, date string) {
 // or "0.1.0 alpha (dev build)".
 func Label() string { return label(Build()) }
 
+// label formats [Version] with the details of build b; see [Label] for the
+// forms.
 func label(b BuildInfo) string {
 	v := Version
 	if Stage != "" {

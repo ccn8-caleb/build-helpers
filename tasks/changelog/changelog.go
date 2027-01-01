@@ -123,6 +123,8 @@ func ReadFragments(dir string) (Fragment, []string, error) {
 	return all, paths, nil
 }
 
+// fragmentFiles lists the change files directly in dir, sorted by name so
+// that every run merges them in the same order. A missing dir has none.
 func fragmentFiles(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
@@ -141,6 +143,8 @@ func fragmentFiles(dir string) ([]string, error) {
 	return paths, nil
 }
 
+// isFragment reports whether a file name is a change file's: any .md except
+// README.md, which explains the format.
 func isFragment(name string) bool {
 	return strings.HasSuffix(name, ".md") && !strings.EqualFold(name, "README.md")
 }

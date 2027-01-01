@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,22 +22,81 @@ type fakeAZ struct {
 	app        App
 	revisions  []Revision
 	calls      [][]string
-	newRev     string // latestRevisionName after an update
+	active     []Revision // what revision list returns
+	newRev     string     // latestRevisionName after an update
 	logs       string
 	replicas   []string // each replica list's JSON in turn (repeating the last); none means []
 	replicaErr error
+	// reject is an image Azure refuses while it updates the app. As recorded
+	// on real Container Apps (#48), the app is then Failed, show still gives
+	// the image and minimum from before, and what was asked for is kept out of
+	// sight in asked: later updates add to it, so they're refused too until
+	// one names another image, and that one applies all of it.
+	reject string
+	asked  Update
+	// updating is how many more shows find Azure still busy with an update.
+	// Until then show gives the values from before it; then it's applied
+	// (or refused), with what's in asked.
+	updating int
+}
+
+// update applies an az containerapp update to the app, or refuses it.
+func (f *fakeAZ) update(args []string) error {
+	for i, a := range args[:len(args)-1] {
+		switch v := args[i+1]; a {
+		case "--container-name":
+			f.asked.Container = v
+		case "--image":
+			f.asked.Image = v
+		case "--min-replicas":
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return err
+			}
+			f.asked.MinReplicas = &n
+		}
+	}
+	p := &f.app.Properties
+	if f.reject != "" && f.asked.Image == f.reject {
+		p.ProvisioningState = "Failed"
+		return fmt.Errorf("exit status 1 (%s: DENIED)", f.reject)
+	}
+	for i := range p.Template.Containers {
+		if f.asked.Image != "" && p.Template.Containers[i].Name == f.asked.Container {
+			p.Template.Containers[i].Image = f.asked.Image
+		}
+	}
+	if f.asked.MinReplicas != nil {
+		p.Template.Scale.MinReplicas = f.asked.MinReplicas
+	}
+	f.asked = Update{}
+	p.ProvisioningState = "Succeeded"
+	return nil
 }
 
 func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, args)
 	switch {
 	case args[1] == "show":
+		if f.updating > 0 {
+			busy := f.app
+			busy.Properties.ProvisioningState = "InProgress"
+			if f.updating--; f.updating == 0 {
+				_ = f.update([]string{"containerapp", "update"})
+				if f.newRev != "" && f.app.Properties.ProvisioningState == "Succeeded" {
+					f.app.Properties.LatestRevisionName = f.newRev
+				}
+			}
+			return json.Marshal(busy)
+		}
 		return json.Marshal(f.app)
 	case args[1] == "update":
+		if err := f.update(args); err != nil {
+			return nil, err
+		}
 		if f.newRev != "" {
 			f.app.Properties.LatestRevisionName = f.newRev
 		}
-		f.app.Properties.ProvisioningState = "Succeeded"
 		return json.Marshal(f.app)
 	case args[1] == "revision" && args[2] == "show":
 		r := f.revisions[0]
@@ -46,6 +107,8 @@ func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
 			f.app.Properties.LatestReadyRevisionName = r.Name
 		}
 		return json.Marshal(r)
+	case args[1] == "revision" && args[2] == "list":
+		return json.Marshal(f.active)
 	case args[1] == "logs":
 		return []byte(f.logs), nil
 	case args[1] == "replica" && args[2] == "list":
@@ -476,5 +539,475 @@ func TestDeployReplicaListFails(t *testing.T) {
 	var log bytes.Buffer
 	if _, err := f.client(&log).Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:new", nil, true); err != nil {
 		t.Fatalf("Deploy: %v\n%s", err, log.String())
+	}
+}
+
+// #48: an image Azure rejects at update time. Deploy puts back the image and
+// the minimum the app had, in one update, and the app can be scaled again.
+func TestDeployRejectedImage(t *testing.T) {
+	zero, one := 0, 1
+	for _, tt := range []struct {
+		name            string
+		before, canary  *int
+		wantMin         *int
+		wantUpdate, log string
+	}{
+		{"canary from 0", &zero, &one, &zero, "--image reg/api:old --min-replicas 0", "putting reg/api:old back, with min replicas 0"},
+		{"canary that was already at 1", &one, &one, &one, "--image reg/api:old --min-replicas 1", "putting reg/api:old back, with min replicas 1"},
+		// Azure's default minimum is 0. Without naming it, the canary's
+		// rejected 1 would be applied with the good image.
+		{"canary with no minimum set", nil, &one, &zero, "--image reg/api:old --min-replicas 0", "putting reg/api:old back, with min replicas 0"},
+		{"stable", &one, nil, &one, "--image reg/api:old --min-replicas 1", "putting reg/api:old back, with min replicas 1"},
+		{"stable with no minimum set", nil, nil, nil, "--image reg/api:old --output", "putting reg/api:old back\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeAZ{app: app(Container{"web", "reg/api:old"}), reject: "ghcr.io/other/api:1"}
+			f.app.Properties.Template.Scale.MinReplicas = tt.before
+			var log bytes.Buffer
+			c := f.client(&log)
+			res, err := c.Deploy(context.Background(), "rg", "myapp-api", "", "ghcr.io/other/api:1", tt.canary, true)
+			if err == nil || !strings.Contains(err.Error(), "DENIED") {
+				t.Fatalf("err = %v, want the rejection", err)
+			}
+			if res.Revision != "" || res.PreviousImage != "reg/api:old" {
+				t.Errorf("result = %+v", res)
+			}
+			p := f.app.Properties
+			if p.ProvisioningState != "Succeeded" || p.Template.Containers[0].Image != "reg/api:old" {
+				t.Errorf("app left %s with %s", p.ProvisioningState, p.Template.Containers[0].Image)
+			}
+			if got := p.Template.Scale.MinReplicas; (got == nil) != (tt.wantMin == nil) || (got != nil && *got != *tt.wantMin) {
+				t.Errorf("min replicas = %v, want %v", got, tt.wantMin)
+			}
+			if last := strings.Join(f.calls[len(f.calls)-1], " "); !strings.Contains(last, tt.wantUpdate) {
+				t.Errorf("last call = %q, want %q in it", last, tt.wantUpdate)
+			}
+			for _, want := range []string{tt.log, "back on reg/api:old"} {
+				if !strings.Contains(log.String(), want) {
+					t.Errorf("log lacks %q:\n%s", want, log.String())
+				}
+			}
+			if err := c.SetMinReplicas(context.Background(), "rg", "myapp-api", 0, false); err != nil {
+				t.Errorf("the app can't be scaled afterwards: %v", err)
+			}
+		})
+	}
+}
+
+// The previous image is put back even when the deploy's time has run out.
+func TestDeployRejectedImageAfterTimeout(t *testing.T) {
+	f := &fakeAZ{app: app(Container{"web", "reg/api:old"}), reject: "bad:1"}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var log bytes.Buffer
+	c := f.client(&log)
+	c.Run = func(ctx context.Context, args ...string) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		out, err := f.run(ctx, args...)
+		if err != nil {
+			cancel()
+		}
+		return out, err
+	}
+	if _, err := c.Deploy(ctx, "rg", "myapp-api", "", "bad:1", nil, true); err == nil {
+		t.Fatal("rejected image accepted")
+	}
+	if !strings.Contains(log.String(), "back on reg/api:old") {
+		t.Errorf("log:\n%s", log.String())
+	}
+}
+
+// An update that failed without reaching the app changes nothing.
+func TestDeployUpdateFailsElsewhere(t *testing.T) {
+	f := &fakeAZ{app: app(Container{"web", "reg/api:old"})}
+	updates := 0
+	var log bytes.Buffer
+	c := f.client(&log)
+	c.Run = func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[1] == "update" {
+			updates++
+			return nil, errors.New("connection reset")
+		}
+		return f.run(ctx, args...)
+	}
+	if _, err := c.Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:new", nil, true); err == nil || !strings.Contains(err.Error(), "connection reset") {
+		t.Fatalf("err = %v", err)
+	}
+	if updates != 1 || strings.Contains(log.String(), "back") {
+		t.Errorf("%d updates, want 1; log:\n%s", updates, log.String())
+	}
+}
+
+// When the app can't be repaired, the log says so and the error is still
+// the deploy's own.
+func TestDeployRejectedImageNotPutBack(t *testing.T) {
+	for _, tt := range []struct{ name, failing, want string }{
+		{"reading the app fails", "show", "couldn't check the app after the failed update: myapp-api: couldn't read its status 5 times in a row: az containerapp show: expired"},
+		{"the previous image is refused too", "update", "putting reg/api:old back failed too: az containerapp update: expired"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeAZ{app: app(Container{"web", "reg/api:old"}), reject: "bad:1"}
+			var log bytes.Buffer
+			c := f.client(&log)
+			rejected := false
+			c.Run = func(ctx context.Context, args ...string) ([]byte, error) {
+				if rejected && args[1] == tt.failing {
+					return nil, errors.New("expired")
+				}
+				out, err := f.run(ctx, args...)
+				rejected = rejected || err != nil
+				return out, err
+			}
+			if _, err := c.Deploy(context.Background(), "rg", "myapp-api", "", "bad:1", nil, true); err == nil || !strings.Contains(err.Error(), "DENIED") {
+				t.Fatalf("err = %v, want the rejection", err)
+			}
+			if !strings.Contains(log.String(), tt.want) {
+				t.Errorf("log lacks %q:\n%s", tt.want, log.String())
+			}
+		})
+	}
+}
+
+// An update somebody else started, or one whose az was stopped, is still
+// running: show gives the minimum from before it. Recorded on real Container
+// Apps, bh said "already 0" and Azure then set it to 1.
+func TestSetMinReplicasDuringUpdate(t *testing.T) {
+	zero, one := 0, 1
+	f := &fakeAZ{
+		app: app(Container{"web", "reg/api:old"}), newRev: "myapp-api--rev2",
+		asked: Update{Image: "reg/api:new", Container: "web", MinReplicas: &one}, updating: 2,
+	}
+	f.app.Properties.Template.Scale.MinReplicas = &zero
+	var log bytes.Buffer
+	if err := f.client(&log).SetMinReplicas(context.Background(), "rg", "myapp-api", 0, false); err != nil {
+		t.Fatalf("SetMinReplicas: %v\n%s", err, log.String())
+	}
+	p := f.app.Properties.Template
+	if *p.Scale.MinReplicas != 0 || p.Containers[0].Image != "reg/api:new" {
+		t.Errorf("app left at a minimum of %d with %s", *p.Scale.MinReplicas, p.Containers[0].Image)
+	}
+	if n := strings.Count(log.String(), "waiting for Azure to finish an update"); n != 1 {
+		t.Errorf("said it's waiting %d times, want once:\n%s", n, log.String())
+	}
+	if !strings.Contains(log.String(), "min replicas 1 -> 0") {
+		t.Errorf("log:\n%s", log.String())
+	}
+}
+
+// az is stopped at the time limit while Azure updates the app. Once Azure is
+// done, a good image is left alone, and a rejected one is undone.
+func TestDeployStoppedMidUpdate(t *testing.T) {
+	for _, tt := range []struct {
+		name, image, want string
+		updates           int
+	}{
+		{"good image", "reg/api:new", "reg/api:new", 1},
+		{"rejected image", "bad:1", "reg/api:old", 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeAZ{app: app(Container{"web", "reg/api:old"}), newRev: "myapp-api--rev2", reject: "bad:1"}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			updates := 0
+			var log bytes.Buffer
+			c := f.client(&log)
+			c.Run = func(ctx context.Context, args ...string) ([]byte, error) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if args[1] == "update" {
+					if updates++; updates == 1 {
+						f.asked, f.updating = Update{Image: tt.image, Container: "web"}, 2
+						cancel()
+						return nil, errors.New("stopped: the time ran out")
+					}
+				}
+				return f.run(ctx, args...)
+			}
+			_, err := c.Deploy(ctx, "rg", "myapp-api", "", tt.image, nil, true)
+			if err == nil || !strings.Contains(err.Error(), "the time ran out") {
+				t.Fatalf("err = %v, want the update's own", err)
+			}
+			p := f.app.Properties
+			if p.ProvisioningState != "Succeeded" || p.Template.Containers[0].Image != tt.want || updates != tt.updates {
+				t.Errorf("app left %s with %s after %d updates\n%s", p.ProvisioningState, p.Template.Containers[0].Image, updates, log.String())
+			}
+		})
+	}
+}
+
+// An update that never finishes ends the command at its time limit.
+func TestUpdateNeverFinishes(t *testing.T) {
+	f := &fakeAZ{app: app(Container{"web", "reg/api:old"}), updating: 1 << 30}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	var log bytes.Buffer
+	_, err := f.client(&log).Deploy(ctx, "rg", "myapp-api", "", "reg/api:new", nil, true)
+	if err == nil || !strings.Contains(err.Error(), "gave up waiting (waiting for Azure to finish an update") {
+		t.Errorf("err = %v", err)
+	}
+	if f.called("update") != "" {
+		t.Error("updated the app anyway")
+	}
+}
+
+// During an update the latest revision is still the one before it, and
+// waiting for that would succeed at once.
+func TestWaitLatestDuringUpdate(t *testing.T) {
+	f := &fakeAZ{
+		app: app(Container{"web", "reg/api:old"}), newRev: "myapp-api--rev2", updating: 2,
+		asked:     Update{Image: "reg/api:new", Container: "web"},
+		revisions: []Revision{rev("myapp-api--rev2", "Provisioned", "Running", "Healthy", 1)},
+	}
+	var log bytes.Buffer
+	if err := f.client(&log).WaitLatest(context.Background(), "rg", "myapp-api"); err != nil {
+		t.Fatalf("WaitLatest: %v\n%s", err, log.String())
+	}
+	if got := f.called("revision"); !strings.Contains(got, "--revision myapp-api--rev2") {
+		t.Errorf("waited with %q, want the new revision", got)
+	}
+}
+
+// withTraffic is a with the configuration Azure gives an app in mode with
+// these traffic rules, in the JSON the API uses.
+func withTraffic(t *testing.T, a App, mode, traffic string) App {
+	t.Helper()
+	cfg := `{"activeRevisionsMode":"` + mode + `","ingress":` + traffic + `}`
+	if err := json.Unmarshal([]byte(cfg), &a.Properties.Configuration); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// The rules as recorded on real Container Apps, after az containerapp ingress
+// traffic set --revision-weight with a revision's name.
+const pinnedTraffic = `{"traffic":[{"revisionName":"myapp-api--rev1","weight":100}]}`
+
+func TestNewRevisionTraffic(t *testing.T) {
+	for _, tt := range []struct {
+		name, mode, ingress string
+		percent             int
+		rest                string
+	}{
+		{"single", "Single", `{"traffic":[{"latestRevision":true,"weight":100}]}`, 100, ""},
+		{"single ignores the rules", "Single", pinnedTraffic, 100, ""},
+		{"multiple, all to the latest", "Multiple", `{"traffic":[{"latestRevision":true,"weight":100}]}`, 100, ""},
+		{"pinned", "Multiple", pinnedTraffic, 0, "myapp-api--rev1 (100%)"},
+		{"pinned to two", "Multiple", `{"traffic":[{"revisionName":"a","weight":80},{"revisionName":"b","weight":20}]}`, 0, "a (80%), b (20%)"},
+		{"split", "Multiple", `{"traffic":[{"latestRevision":true,"weight":20},{"revisionName":"a","weight":80}]}`, 20, "a (80%)"},
+		{"a revision at 0 doesn't count", "Multiple", `{"traffic":[{"latestRevision":true,"weight":100},{"revisionName":"a","weight":0}]}`, 100, ""},
+		{"no ingress", "Multiple", `null`, 100, ""},
+		{"no rules", "Multiple", `{"traffic":null}`, 100, ""},
+	} {
+		percent, rest := NewRevisionTraffic(withTraffic(t, app(), tt.mode, tt.ingress))
+		if percent != tt.percent || rest != tt.rest {
+			t.Errorf("%s: %d%%, rest %q; want %d%%, rest %q", tt.name, percent, rest, tt.percent, tt.rest)
+		}
+	}
+}
+
+// A new revision would be healthy and get no requests, so nothing is
+// deployed, and the error says how to change that.
+func TestDeployPinnedTraffic(t *testing.T) {
+	f := &fakeAZ{
+		app:       withTraffic(t, app(Container{"web", "reg/api:old"}), "Multiple", pinnedTraffic),
+		newRev:    "myapp-api--rev2",
+		revisions: []Revision{rev("myapp-api--rev2", "Provisioned", "Running", "Healthy", 1)},
+	}
+	var log bytes.Buffer
+	one := 1
+	res, err := f.client(&log).Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:new", &one, true)
+	if err == nil {
+		t.Fatal("the deploy succeeded, though nobody would reach the new revision")
+	}
+	for _, want := range []string{"not deployed", "pinned to myapp-api--rev1 (100%)",
+		"az containerapp ingress traffic set --name myapp-api --resource-group rg --revision-weight latest=100"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	if res.Revision != "" || len(f.calls) != 1 {
+		t.Errorf("result %+v after calls %q, want only the app read", res, f.calls)
+	}
+}
+
+// A split is somebody's choice, so the deploy goes ahead, and says so.
+func TestDeploySplitTraffic(t *testing.T) {
+	f := &fakeAZ{
+		app: withTraffic(t, app(Container{"web", "reg/api:old"}), "Multiple",
+			`{"traffic":[{"latestRevision":true,"weight":20},{"revisionName":"myapp-api--rev0","weight":80}]}`),
+		newRev:    "myapp-api--rev2",
+		revisions: []Revision{rev("myapp-api--rev2", "Provisioned", "Running", "Healthy", 1)},
+	}
+	var log bytes.Buffer
+	res, err := f.client(&log).Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:new", nil, true)
+	if err != nil || res.Revision != "myapp-api--rev2" {
+		t.Fatalf("result %+v, err %v", res, err)
+	}
+	if want := "will get 20% of the traffic; the rest stays on myapp-api--rev0 (80%)"; !strings.Contains(log.String(), want) {
+		t.Errorf("log lacks %q:\n%s", want, log.String())
+	}
+}
+
+// failReads makes reads fail for a moment, as Azure's 503 did in a real run
+// on 2027-01-01: the calls to sub after the first ok ones, n times.
+func failReads(f *fakeAZ, sub string, ok, n int) func(context.Context, ...string) ([]byte, error) {
+	seen := 0
+	return func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[1] == sub {
+			if seen++; seen > ok && seen <= ok+n {
+				return nil, errors.New("exit status 1 (Service Unavailable)")
+			}
+		}
+		return f.run(ctx, args...)
+	}
+}
+
+// A status read that fails says nothing about the deploy, which goes on.
+func TestDeploySurvivesFailedRead(t *testing.T) {
+	for _, tt := range []struct {
+		name, sub string
+		ok, n     int
+		updating  int
+		reject    string
+		want      string // in the log
+	}{
+		// The first `show` is the one before the deploy.
+		{"the revision, once", "revision", 1, 1, 0, "", "trying again (1 of 5): az containerapp revision: exit status 1"},
+		{"the app, right after the update", "show", 1, 4, 0, "", "trying again (4 of 5)"},
+		{"the app, during an earlier update", "show", 1, 2, 3, "", "trying again (2 of 5)"},
+		{"the app, after Azure rejected the image", "show", 1, 1, 0, "reg/api:new", "back on reg/api:old"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeAZ{
+				app: app(Container{"web", "reg/api:old"}), newRev: "myapp-api--rev2", updating: tt.updating, reject: tt.reject,
+				revisions: []Revision{
+					rev("myapp-api--rev2", "Provisioned", "Activating", "None", 1),
+					rev("myapp-api--rev2", "Provisioned", "Running", "Healthy", 1),
+				},
+			}
+			var log bytes.Buffer
+			c := f.client(&log)
+			c.Run = failReads(f, tt.sub, tt.ok, tt.n)
+			_, err := c.Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:new", nil, true)
+			if (err != nil) != (tt.reject != "") {
+				t.Errorf("err = %v", err)
+			}
+			if !strings.Contains(log.String(), tt.want) {
+				t.Errorf("log lacks %q:\n%s", tt.want, log.String())
+			}
+		})
+	}
+}
+
+// Before anything has changed, a failed read ends the command at once: it's
+// probably a mistyped name.
+func TestDeployFirstReadFails(t *testing.T) {
+	f := &fakeAZ{app: app(Container{"web", "reg/api:old"})}
+	var log bytes.Buffer
+	c := f.client(&log)
+	c.Run = failReads(f, "show", 0, 1)
+	_, err := c.Deploy(context.Background(), "rg", "nope", "", "reg/api:new", nil, true)
+	if err == nil || !strings.Contains(err.Error(), "az containerapp show: exit status 1") || log.Len() != 0 {
+		t.Errorf("err = %v, log:\n%s", err, log.String())
+	}
+}
+
+// activeRevision is a revision as revision list returns it, from a real app
+// whose traffic was pinned.
+func activeRevision(name string, minimum, traffic int) Revision {
+	r := rev(name, "Provisioned", "Running", "Healthy", minimum)
+	r.Properties.Active, r.Properties.TrafficWeight = true, traffic
+	r.Properties.Template.Scale.MinReplicas = &minimum
+	return r
+}
+
+// On real Container Apps (2027-01-01), scaling a pinned app to 0 left the
+// revision with the traffic running, and one without any but with a minimum
+// of 1. Only the new revision got the 0.
+func TestSetMinReplicasOthersRunning(t *testing.T) {
+	const move = "az containerapp ingress traffic set --name myapp-api --resource-group rg --revision-weight latest=100"
+	const stop = "az containerapp revision deactivate --name myapp-api --resource-group rg --revision "
+	unset := activeRevision("myapp-api--unset", 0, 0)
+	unset.Properties.Template.Scale.MinReplicas = nil
+	inactive := activeRevision("myapp-api--inactive", 1, 0)
+	inactive.Properties.Active = false
+	latest := activeRevision("myapp-api--rev3", 0, 0)
+	for _, tt := range []struct {
+		name    string
+		before  int // the minimum before
+		others  []Revision
+		want    []string // in the error; none means no error
+		without string
+	}{
+		{"pinned", 1, []Revision{activeRevision("myapp-api--rev1", 1, 100), activeRevision("myapp-api--rev2", 2, 0)},
+			[]string{"myapp-api--rev1: minimum 1, 100% of the traffic", "myapp-api--rev2: minimum 2, 0% of the traffic",
+				move, stop + "myapp-api--rev1", stop + "myapp-api--rev2"}, "myapp-api--rev3"},
+		{"already 0", 0, []Revision{activeRevision("myapp-api--rev1", 1, 100)}, []string{"myapp-api--rev1: minimum 1"}, "myapp-api--rev3"},
+		{"no traffic to move", 1, []Revision{activeRevision("myapp-api--rev2", 1, 0)}, []string{stop + "myapp-api--rev2"}, "ingress traffic"},
+		{"the others are idle", 1, []Revision{activeRevision("myapp-api--rev1", 0, 100), unset, inactive}, nil, ""},
+	} {
+		for _, wait := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, wait %v", tt.name, wait), func(t *testing.T) {
+				f := &fakeAZ{
+					app: withTraffic(t, app(Container{"web", "a"}), "Multiple", pinnedTraffic), newRev: "myapp-api--rev3",
+					active: append([]Revision{latest}, tt.others...), revisions: []Revision{latest},
+				}
+				f.app.Properties.Template.Scale.MinReplicas = &tt.before
+				if tt.before == 0 {
+					f.app.Properties.LatestRevisionName = "myapp-api--rev3"
+				}
+				var log bytes.Buffer
+				err := f.client(&log).SetMinReplicas(context.Background(), "rg", "myapp-api", 0, wait)
+				if len(tt.want) == 0 {
+					if err != nil {
+						t.Errorf("err = %v, want none", err)
+					}
+					return
+				}
+				if err == nil {
+					t.Fatal("no error, though the app keeps running")
+				}
+				for _, want := range tt.want {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error lacks %q:\n%v", want, err)
+					}
+				}
+				if strings.Contains(err.Error(), tt.without) {
+					t.Errorf("error mentions %q:\n%v", tt.without, err)
+				}
+			})
+		}
+	}
+}
+
+// Above 0 there's nothing left running by mistake, but the count doesn't
+// reach the revision with the traffic.
+func TestSetMinReplicasPinnedScaleUp(t *testing.T) {
+	f := &fakeAZ{app: withTraffic(t, app(Container{"web", "a"}), "Multiple", pinnedTraffic)}
+	var log bytes.Buffer
+	if err := f.client(&log).SetMinReplicas(context.Background(), "rg", "myapp-api", 2, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := "the traffic is on myapp-api--rev1 (100%), which keeps its own minimum"; !strings.Contains(log.String(), want) {
+		t.Errorf("log lacks %q:\n%s", want, log.String())
+	}
+}
+
+// Revisions that can't be listed are an error too: the app may be running.
+func TestSetMinReplicasCannotListRevisions(t *testing.T) {
+	f := &fakeAZ{app: withTraffic(t, app(Container{"web", "a"}), "Multiple", pinnedTraffic)}
+	var log bytes.Buffer
+	c := f.client(&log)
+	c.Run = failReads(f, "revision", 0, 99)
+	err := c.SetMinReplicas(context.Background(), "rg", "myapp-api", 0, false)
+	if err == nil || !strings.Contains(err.Error(), "couldn't check whether other revisions keep running") {
+		t.Errorf("err = %v", err)
+	}
+	c.Run = failReads(f, "revision", 0, 1)
+	if err := c.SetMinReplicas(context.Background(), "rg", "myapp-api", 0, false); err != nil {
+		t.Errorf("one failed read: %v", err)
 	}
 }

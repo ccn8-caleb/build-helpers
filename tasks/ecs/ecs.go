@@ -61,6 +61,9 @@ func RequireTarget(cmd *cobra.Command) {
 	_ = cmd.MarkFlagRequired("service")
 }
 
+// deployCmd is `bh ecs deploy`: [Client.Deploy] within --timeout. It prints
+// the new task definition's ARN even when the wait fails, since the revision
+// is registered by then.
 func deployCmd() *cobra.Command {
 	var (
 		t                Target
@@ -115,6 +118,7 @@ func AddContainerFlag(cmd *cobra.Command, container *string) {
 	_ = cmd.RegisterFlagCompletionFunc("container", cobra.NoFileCompletions)
 }
 
+// scaleCmd is `bh ecs scale`: [Client.Scale] within --timeout.
 func scaleCmd() *cobra.Command {
 	var (
 		t     Target
@@ -151,6 +155,9 @@ func scaleCmd() *cobra.Command {
 	return cmd
 }
 
+// waitCmd is `bh ecs wait`: it finds the primary deployment's task definition
+// first, then follows that one, so a newer deployment taking over counts as a
+// failure rather than being followed instead.
 func waitCmd() *cobra.Command {
 	var t Target
 	cmd := &cobra.Command{
@@ -210,10 +217,14 @@ func awsNames(args ...string) []string {
 	return names
 }
 
+// completeClusters completes --cluster with the account's clusters, in the
+// aws CLI's own region (not --region).
 func completeClusters(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 	return awsNames("ecs", "list-clusters"), cobra.ShellCompDirectiveNoFileComp
 }
 
+// completeServices completes --service with the services of the --cluster
+// already typed; nothing without one.
 func completeServices(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 	cluster, _ := cmd.Flags().GetString("cluster")
 	if cluster == "" {

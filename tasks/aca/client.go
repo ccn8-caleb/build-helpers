@@ -1,6 +1,7 @@
 package aca
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -28,6 +29,9 @@ type Client struct {
 	// container that can't start and won't recover (see FatalReasons),
 	// instead of when Container Apps gives up about 10 minutes later.
 	FailFast bool
+	// AllowNoTraffic lets Deploy create a revision that gets no requests,
+	// because the app's traffic is pinned to others.
+	AllowNoTraffic bool
 }
 
 // NewClient returns a Client that runs the real az CLI.
@@ -68,7 +72,8 @@ type App struct {
 		LatestRevisionName      string `json:"latestRevisionName"`
 		LatestReadyRevisionName string `json:"latestReadyRevisionName"`
 		Configuration           struct {
-			ActiveRevisionsMode string `json:"activeRevisionsMode"` // Single (default) or Multiple
+			ActiveRevisionsMode string   `json:"activeRevisionsMode"` // Single (default) or Multiple
+			Ingress             *Ingress `json:"ingress"`             // nil when the app takes no requests
 		} `json:"configuration"`
 		Template struct {
 			Containers []Container `json:"containers"`
@@ -78,6 +83,19 @@ type App struct {
 			} `json:"scale"`
 		} `json:"template"`
 	} `json:"properties"`
+}
+
+// Ingress is how requests reach an app.
+type Ingress struct {
+	Traffic []TrafficWeight `json:"traffic"`
+}
+
+// TrafficWeight sends a share of an app's requests to one revision: a fixed
+// one, by name, or whichever is the latest.
+type TrafficWeight struct {
+	LatestRevision bool   `json:"latestRevision"`
+	RevisionName   string `json:"revisionName"` // empty with LatestRevision
+	Weight         int    `json:"weight"`       // percent
 }
 
 // Container is one container in an app's template.
@@ -97,6 +115,12 @@ type Revision struct {
 		Replicas          int    `json:"replicas"`
 		Active            bool   `json:"active"`
 		ProvisioningError string `json:"provisioningError"`
+		TrafficWeight     int    `json:"trafficWeight"` // percent
+		Template          struct {
+			Scale struct {
+				MinReplicas *int `json:"minReplicas"` // nil means 0
+			} `json:"scale"`
+		} `json:"template"`
 	} `json:"properties"`
 }
 
@@ -130,11 +154,56 @@ func (c *Client) GetApp(ctx context.Context, group, app string) (App, error) {
 	return a, err
 }
 
+// settled returns the app once Azure isn't updating it. While Azure is, show
+// gives the values from before the update, so a decision made from them is
+// lost when it finishes: a minimum that's "already 0" becomes 1. An update
+// can outlive the az that started it (one stopped at a time limit, or
+// --no-wait), or be somebody else's.
+//
+// The first read must succeed: that's where a mistyped name shows.
+func (c *Client) settled(ctx context.Context, group, app string) (App, error) {
+	a, err := c.GetApp(ctx, group, app)
+	if err != nil || a.Properties.ProvisioningState != updating {
+		return a, err
+	}
+	return c.waitSettled(ctx, group, app)
+}
+
+// updating is an app's provisioning state while Azure works on an update.
+const updating = "InProgress"
+
+// waitSettled waits until Azure isn't updating the app, and returns it. Unlike
+// settled, it also tries again when the first read fails.
+func (c *Client) waitSettled(ctx context.Context, group, app string) (App, error) {
+	var a App
+	err := workload.Waiter{
+		Name: app, Log: c.Log, Poll: cmp.Or(c.Poll, 10*time.Second),
+		Check: func(ctx context.Context) (State, string, error) {
+			var err error
+			if a, err = c.GetApp(ctx, group, app); err != nil {
+				return Failed, "", err
+			}
+			if a.Properties.ProvisioningState == updating {
+				return InProgress, "waiting for Azure to finish an update that's still running", nil
+			}
+			return Completed, "", nil
+		},
+	}.Wait(ctx)
+	return a, err
+}
+
 // GetRevision returns one revision of the app.
 func (c *Client) GetRevision(ctx context.Context, group, app, revision string) (Revision, error) {
 	var r Revision
 	err := c.az(ctx, &r, "revision", "show", "--name", app, "--resource-group", group, "--revision", revision)
 	return r, err
+}
+
+// ListRevisions returns the app's active revisions.
+func (c *Client) ListRevisions(ctx context.Context, group, app string) ([]Revision, error) {
+	var rs []Revision
+	err := c.az(ctx, &rs, "revision", "list", "--name", app, "--resource-group", group)
+	return rs, err
 }
 
 // ListReplicas returns the revision's replicas. It's empty when the
@@ -191,14 +260,44 @@ func SelectContainer(containers []Container, container, app string) (name, image
 	return containers[i].Name, containers[i].Image, nil
 }
 
+// multipleRevisions reports whether the app keeps old revisions active next to
+// a new one, instead of stopping them.
+func (a App) multipleRevisions() bool {
+	return strings.EqualFold(a.Properties.Configuration.ActiveRevisionsMode, "Multiple")
+}
+
+// NewRevisionTraffic returns the percentage of the app's requests that a new
+// revision would get, and which revisions get the rest, for messages.
+//
+// That's 100 in single-revision mode, where Azure moves all traffic to a new
+// revision once it's ready, and for an app without ingress, which has no
+// traffic to share out. In multiple-revision mode it's what the traffic rules
+// give the latest revision: nothing, if they only name fixed revisions.
+func NewRevisionTraffic(a App) (percent int, rest string) {
+	cfg := a.Properties.Configuration
+	if !a.multipleRevisions() || cfg.Ingress == nil || len(cfg.Ingress.Traffic) == 0 {
+		return 100, ""
+	}
+	var others []string
+	for _, t := range cfg.Ingress.Traffic {
+		switch {
+		case t.LatestRevision:
+			percent += t.Weight
+		case t.Weight > 0:
+			others = append(others, fmt.Sprintf("%s (%d%%)", t.RevisionName, t.Weight))
+		}
+	}
+	return percent, strings.Join(others, ", ")
+}
+
 // State is where a rollout stands.
-type State int
+type State = workload.State
 
 // Rollout states reported by Progress.
 const (
-	InProgress State = iota
-	Completed
-	Failed
+	InProgress = workload.InProgress
+	Completed  = workload.Completed
+	Failed     = workload.Failed
 )
 
 // Goal is what Wait waits for.
@@ -259,6 +358,7 @@ func Progress(app App, rev Revision, goal Goal) (State, string) {
 	return Completed, summary
 }
 
+// orUnknown is s, or "unknown" for a state Azure left empty.
 func orUnknown(s string) string {
 	if s == "" {
 		return "unknown"
@@ -277,69 +377,56 @@ func orUnknown(s string) string {
 // missing image or a crash loop as soon as the replica retries. A replica
 // list that fails or is empty is no signal either way.
 func (c *Client) Wait(ctx context.Context, group, app, revision string, goal Goal) error {
-	poll := c.Poll
-	if poll <= 0 {
-		poll = 10 * time.Second
-	}
-	last := ""
-	seen := map[string]bool{}
-	fail := func(msg string) error {
-		c.logSystemLogs(group, app, revision)
-		return fmt.Errorf("%s: %s", app, msg)
-	}
-	for {
-		a, err := c.GetApp(ctx, group, app)
-		var rev Revision
-		if err == nil {
-			rev, err = c.GetRevision(ctx, group, app, revision)
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return fail("gave up waiting (" + last + ")")
+	w := workload.Waiter{
+		Name: app, Log: c.Log, Poll: cmp.Or(c.Poll, 10*time.Second),
+		Check: func(ctx context.Context) (State, string, error) {
+			a, err := c.GetApp(ctx, group, app)
+			if err != nil {
+				return Failed, "", err
 			}
-			return err
-		}
-		state, summary := Progress(a, rev, goal)
-		if summary != last {
-			fmt.Fprintf(c.Log, "%s: %s\n", app, summary)
-			last = summary
-		}
-		switch state {
-		case Completed:
-			return nil
-		case Failed:
-			return fail(summary)
-		}
-		if goal != Provisioned {
-			if replicas, err := c.ListReplicas(ctx, group, app, revision); err == nil {
-				for _, p := range ReplicaProblems(replicas) {
-					if key := p.Replica + "/" + p.Container + "/" + p.Reason; !seen[key] {
-						seen[key] = true
-						fmt.Fprintf(c.Log, "  %s\n", p)
-					}
-					if c.FailFast && p.Fatal {
-						return fail(fmt.Sprintf("a replica is in %s (%s)", p.Reason, summary))
-					}
+			rev, err := c.GetRevision(ctx, group, app, revision)
+			if err != nil {
+				return Failed, "", err
+			}
+			state, summary := Progress(a, rev, goal)
+			return state, summary, nil
+		},
+		Explain: func() { c.logSystemLogs(group, app, revision) },
+	}
+	if goal != Provisioned {
+		once := workload.Once{Log: c.Log}
+		w.Watch = func(ctx context.Context) string {
+			replicas, err := c.ListReplicas(ctx, group, app, revision)
+			if err != nil {
+				return ""
+			}
+			for _, p := range ReplicaProblems(replicas) {
+				once.Print(p.Replica+"/"+p.Container+"/"+p.Reason, p)
+				if c.FailFast && p.Fatal {
+					return "a replica is in " + p.Reason
 				}
 			}
-		}
-		select {
-		case <-ctx.Done():
-			return fail("gave up waiting (" + summary + ")")
-		case <-time.After(poll):
+			return ""
 		}
 	}
+	return w.Wait(ctx)
 }
 
-// FatalReasons are container waiting reasons that don't fix themselves:
-// the image can't be pulled (after the platform's own retries), the image
-// name or container config is wrong, or the container keeps exiting. They
-// are the Kubernetes reasons the Kubernetes wait treats as fatal, which is
-// what Container Apps reports underneath.
-var FatalReasons = []string{
-	"ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull",
-	"CreateContainerConfigError", "CreateContainerError", "CrashLoopBackOff",
+// WaitLatest waits until the app's latest revision is [Healthy]. During an
+// update the latest revision is still the one before it, so it waits for the
+// update first.
+func (c *Client) WaitLatest(ctx context.Context, group, app string) error {
+	a, err := c.settled(ctx, group, app)
+	if err != nil {
+		return err
+	}
+	return c.Wait(ctx, group, app, a.Properties.LatestRevisionName, Healthy)
 }
+
+// FatalReasons are container waiting reasons that don't fix themselves; see
+// [workload.FatalReasons]. With FailFast, a replica in one of them ends the
+// wait.
+var FatalReasons = workload.FatalReasons
 
 // Problem is a container of a replica that is waiting to start for a
 // reason other than being created.
@@ -386,6 +473,8 @@ func ReplicaProblems(replicas []Replica) []Problem {
 // attempts with Unknown, before ImagePullBackOff or a crash.
 var startingReasons = []string{"ContainerCreating", "PodInitializing", "PullingImage", "Unknown"}
 
+// waitingReason captures the reason in a waiting container's details; see
+// [WaitingReason].
 var waitingReason = regexp.MustCompile(`with reason:\s*([A-Za-z]+)`)
 
 // WaitingReason reads the reason from a waiting container's details
@@ -505,8 +594,17 @@ type DeployResult struct {
 // If the image is already the app's image and nothing else changes, Azure
 // may create no new revision; Deploy then follows the existing latest
 // revision.
+//
+// It changes nothing, and returns an error, when the app's traffic is pinned
+// to other revisions ([NewRevisionTraffic]): the new one would be healthy, but
+// nobody would reach it. AllowNoTraffic deploys it all the same. Moving
+// traffic is left to whoever pinned it.
+//
+// It waits for an update that's still running first. If its own update fails
+// because Azure rejects it, Deploy puts the app back as it was (putBack)
+// before it returns the error.
 func (c *Client) Deploy(ctx context.Context, group, app, container, image string, minReplicas *int, wait bool) (DeployResult, error) {
-	before, err := c.GetApp(ctx, group, app)
+	before, err := c.settled(ctx, group, app)
 	if err != nil {
 		return DeployResult{}, err
 	}
@@ -514,9 +612,23 @@ func (c *Client) Deploy(ctx context.Context, group, app, container, image string
 	if err != nil {
 		return DeployResult{}, err
 	}
+	switch percent, rest := NewRevisionTraffic(before); {
+	case percent == 0 && rest != "" && !c.AllowNoTraffic:
+		return DeployResult{PreviousImage: prev}, fmt.Errorf("%s: not deployed: the app's traffic is pinned to %s, so a new revision would get none. "+
+			"To deploy without traffic on purpose, use bh aca deploy --allow-no-traffic. "+
+			"To send all traffic to the latest revision, now and after every deploy, run: "+
+			"az containerapp ingress traffic set --name %s --resource-group %s --revision-weight latest=100", app, rest, app, group)
+	case rest != "":
+		fmt.Fprintf(c.Log, "%s: the new revision will get %d%% of the traffic; the rest stays on %s\n", app, percent, rest)
+	}
 	fmt.Fprintf(c.Log, "%s: %s -> %s\n", app, prev, image)
 	after, err := c.UpdateApp(ctx, group, app, Update{Image: image, Container: name, MinReplicas: minReplicas})
 	if err != nil {
+		minBefore := before.Properties.Template.Scale.MinReplicas
+		if minBefore == nil && minReplicas != nil {
+			minBefore = new(int) // unset means 0
+		}
+		c.putBack(ctx, group, app, Update{Image: prev, Container: name, MinReplicas: minBefore})
 		return DeployResult{PreviousImage: prev}, err
 	}
 	rev := after.Properties.LatestRevisionName
@@ -535,18 +647,68 @@ func (c *Client) Deploy(ctx context.Context, group, app, container, image string
 	return res, c.Wait(ctx, group, app, rev, Healthy)
 }
 
+// putBackTimeout is how long undoing a rejected update may take, with the
+// wait for Azure to finish it.
+const putBackTimeout = 5 * time.Minute
+
+// putBack undoes an update Azure rejected, by applying prev: the image and
+// minimum replica count from before it.
+//
+// Azure checks some images while it updates an app, such as one in a
+// registry the app can't pull from. When it rejects one, the running
+// revision carries on, but the app is Failed and Azure keeps the rejected
+// values: it adds them to every later update, and rejects that too, until
+// one names a good image. Reading the app shows none of this except the
+// Failed state: the image and minimum are still the old ones. So the state
+// is what putBack goes by, and prev names both values, since a minimum left
+// out would be the rejected one.
+//
+// An app that isn't Failed is left alone: the update never got that far
+// (az couldn't reach Azure, say), or Azure accepted it and only az was
+// stopped. In that last case Azure may still be at it, so putBack waits for
+// that first. What it does, and any failure, is only
+// logged, as the caller returns the rejection. It has its own time limit,
+// so it still runs when ctx has ended.
+func (c *Client) putBack(ctx context.Context, group, app string, prev Update) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), putBackTimeout)
+	defer cancel()
+	now, err := c.waitSettled(ctx, group, app)
+	if err != nil {
+		fmt.Fprintf(c.Log, "couldn't check the app after the failed update: %v\n", err)
+		return
+	}
+	if now.Properties.ProvisioningState != "Failed" {
+		return
+	}
+	with := ""
+	if prev.MinReplicas != nil {
+		with = fmt.Sprintf(", with min replicas %d", *prev.MinReplicas)
+	}
+	fmt.Fprintf(c.Log, "%s: Azure rejected the update; putting %s back%s\n", app, prev.Image, with)
+	if _, err := c.UpdateApp(ctx, group, app, prev); err != nil {
+		fmt.Fprintf(c.Log, "%s: putting %s back failed too: %v\n", app, prev.Image, err)
+		fmt.Fprintf(c.Log, "%s: Azure may reject every update to the app until you deploy an image it accepts\n", app)
+		return
+	}
+	fmt.Fprintf(c.Log, "%s: back on %s\n", app, prev.Image)
+}
+
 // SetMinReplicas sets the app's minimum replica count. At 0 the app scales
 // to zero when idle and isn't billed for usage, but incoming requests can
 // still start it: Container Apps has no way to fully stop an app. If the
-// count is already n, it changes nothing (an update would still create a
-// revision).
+// count is already n, it changes nothing. It waits for an update that's
+// still running before it looks.
 //
 // With wait, it waits for the resulting revision: at 0 until it's
 // provisioned, since it may carry an image that never starts and doesn't
 // need to; above 0 until it's ready. Neither waits for replicas to stop,
 // which takes a 300-second cool-down.
+//
+// The count belongs to a revision, and an existing one can't be changed. So in
+// multiple-revision mode the others keep theirs: at 0, SetMinReplicas returns
+// an error when one of them keeps the app running (othersRunning).
 func (c *Client) SetMinReplicas(ctx context.Context, group, app string, n int, wait bool) error {
-	before, err := c.GetApp(ctx, group, app)
+	before, err := c.settled(ctx, group, app)
 	if err != nil {
 		return err
 	}
@@ -565,12 +727,62 @@ func (c *Client) SetMinReplicas(ctx context.Context, group, app string, n int, w
 		}
 		latest = after.Properties.LatestRevisionName
 	}
-	if !wait || latest == "" {
+	if percent, rest := NewRevisionTraffic(before); n > 0 && percent == 0 && rest != "" {
+		fmt.Fprintf(c.Log, "%s: this only affects the latest revision, which gets no traffic; the traffic is on %s, which keeps its own minimum\n", app, rest)
+	}
+	if wait && latest != "" {
+		goal := Ready
+		if n == 0 {
+			goal = Provisioned
+		}
+		if err := c.Wait(ctx, group, app, latest, goal); err != nil {
+			return err
+		}
+	}
+	if n == 0 && before.multipleRevisions() {
+		return c.othersRunning(ctx, group, app, latest)
+	}
+	return nil
+}
+
+// othersRunning returns an error when active revisions other than latest have
+// a minimum of 1 or more: they keep running, and billed, although the app was
+// scaled to 0. It names them and gives the commands that stop them. bh doesn't
+// run those itself, since without the revision that has the traffic the app
+// answers 404, and the latest may not be fit to take over.
+func (c *Client) othersRunning(ctx context.Context, group, app, latest string) error {
+	// One read, through a Waiter because it may fail for a moment.
+	var revisions []Revision
+	err := workload.Waiter{
+		Name: app, Log: c.Log, Poll: cmp.Or(c.Poll, 10*time.Second),
+		Check: func(ctx context.Context) (State, string, error) {
+			var err error
+			revisions, err = c.ListRevisions(ctx, group, app)
+			return Completed, "", err
+		},
+	}.Wait(ctx)
+	if err != nil {
+		return fmt.Errorf("couldn't check whether other revisions keep running: %w", err)
+	}
+	var names, stop strings.Builder
+	traffic := false
+	on := fmt.Sprintf("--name %s --resource-group %s", app, group)
+	for _, r := range revisions {
+		p := r.Properties
+		if r.Name == latest || !p.Active || p.Template.Scale.MinReplicas == nil || *p.Template.Scale.MinReplicas == 0 {
+			continue
+		}
+		fmt.Fprintf(&names, "\n  %s: minimum %d, %d%% of the traffic", r.Name, *p.Template.Scale.MinReplicas, p.TrafficWeight)
+		fmt.Fprintf(&stop, "\n  az containerapp revision deactivate %s --revision %s", on, r.Name)
+		traffic = traffic || p.TrafficWeight > 0
+	}
+	if names.Len() == 0 {
 		return nil
 	}
-	goal := Ready
-	if n == 0 {
-		goal = Provisioned
+	move := ""
+	if traffic {
+		move = "\n  az containerapp ingress traffic set " + on + " --revision-weight latest=100"
 	}
-	return c.Wait(ctx, group, app, latest, goal)
+	return fmt.Errorf("%s: the latest revision is at 0, but the app keeps running: other revisions have a minimum of their own%s\nTo stop them, run:%s%s",
+		app, names.String(), move, stop.String())
 }

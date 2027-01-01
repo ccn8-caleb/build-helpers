@@ -36,6 +36,7 @@ func completeDirs(*cobra.Command, []string, string) ([]string, cobra.ShellCompDi
 	return nil, cobra.ShellCompDirectiveFilterDirs
 }
 
+// dirArg is a command's optional directory argument, "." by default.
 func dirArg(args []string) string {
 	if len(args) == 0 {
 		return "."
@@ -43,6 +44,9 @@ func dirArg(args []string) string {
 	return args[0]
 }
 
+// fmtCheckCmd is `bh terraform fmt-check`: one step running `terraform fmt`.
+// terraform being missing is reported as that, not as files that need
+// formatting.
 func fmtCheckCmd() *cobra.Command {
 	var verbose bool
 	var reportFile string
@@ -80,6 +84,8 @@ func fmtCheckCmd() *cobra.Command {
 	return cmd
 }
 
+// validateAllCmd is `bh terraform validate-all`: [eachDir] with validate over
+// [ModuleDirs].
 func validateAllCmd() *cobra.Command {
 	var verbose bool
 	var reportFile string
@@ -130,6 +136,7 @@ func validateAllCmd() *cobra.Command {
 	return cmd
 }
 
+// testAllCmd is `bh terraform test-all`: [eachDir] with test over [TestDirs].
 func testAllCmd() *cobra.Command {
 	var verbose bool
 	var reportFile string

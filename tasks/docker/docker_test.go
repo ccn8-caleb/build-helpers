@@ -19,7 +19,7 @@ func TestParseRegistry(t *testing.T) {
 		{uri: "https://123456789012.dkr.ecr-fips.us-gov-west-1.amazonaws.com/team/", want: Registry{
 			URI: "123456789012.dkr.ecr-fips.us-gov-west-1.amazonaws.com/team", Host: "123456789012.dkr.ecr-fips.us-gov-west-1.amazonaws.com",
 			Provider: "aws", Region: "us-gov-west-1"}},
-		{uri: "public.ecr.aws/acme", want: Registry{URI: "public.ecr.aws/acme", Host: "public.ecr.aws", Provider: "aws", Region: "us-east-1", Public: true}},
+		{uri: "public.ecr.aws/acme", want: Registry{URI: "public.ecr.aws/acme", Host: "public.ecr.aws", Provider: "aws", Public: true}},
 		{uri: "myreg.azurecr.io", provider: "azure", want: Registry{URI: "myreg.azurecr.io", Host: "myreg.azurecr.io", Provider: "azure", Name: "myreg"}},
 		{uri: "us-central1-docker.pkg.dev/proj/repo", want: Registry{URI: "us-central1-docker.pkg.dev/proj/repo", Host: "us-central1-docker.pkg.dev", Provider: "gcp"}},
 		{uri: "eu.gcr.io/proj", want: Registry{URI: "eu.gcr.io/proj", Host: "eu.gcr.io", Provider: "gcp"}},

@@ -10,6 +10,9 @@ cover.out
 *.tfplan
 tfplan
 
+# The local e2e cluster's kubeconfig (make e2e-local)
+/testenv/.kind-kubeconfig
+
 # Editors and OS
 .idea/
 .vscode/

@@ -41,9 +41,14 @@
 <div class="shell">
   <nav id="sidebar" aria-label="Documentation">
     {{- range .Nav}}
-    {{- if .Title}}<div class="menu-heading">{{.Title}}</div>{{end}}
+    {{- if .Title}}
+    <details class="menu-section"{{if .Open}} open{{end}}><summary class="menu-heading">{{.Title}}</summary>
+    {{- end}}
     {{- range .Items}}
     <a class="menu-item{{if .Active}} active{{end}}{{if .Mono}} mono{{end}}" href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}{{if .Pad}} style="padding-left: {{.Pad}}px"{{end}}>{{.Title}}</a>
+    {{- end}}
+    {{- if .Title}}
+    </details>
     {{- end}}
     {{- end}}
     <a class="sidebar-foot" href="/changelog/" title="Changelog">bh {{.VersionLabel}}</a>

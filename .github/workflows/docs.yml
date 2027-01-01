@@ -26,6 +26,9 @@ jobs:
   # a coverage floor.
   check:
     runs-on: ubuntu-latest
+    env:
+      # Each step run through bh adds its result here (docs/helpers/report.md).
+      BH_REPORT: ${{ github.workspace }}/bh-report.json
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -36,6 +39,12 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # The checks run through the bh being checked, so a change that breaks
+      # bh run shows up here.
+      - name: Build bh
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/bin/bh" ./cmd/bh
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       # Every pull request into development adds a change file to changes/,
       # which the release turns into the changelog entry (docs/development/
       # releasing.md). A "no changelog" label skips it, for changes users
@@ -43,25 +52,27 @@ jobs:
       - name: Check the change files
         run: |
           if [ "${{ github.base_ref }}" = development ] && [ "${{ contains(github.event.pull_request.labels.*.name, 'no changelog') }}" != true ]; then
-            go run ./cmd/bh changelog check --base "origin/${{ github.base_ref }}"
+            bh changelog check --base "origin/${{ github.base_ref }}"
           else
-            go run ./cmd/bh changelog check
+            bh changelog check
           fi
       - name: Check formatting
         run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "::error::These files need gofmt: $unformatted"
-            exit 1
-          fi
+          bh run --name gofmt -- sh -c '
+            unformatted=$(gofmt -l .)
+            if [ -n "$unformatted" ]; then
+              echo "::error::These files need gofmt:" $unformatted
+              exit 1
+            fi'
       - name: Vet
-        run: go vet ./...
+        run: bh run --name "go vet" -- go vet ./...
       # The full suite with coverage; fails below tools/coverage-floor.
       - name: Test
-        run: tools/coverage.sh
+        run: bh run --name "go test" -- tools/coverage.sh
       # The reference environments: fetch infra-nexus at the pinned
       # commit and validate them with bh's own tf helpers, and a compile
       # check of the e2e tests. No cloud access: the e2e runs are in e2e.yml.
+      # bh tf adds its own terraform commands to the report.
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
@@ -74,7 +85,21 @@ jobs:
       # the version and changelog.
       - name: Check the version is a new release
         if: github.ref == 'refs/heads/master'
-        run: go run ./cmd/bh changelog tag --check "${{ github.sha }}" --version-file internal/version/version.go
+        run: bh changelog tag --check "${{ github.sha }}" --version-file internal/version/version.go
+      # What ran, how long it took and what failed, on the run's page. A job
+      # that stopped before any bh step has no report.
+      - name: Summarise the bh report
+        if: always() && hashFiles('bh-report.json') != ''
+        run: bh report summary --format markdown | bh github summary
+      # Kintsugi imports this into its Pipelines page. It looks for
+      # artifacts named bh-report or bh-report-<job>.
+      - name: Keep the bh report
+        if: always() && hashFiles('bh-report.json') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: bh-report-${{ github.job }}
+          path: bh-report.json
+          retention-days: 30
 
   # Export the site as static files and package it as the Pages artifact.
   build:

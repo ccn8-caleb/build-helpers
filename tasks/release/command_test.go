@@ -13,11 +13,12 @@ import (
 // configured through pipeline variables, against fake cloud CLIs.
 
 const (
-	ecr  = "123456789012.dkr.ecr.us-east-1.amazonaws.com"
-	acr  = "myregistry.azurecr.io"
-	tag  = "main__1a2b3c4d-42"
-	tdV1 = "arn:aws:ecs:us-east-1:123456789012:task-definition/api:1"
-	tdV2 = "arn:aws:ecs:us-east-1:123456789012:task-definition/api:2"
+	ecr       = "123456789012.dkr.ecr.us-east-1.amazonaws.com"
+	ecrPublic = "public.ecr.aws/acme"
+	acr       = "myregistry.azurecr.io"
+	tag       = "main__1a2b3c4d-42"
+	tdV1      = "arn:aws:ecs:us-east-1:123456789012:task-definition/api:1"
+	tdV2      = "arn:aws:ecs:us-east-1:123456789012:task-definition/api:2"
 )
 
 // pipeline is a GitHub Actions job on main, run 42.
@@ -137,6 +138,30 @@ func TestDeployACACanaryFails(t *testing.T) {
 	}
 }
 
+// #48: Azure rejects the canary's image while updating the app. The app then
+// still shows its old image and minimum, and only its state is Failed.
+func TestDeployACACanaryRejectedImage(t *testing.T) {
+	env := pipeline(t, acr)
+	env.Set("CONTAINER_GROUP", "rg")
+	env.On("az", clitest.Reply{Once: true, Stdout: appBefore}, "containerapp show")
+	env.On("az", clitest.Reply{Once: true, Stdout: strings.Replace(appBefore, "Succeeded", "Failed", 1)}, "containerapp show")
+	env.On("az", clitest.Reply{Stdout: appBefore}, "containerapp show")
+	env.On("az", clitest.Reply{Stderr: "ERROR: DENIED\n", Exit: 1}, "containerapp update", "--image "+acr)
+	env.On("az", clitest.Reply{Stdout: appBefore}, "containerapp update", "--image old")
+
+	r := env.Run(Command(), "release", "deploy", "--mode", "canary")
+	env.Expect(r, 1)
+	env.MustCall("az", "containerapp update", "--image old --min-replicas 0")
+	for _, want := range []string{"DENIED", "api: back on old", "api: min replicas already 0"} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+		}
+	}
+	if strings.Contains(r.Stderr, "failed too") {
+		t.Errorf("the pre-environment wasn't scaled back:\n%s", r.Stderr)
+	}
+}
+
 const (
 	k8sBefore = `{"metadata":{"name":"api","generation":1},"spec":{"replicas":2,"selector":{"matchLabels":{"app":"api"}},` +
 		`"template":{"spec":{"containers":[{"name":"api","image":"old"}]}}},"status":{"observedGeneration":1,"replicas":2,"updatedReplicas":2,"availableReplicas":2}}`
@@ -164,6 +189,37 @@ func TestDeployAKS(t *testing.T) {
 	}
 }
 
+// The EKS cluster is in the registry's region unless --region says
+// otherwise. ECR Public has no region, so the aws CLI's own is used.
+func TestDeployEKS(t *testing.T) {
+	for _, tt := range []struct {
+		name, registry string
+		args           []string
+		want           string // the region asked for; "" for none
+	}{
+		{name: "private ECR", registry: ecr, want: "us-east-1"},
+		{name: "ECR Public", registry: ecrPublic},
+		{name: "ECR Public with --region", registry: ecrPublic, args: []string{"--region", "eu-west-1"}, want: "eu-west-1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := pipeline(t, tt.registry)
+			env.Set("DEPLOY_TARGET", "k8s")
+			env.Set("CONTAINER_CLUSTER", "eks1")
+			env.On("aws", clitest.Reply{Script: `printf 'apiVersion: v1\n' > "$6"`}, "eks update-kubeconfig --name eks1")
+			env.On("kubectl", clitest.Reply{Once: true, Stdout: k8sBefore}, "get deployment api")
+			env.On("kubectl", clitest.Reply{Stdout: strings.ReplaceAll(k8sAfter, acr, tt.registry)}, "get deployment api")
+			env.On("kubectl", clitest.Reply{}, "set image")
+
+			env.Expect(env.Run(Command(), append([]string{"release", "deploy"}, tt.args...)...), 0)
+			creds := strings.Join(env.MustCall("aws", "eks update-kubeconfig").Args, " ")
+			if _, region, _ := strings.Cut(creds, " --region "); region != tt.want {
+				t.Errorf("aws %s: region %q, want %q", creds, region, tt.want)
+			}
+			env.MustCall("kubectl", "set image deployment/api api="+tt.registry+"/myapp-api:"+tag)
+		})
+	}
+}
+
 func TestDeployAKSCredentialsFail(t *testing.T) {
 	env := pipeline(t, acr)
 	env.Set("CONTAINER_GROUP", "rg")
@@ -181,11 +237,13 @@ func TestCleanup(t *testing.T) {
 	t.Run("ecs", func(t *testing.T) {
 		env := clitest.New(t)
 		env.Set("HOST_PROVIDER", "aws")
+		env.Set("DOCKER_REGISTRY_URI", ecr)
 		env.On("aws", clitest.Reply{Once: true, Stdout: services(`{"status":"PRIMARY","taskDefinition":"`+tdV1+`","desiredCount":1,"runningCount":1}`, 1)}, "describe-services")
 		env.On("aws", clitest.Reply{Stdout: services(`{"status":"PRIMARY","taskDefinition":"`+tdV1+`"}`, 0)}, "describe-services")
 		env.On("aws", clitest.Reply{Stdout: "{}"}, "update-service")
 		env.Expect(env.Run(Command(), "release", "cleanup", "-c", "staging", "-s", "api-pre"), 0)
 		env.MustCall("aws", "update-service --cluster staging --service api-pre --desired-count 0")
+		env.MustNotCall("aws", "ecs", "--region") // ECS keeps the aws CLI's region, as for deploy
 	})
 	t.Run("aca from the registry", func(t *testing.T) {
 		env := clitest.New(t)
@@ -197,6 +255,24 @@ func TestCleanup(t *testing.T) {
 		env.Expect(env.Run(Command(), "release", "cleanup", "-g", "rg", "-s", "api"), 0)
 		env.MustCall("az", "containerapp update", "--min-replicas 0")
 	})
+	// The minimum is already 0, but only on the latest revision.
+	t.Run("aca with another revision running", func(t *testing.T) {
+		env := clitest.New(t)
+		env.Set("DOCKER_REGISTRY_URI", acr)
+		env.On("az", clitest.Reply{Stdout: strings.Replace(appBefore, `"template"`, `"configuration":{"activeRevisionsMode":"Multiple"},"template"`, 1)}, "containerapp show")
+		env.On("az", clitest.Reply{Stdout: `{"name":"api--r1","properties":{"provisioningState":"Provisioned","runningState":"ScaledToZero"}}`}, "revision show")
+		env.On("az", clitest.Reply{Stdout: `[{"name":"api--r1","properties":{"active":true,"template":{"scale":{"minReplicas":0}}}},` +
+			`{"name":"api--r0","properties":{"active":true,"trafficWeight":100,"template":{"scale":{"minReplicas":1}}}}]`}, "revision list")
+		r := env.Run(Command(), "release", "cleanup", "-g", "rg", "-s", "api")
+		env.Expect(r, 1)
+		for _, want := range []string{"api: min replicas already 0", "api--r0: minimum 1, 100% of the traffic",
+			"az containerapp revision deactivate --name api --resource-group rg --revision api--r0"} {
+			if !strings.Contains(r.Stderr, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+			}
+		}
+		env.MustNotCall("az", "deactivate")
+	})
 	t.Run("k8s context", func(t *testing.T) {
 		env := clitest.New(t)
 		env.On("kubectl", clitest.Reply{Once: true, Stdout: k8sBefore}, "get deployment api")
@@ -205,6 +281,40 @@ func TestCleanup(t *testing.T) {
 		env.Expect(env.Run(Command(), "release", "cleanup", "--context", "staging", "-s", "api"), 0)
 		env.MustCall("kubectl", "scale deployment api --replicas 0 --context staging")
 	})
+	// EKS is in the registry's region unless --region says otherwise, as for
+	// deploy.
+	for _, tt := range []struct {
+		name, registry, provider string
+		args                     []string
+		want                     string // the end of the credentials command
+	}{
+		{name: "eks", registry: ecr, want: " --region us-east-1"},
+		{name: "eks with the provider set", registry: ecr, provider: "aws", want: " --region us-east-1"},
+		{name: "eks with --region", registry: ecr, args: []string{"--region", "eu-west-1"}, want: " --region eu-west-1"},
+		{name: "eks without a registry", provider: "aws"},
+		{name: "eks with ECR Public, which has no region", registry: ecrPublic},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := clitest.New(t)
+			env.Set("DEPLOY_TARGET", "k8s")
+			if tt.registry != "" {
+				env.Set("DOCKER_REGISTRY_URI", tt.registry)
+			}
+			if tt.provider != "" {
+				env.Set("HOST_PROVIDER", tt.provider)
+			}
+			env.On("aws", clitest.Reply{Script: `printf 'apiVersion: v1\n' > "$6"`}, "eks update-kubeconfig --name eks1")
+			env.On("kubectl", clitest.Reply{Once: true, Stdout: k8sBefore}, "get deployment api")
+			env.On("kubectl", clitest.Reply{Stdout: `{"metadata":{"name":"api","generation":2},"spec":{"replicas":0},"status":{"observedGeneration":2}}`}, "get deployment api")
+			env.On("kubectl", clitest.Reply{}, "scale")
+			env.Expect(env.Run(Command(), append([]string{"release", "cleanup", "-c", "eks1", "-s", "api"}, tt.args...)...), 0)
+			creds := strings.Join(env.MustCall("aws", "eks update-kubeconfig").Args, " ")
+			if _, region, _ := strings.Cut(creds, " --region "); (tt.want == "" && region != "") || !strings.HasSuffix(creds, tt.want) {
+				t.Errorf("aws %s, want it to end in %q", creds, tt.want)
+			}
+			env.MustCall("kubectl", "scale deployment api --replicas 0")
+		})
+	}
 	t.Run("fails", func(t *testing.T) {
 		env := clitest.New(t)
 		env.On("aws", clitest.Reply{Exit: 255})

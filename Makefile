@@ -5,7 +5,7 @@ TF      ?= terraform
 # rollouts, so they get a long timeout.
 E2E_TIMEOUT ?= 150m
 
-.PHONY: build test vet fmt check cover install clean docs docs-export testenv-check testenv-fetch
+.PHONY: build test vet fmt check cover install clean docs docs-export testenv-check testenv-fetch e2e-local
 
 build:
 	$(GO) build -trimpath -ldflags "-s -w" -o $(BIN) ./cmd/bh
@@ -49,7 +49,7 @@ clean:
 NEXUS_REPO ?= https://github.com/ccn8-caleb/infra-nexus.git
 # The infra-nexus commit the e2e environments come from. Move it in a
 # pull request of its own, and run the e2e tests on it.
-NEXUS_REF  ?= cefbdb77e29c67a427a1d6a28d10774e7e511238
+NEXUS_REF  ?= 108b0bad193301c26f367935cabf888b8b788ee4
 NEXUS_DIR  := testenv/.nexus
 ENVS       := $(NEXUS_DIR)/environments/bh-e2e
 
@@ -69,19 +69,36 @@ testenv-check: testenv-fetch
 	$(GO) run ./cmd/bh tf validate-all $(ENVS)
 	$(GO) vet -tags e2e ./testenv/e2e
 
+# EKS's node: infra-nexus's GitOps layer (Flux, Envoy Gateway, cert-manager,
+# external-secrets, podinfo) needs more pods than a t3.medium takes (17, an
+# ENI limit); a t3.large takes 35, for about the price of two t3.mediums.
+export TF_VAR_eks_node_instance_type ?= t3.large
+# AKS's node: AKS's own pods reserve most of 2 vCPUs, which leaves no room
+# for all of podinfo's replicas. 4 vCPUs fit everything.
+export TF_VAR_aks_node_vm_size ?= Standard_D4s_v4
+
 # make testenv-aws-up / testenv-azure-up: create an environment.
 testenv-%-up: testenv-fetch
 	$(TF) -chdir=$(ENVS)/$* init -input=false
 	$(TF) -chdir=$(ENVS)/$* apply -input=false -auto-approve
 
 # make testenv-aws-down / testenv-azure-down: destroy it.
-# On AWS, also delete the task definition revisions bh registered, which
-# terraform doesn't know about. The family and region are read before the
-# destroy removes the outputs.
+# On AWS, also clean up what terraform doesn't know about. Before the
+# destroy: the load balancers Kubernetes created for EKS (the GitOps test's
+# Gateway), which would block deleting the VPC and stay billed
+# (testenv/delete-load-balancers.sh); if that fails the destroy still runs.
+# After it: the task definition revisions bh registered. The names are read
+# before the destroy removes the outputs. AKS needs neither: its load
+# balancer lives in the node resource group, which goes with the cluster.
 testenv-aws-down: testenv-fetch
 	$(TF) -chdir=$(ENVS)/aws init -input=false
 	@family=$$($(TF) -chdir=$(ENVS)/aws output -raw ecs_task_family 2>/dev/null || true); \
 	region=$$($(TF) -chdir=$(ENVS)/aws output -raw region 2>/dev/null || true); \
+	cluster=$$($(TF) -chdir=$(ENVS)/aws output -raw eks_cluster 2>/dev/null || true); \
+	if [ -n "$$cluster" ] && [ -n "$$region" ]; then \
+	  testenv/delete-load-balancers.sh "$$region" "$$cluster" || \
+	  echo "Couldn't delete EKS's load balancers: the destroy may fail on the VPC, or leave an NLB behind"; \
+	fi; \
 	$(TF) -chdir=$(ENVS)/aws destroy -input=false -auto-approve || exit 1; \
 	if [ -n "$$family" ] && [ -n "$$region" ]; then \
 	  testenv/delete-task-definitions.sh "$$region" "$$family" || \
@@ -96,6 +113,16 @@ testenv-%-down: testenv-fetch
 # that's already up.
 e2e-%-test:
 	$(GO) test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) -v -run 'Test(?i:$*)$$' ./testenv/e2e
+
+# make e2e-local: the same release scenarios, and the autoscaler checks, on a
+# throwaway kind cluster. Free; needs docker, kind and kubectl. Your own
+# kubeconfig isn't touched.
+LOCAL_KUBECONFIG := $(CURDIR)/testenv/.kind-kubeconfig
+e2e-local:
+	kind create cluster --name bh-e2e --kubeconfig $(LOCAL_KUBECONFIG) --wait 2m
+	@E2E_LOCAL_KUBECONFIG=$(LOCAL_KUBECONFIG) $(MAKE) e2e-local-test; status=$$?; \
+	kind delete cluster --name bh-e2e --kubeconfig $(LOCAL_KUBECONFIG); \
+	rm -f $(LOCAL_KUBECONFIG); exit $$status
 
 # make e2e-aws / e2e-azure: create, test and always destroy. With
 # E2E_SECRETS=openbao, the whole run gets short-lived credentials from

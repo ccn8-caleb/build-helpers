@@ -13,6 +13,7 @@ These workflows show the helpers working together. Copy the pieces you need.
 - uses: actions/setup-go@v7
   with:
     go-version: stable
+    cache: false
 - run: go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest
 ```
 
@@ -20,6 +21,9 @@ These workflows show the helpers working together. Copy the pieces you need.
 `@latest` installs the newest release. While `bh` is in alpha, pin a release instead
 (`…/cmd/bh@v0.1.0`) so a new release can't change a pipeline under you. See the
 [changelog](/changelog/) for what each release changed.
+
+`cache: false` is for repositories without Go code of their own: `setup-go` looks for a `go.mod` to cache
+by, and warns on every run when there's none. Leave it out if yours has one.
 
 To use `bh` from a checkout of this repository instead (for example to test unreleased changes),
 build it in place: `go build -o "$RUNNER_TEMP/bh" ./cmd/bh && echo "$RUNNER_TEMP" >> "$GITHUB_PATH"`.
@@ -48,6 +52,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
+          cache: false
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false   # keep `terraform show -json` output clean
@@ -109,6 +114,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
+          cache: false
       - run: go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -176,6 +182,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
+          cache: false
       - run: go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest
 
       # (configure kubectl credentials for your cluster here)

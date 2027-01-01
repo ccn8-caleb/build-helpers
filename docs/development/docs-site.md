@@ -24,7 +24,7 @@ Leave it running while you work: open pages reload by themselves when anything c
 
 | Content | Comes from | Updates when |
 | --- | --- | --- |
-| Guides and "how it works" pages | Markdown files in `docs/` | On save: files are re-read on every request |
+| Guides, "how it works" and "inside the code" pages | Markdown files in `docs/` | On save: files are re-read on every request |
 | [Command reference](/reference/bh/) | The live Cobra command tree (`internal/app`) | When Go code or the layout changes: the server rebuilds and restarts itself |
 | [Code reference](/code/) | The Go packages' source and doc comments (`go/doc`) | The same way. See [Code reference](code-reference.md) |
 
@@ -70,7 +70,13 @@ To follow future Kanji Nexus style changes, copy the changed tokens or rules int
 - The first `# Heading` is the page's title in the sidebar.
 - Top-level pages come first in the sidebar, then sections (subdirectories) in the order set by
   `sectionOrder` in `cmd/docs/site.go`, with titles from `sectionTitles`. Pages within a section are
-  sorted by file name.
+  sorted by file name. The sections in `openSections` start unfolded; the others unfold when you're on
+  one of their pages.
+- **The lesson,** [Get started](../get-started.md), is run by a test, so its blocks have a fixed form: `sh`
+  for what the reader pastes, then `text` for exactly what it prints. Times may differ. Nothing in it
+  may need a cloud account or a tool other than Go.
+- **The front page** sends readers to a page by what they want to do. When you add a guide, add its
+  row there.
 - **Linking to other pages:** use relative links to the `.md` file, e.g.
   `[Terraform](../helpers/terraform.md#plan-summaries)`. They work on GitHub, and on the site
   they're rewritten to absolute URLs (`/helpers/terraform/#plan-summaries`).
@@ -91,6 +97,11 @@ Nexus:
 | Pull request into `master` or `development` | **check**: `gofmt`, `go vet`, `go test ./...` (and the version gate when targeting `master`) |
 | Push to `development` | **check** only |
 | Push to `master` (or a manual run on `master`) | **check** (including the [version gate](releasing.md#the-version-gate)), then **build** → **deploy** the site to Pages, and **tag** the release |
+
+**The check job's report.** The check job builds `bh` from the commit being checked and runs the
+checks through [`bh run`](../helpers/run.md), so each one's result and duration is in a
+[report](../helpers/report.md). The run's summary page shows it, and it's kept for 30 days as the
+`bh-report-check` artifact, which Kintsugi reads into its Pipelines page.
 
 **Export.** The build job runs:
 
@@ -126,9 +137,11 @@ go run ./cmd/docs -export /tmp/site && python3 -m http.server -d /tmp/site 8000
 
 ## Checks
 
-`go test ./cmd/docs` covers both ways the site is served:
+`go test ./cmd/docs` covers both ways the site is served, and the lesson:
 
 - **Dev server:** every page and reference page renders.
+- **The lesson:** every command on [Get started](../get-started.md) is run, and must print what the page
+  shows.
 - **Static export:** the site is exported and checked the way a static host serves it. Every
   internal link, stylesheet, font and image must be an actual file, with no redirects, and every
   `#anchor` must exist on its target page.

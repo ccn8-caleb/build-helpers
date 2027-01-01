@@ -165,6 +165,8 @@ func strictSchema(s map[string]any, root bool) map[string]any {
 	return out
 }
 
+// copyMap is a shallow copy of m, so adding a key doesn't change the CRD's
+// own schema.
 func copyMap(m map[string]any) map[string]any {
 	out := make(map[string]any, len(m))
 	for k, v := range m {

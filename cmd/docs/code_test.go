@@ -3,20 +3,22 @@ package main
 import (
 	"go/ast"
 	"go/doc"
-	"go/token"
+	"os"
+	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// TestExportedIdentifiersDocumented enforces the rule the code reference
-// depends on: every package under internal/, tasks/ and testenv/ has a
-// package comment, and every exported constant, variable, function, type
-// and method has a doc comment. Programs (package main, under cmd/ and
-// testenv/cmd/) export nothing and are skipped.
-func TestExportedIdentifiersDocumented(t *testing.T) {
+// TestEverythingDocumented enforces the rule the code reference depends on:
+// every package under internal/, tasks/, cmd/ and testenv/ has a package
+// comment, and every constant, variable, function, type and method has a
+// doc comment, exported or not. The internals are on the pages too, and
+// they're what someone changing the code reads.
+func TestEverythingDocumented(t *testing.T) {
 	pkgs, err := loadCode("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -27,9 +29,6 @@ func TestExportedIdentifiersDocumented(t *testing.T) {
 	for _, p := range pkgs {
 		if p.Err != nil {
 			t.Errorf("%s: %v", p.Rel, p.Err)
-			continue
-		}
-		if p.Doc.Name == "main" {
 			continue
 		}
 		missing := undocumented(p)
@@ -46,6 +45,8 @@ func TestExportedIdentifiersDocumented(t *testing.T) {
 	}
 }
 
+// undocumented lists p's declarations without a doc comment. A comment on
+// a const or var group covers all of it.
 func undocumented(p *codePkg) []string {
 	var out []string
 	values := func(vs []*doc.Value) {
@@ -59,16 +60,14 @@ func undocumented(p *codePkg) []string {
 					continue
 				}
 				for _, n := range vs.Names {
-					if token.IsExported(n.Name) {
-						out = append(out, v.Decl.Tok.String()+" "+n.Name)
-					}
+					out = append(out, v.Decl.Tok.String()+" "+n.Name)
 				}
 			}
 		}
 	}
 	funcs := func(fs []*doc.Func) {
 		for _, f := range fs {
-			if token.IsExported(f.Name) && strings.TrimSpace(f.Doc) == "" {
+			if strings.TrimSpace(f.Doc) == "" {
 				out = append(out, funcHeading(f))
 			}
 		}
@@ -80,15 +79,71 @@ func undocumented(p *codePkg) []string {
 		values(t.Consts)
 		values(t.Vars)
 		funcs(t.Funcs)
-		if !token.IsExported(t.Name) {
-			continue // its exported methods aren't reachable from outside
-		}
 		if strings.TrimSpace(t.Doc) == "" {
 			out = append(out, typeHeading(t))
 		}
 		funcs(t.Methods)
 	}
 	return out
+}
+
+// TestEveryFileInTheWalkthrough checks that docs/codebase/ covers the whole
+// repository: every file git tracks is named there, by its full path in
+// backticks. What's under docs/ and changes/ is content rather than code, so
+// it's left out.
+func TestEveryFileInTheWalkthrough(t *testing.T) {
+	out, err := exec.Command("git", "-C", "../..", "ls-files").Output()
+	if err != nil {
+		t.Skipf("not a git checkout: %v", err)
+	}
+	pages, err := filepath.Glob("../../docs/codebase/*.md")
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("no pages in docs/codebase (%v)", err)
+	}
+	var text strings.Builder
+	for _, p := range pages {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text.Write(data)
+	}
+	named := map[string]bool{}
+	for _, m := range regexp.MustCompile("`([^`\n]+)`").FindAllStringSubmatch(text.String(), -1) {
+		named[m[1]] = true
+	}
+	tracked := map[string]bool{}
+	for _, f := range strings.Fields(string(out)) {
+		tracked[f] = true
+		if strings.HasPrefix(f, "docs/") || strings.HasPrefix(f, "changes/") {
+			continue
+		}
+		if !named[f] {
+			t.Errorf("%s isn't described in docs/codebase/: add it to the page for its package", f)
+		}
+	}
+	// And the other way round: a path to a source file that's gone.
+	source := regexp.MustCompile(`^(cmd|internal|tasks|testenv|tools|\.github)/\S+\.(go|sh|yml|yaml|html|css|json)$`)
+	for f := range named {
+		if source.MatchString(f) && !tracked[f] {
+			t.Errorf("docs/codebase/ describes %s, which git doesn't track", f)
+		}
+	}
+}
+
+// TestReferenceIgnoresTheRunner checks that a site exported in GitHub
+// Actions doesn't show that run's repository and pull request as defaults.
+func TestReferenceIgnoresTheRunner(t *testing.T) {
+	t.Setenv("GITHUB_REPOSITORY", "leaked/repository")
+	t.Setenv("GITHUB_REF", "refs/pull/98765/merge")
+	t.Setenv("GITHUB_API_URL", "https://leaked.example.com")
+	clearRunnerEnv()
+	body := get(newTestSite(t), "/reference/bh/github/comment/").Body.String()
+	for _, leak := range []string{"leaked", "98765"} {
+		if strings.Contains(body, leak) {
+			t.Errorf("the reference for bh github comment shows %q from the environment", leak)
+		}
+	}
 }
 
 // TestHeadingIDMatchesGoldmark checks that the anchors the code pages link
@@ -132,6 +187,9 @@ func TestCodePages(t *testing.T) {
 	if !strings.Contains(docker, "](/code/internal/cli/#func-flagenv)") {
 		t.Error("tasks/docker: [cli.FlagEnv] doc link not resolved to the code reference")
 	}
+	if !strings.Contains(docker, "/tasks/docker/registry.go) | [`ProviderAWS`](#constants)") {
+		t.Error("tasks/docker: the file table should list each file's declarations in source order")
+	}
 	if strings.Contains(docker, "\\`") {
 		t.Error("tasks/docker: escaped backticks left in the Markdown")
 	}
@@ -143,8 +201,8 @@ func TestCodePages(t *testing.T) {
 // TestCodePagesFollowSourceOrder enforces how code pages are organised, on
 // every package's page as generated: each declaration appears once; within
 // each group (constants, variables, functions, types, and the same under
-// Internals) declarations follow the source, by file in the page's source
-// file list and then by line; and each type's methods follow it in source
+// Internals) declarations follow the source, by file in the page's file
+// table and then by line; and each type's methods follow it in source
 // order. See section in code.go.
 func TestCodePagesFollowSourceOrder(t *testing.T) {
 	pkgs, err := loadCode("../..")

@@ -261,6 +261,7 @@ type tailBuffer struct {
 	max int
 }
 
+// Write adds p, dropping the oldest bytes over max. It never fails.
 func (t *tailBuffer) Write(p []byte) (int, error) {
 	t.buf = append(t.buf, p...)
 	if over := len(t.buf) - t.max; over > 0 {
@@ -269,6 +270,7 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// String is what the buffer holds.
 func (t *tailBuffer) String() string { return string(t.buf) }
 
 // LastLine returns a summary func that finds the last line of the output

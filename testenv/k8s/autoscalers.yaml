@@ -1,0 +1,38 @@
+# Autoscalers for the deployments in app.yaml, for the local e2e test
+# (TestLocal). bh-e2e-app scales on CPU, which a few requests are enough to
+# push over the target. bh-e2e-app-pre's minimum is above the 1 replica a
+# canary starts with, so the autoscaler changes the count during the deploy.
+apiVersion: v1
+kind: Service
+metadata:
+  name: bh-e2e-app
+  namespace: bh-e2e
+spec:
+  selector: {app: bh-e2e-app}
+  ports: [{port: 80}]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: bh-e2e-app
+  namespace: bh-e2e
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: bh-e2e-app}
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 20}}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: bh-e2e-app-pre
+  namespace: bh-e2e
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: bh-e2e-app-pre}
+  minReplicas: 2
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 80}}

@@ -13,7 +13,7 @@
 <p align="center">
   <a href="CHANGELOG.md"><img alt="Latest release" src="https://img.shields.io/github/v/tag/ccn8-caleb/build-helpers?sort=semver&label=version&color=84cc16"></a>
   <a href="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml"><img alt="CI" src="https://github.com/ccn8-caleb/build-helpers/actions/workflows/docs.yml/badge.svg?branch=master"></a>
-  <a href="#tests-and-coverage"><img alt="Coverage 88%" src="https://img.shields.io/badge/coverage-88%25-22c55e"></a>
+  <a href="#tests-and-coverage"><img alt="Coverage 90%" src="https://img.shields.io/badge/coverage-90%25-22c55e"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-64748b"></a>
 </p>
 
@@ -35,7 +35,7 @@
 | | |
 | --- | --- |
 | **Version** | The newest tag, in the badge above and the [changelog](CHANGELOG.md) (alpha: commands and flags may still change). Docs at [build-docs.concatn8.com](https://build-docs.concatn8.com) |
-| **Tests** | 194 tests in 19 packages: **88% of statements**, 95% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 87%. [Details](#tests-and-coverage) |
+| **Tests** | 249 tests in 25 packages: **90% of statements**, 96% of functions. Go measures statements, not lines or branches. Every command is tested end to end against fake cloud CLIs, and CI fails if coverage drops below 90%. [Details](#tests-and-coverage) |
 | **Real clouds** | `bh release` passes its five scenarios on Amazon ECS, Amazon EKS, Azure Kubernetes Service and Azure Container Apps, in environments the tests create and destroy. [Details](#real-cloud-tests) |
 | **Install** | `go install github.com/ccn8-caleb/build-helpers/cmd/bh@latest` |
 | **Requires** | Go 1.26 or newer to install. Each group calls its tool's own CLI (`terraform`, `kubectl`, `docker`, `aws`, `az`) when you use it |
@@ -57,9 +57,9 @@ with tested commands that give clear output and the same exit codes everywhere: 
 the task ran and found a problem, `2` bad usage. It runs the same in GitLab CI/CD, GitHub Actions
 and on your machine.
 
-The full documentation is at **[build-docs.concatn8.com](https://build-docs.concatn8.com)**: how
-each helper works, guides for GitLab and GitHub, a command reference generated from the code, and a
-code reference of every Go package. The same pages are readable as Markdown in [`docs/`](docs/index.md).
+The full documentation is at **[build-docs.concatn8.com](https://build-docs.concatn8.com)**: a
+first lesson, how each helper works, guides for GitLab and GitHub, a command reference generated from the code, a
+[walk through every file](docs/codebase/index.md), and a code reference of every Go package. The same pages are readable as Markdown in [`docs/`](docs/index.md).
 
 ### Screenshots
 
@@ -72,6 +72,9 @@ code reference of every Go package. The same pages are readable as Markdown in [
 | <img src="docs/readme/phone-gitlab-guide.webp" alt="The Using bh in GitLab CI/CD guide on a phone" width="220"> | <img src="docs/readme/phone-reference-dark.webp" alt="The bh kubernetes deploy reference page on a phone in the dark theme" width="220"> |
 
 ### Getting started
+
+New to `bh`? The [Get started lesson](docs/get-started.md) takes about ten minutes, from installing it to
+a first check in a pipeline, and needs only Go. In short:
 
 1. **Install it** (Go 1.26 or newer). `go install` puts `bh` in `$(go env GOPATH)/bin`, usually
    `~/go/bin`, so make sure that's on your `PATH`:
@@ -106,6 +109,7 @@ code reference of every Go package. The same pages are readable as Markdown in [
 | [`bh release`](docs/helpers/release.md) | A whole container release (push, deploy, clean up), configured once through pipeline variables |
 | [`bh static`](docs/helpers/static.md) (`web`) | Versioned asset URLs and a service worker precache for static PWAs; a changelog check |
 | [`bh changelog`](docs/helpers/changelog.md) | Change files per pull request, turned into the version and `CHANGELOG.md` entry at release; release tags and the version gate |
+| [`bh align`](docs/helpers/align.md) | Which repositories have drifted from a policy you keep as data: settings, rulesets, files, workflow permissions and pinned versions; a starter policy for your own |
 
 Every command is listed with its flags in the
 [command reference](https://build-docs.concatn8.com/reference/bh/).
@@ -171,8 +175,11 @@ Go 1.26 with [Cobra](https://github.com/spf13/cobra) for the command line. Each 
 `tasks/<group>/` and calls external tools (`terraform`, `kubectl`, `aws`, `az`, `docker`) through
 one runner, so tests replace them with canned responses. The docs site is a small Go server in
 `cmd/docs` that renders `docs/`, the command reference from each command's help text, and the code
-reference from the doc comments. How it fits together:
-[Architecture](docs/development/architecture.md).
+reference from the doc comments.
+[Architecture](docs/development/architecture.md) has the conventions,
+[Inside the code](docs/codebase/index.md) explains every file, and
+[Extending and reusing the code](docs/development/reusing-the-code.md) says what you can import into
+your own Go program.
 
 ### Running it locally
 
@@ -182,7 +189,8 @@ make build          # bin/bh; bh --version shows the version and commit
 make install        # go install from this checkout
 make docs           # docs site on http://localhost:6060, rebuilt on code changes
 make docs-export    # the static site in _site/, as deployed
-make testenv-check  # terraform fmt/validate of testenv/ and a compile check of the e2e tests
+make e2e-local      # the release scenarios on a throwaway local cluster (kind), about 6 minutes
+make testenv-check  # terraform fmt/validate of infra-nexus's test environments and a compile check of the e2e tests
 ```
 
 ### Tests and coverage
@@ -197,28 +205,28 @@ environment variables and exit codes, against fake `aws`, `az`, `kubectl`, `dock
 `terraform` programs that return recorded responses and log every call
 ([`internal/clitest`](https://build-docs.concatn8.com/code/internal/clitest/)). The fakes are the
 only programs on `PATH`, so a test can never reach a real cloud. `go test ./cmd/docs` also checks
-every link and anchor in the docs, and that every exported identifier has a doc comment.
-Coverage on 2026-12-09, in statements:
+every link and anchor in the docs, that every declaration has a doc comment, and that
+every file is described.
+Coverage on 2027-01-01, in statements:
 
 | Package | Statements |
 | --- | ---: |
-| `internal/app`, `internal/execx`, `internal/steps`, `internal/workload` | 100% |
-| `tasks/terraform` | 96% |
-| `internal/cli` | 96% |
-| `internal/version` | 95% |
-| `internal/ci` | 94% |
-| `tasks/docker` | 94% |
-| `tasks/aca` | 93% |
-| `tasks/changelog` | 93% |
-| `tasks/kubernetes` | 92% |
-| `tasks/github` | 92% |
-| `tasks/release` | 90% |
+| `internal/app`, `internal/workload` | 100% |
+| `internal/steps` | 99% |
+| `internal/runner`, `tasks/report` | 98% |
+| `tasks/aca`, `tasks/release` | 97% |
+| `internal/cli`, `tasks/terraform` | 96% |
+| `internal/ci`, `internal/execx`, `internal/version`, `tasks/align`, `tasks/run` | 95% |
+| `internal/tools`, `tasks/docker` | 94% |
+| `tasks/changelog`, `tasks/kubernetes` | 93% |
+| `tasks/github` | 91% |
+| `tasks/ecs` | 90% |
 | `tasks/static` | 89% |
-| `tasks/ecs` | 89% |
+| `internal/report` | 87% |
 | `internal/clitest` | 83% |
-| `cmd/docs` | 78% |
+| `cmd/docs` | 79% |
 | `testenv/cmd/baoenv` | 56% |
-| **All** | **88%** |
+| **All** | **90%** |
 
 Left without unit tests, on purpose: `cmd/bh` (only `main`), the docs server's watch-and-rebuild
 loop, and `baoenv`'s calls to OpenBao and `az login`. Most of what's left uncovered in the `tasks/`
@@ -229,10 +237,13 @@ below the floor in `tools/coverage-floor`.
 
 ### Real-cloud tests
 
-`testenv/` holds Terraform for small, short-lived AWS and Azure environments with every
-`bh release` target, and end-to-end tests that run five release scenarios against them: a good
+`testenv/` holds end-to-end tests for every `bh release` target. The Terraform for the small,
+short-lived AWS and Azure environments they run in is in
+[infra-nexus](https://github.com/ccn8-caleb/infra-nexus), fetched at a pinned commit. The tests run five release scenarios against them: a good
 canary, a good stable deploy, a missing image, a crashing container, and the cleanup. They fail if
-`bh` only timed out or couldn't say why.
+`bh` only timed out or couldn't say why. Container Apps get more checks (rejected images, pinned traffic,
+scaling), and both clusters get a GitOps check. `make e2e-local` runs the same scenarios on a local cluster
+for free.
 
 ```sh
 TF_VAR_enable_eks=false make e2e-aws      # create, test, always destroy (billed!)
@@ -241,10 +252,10 @@ TF_VAR_enable_aks=false make e2e-azure
 
 | Target | Last run | Time |
 | --- | --- | --- |
-| Amazon ECS | 0.1.7, 2026-12-02, passed | 23 minutes |
-| Amazon EKS | 0.1.7, 2026-12-02, passed | 21 minutes |
-| Azure Kubernetes Service | 0.1.7, 2026-12-02, passed | 15 minutes |
-| Azure Container Apps | PR #47, 2026-12-09, passed | 32 minutes |
+| Amazon ECS | PR #74, 2026-12-31, passed | 55 minutes, with EKS |
+| Amazon EKS | PR #74, 2026-12-31, passed | (the same run) |
+| Azure Kubernetes Service | after PR #75, 2027-01-01, passed | 52 minutes, with Container Apps |
+| Azure Container Apps | after PR #79, 2027-01-01, one check failed on a short Azure outage, which [#80](https://github.com/ccn8-caleb/build-helpers/pull/80) handles | 52 minutes |
 
 These create billed resources, so they run by hand, not in CI. Setup, costs and cleanup:
 [Reference environments and real-cloud tests](docs/guides/reference-environments.md).
@@ -259,11 +270,15 @@ internal/cli/      Cobra helpers: groups, exit codes, completion helpers
 internal/execx/    running external tools (terraform, kubectl, ...)
 internal/ci/       GitLab CI/CD and GitHub Actions detection (branch, commit, pipeline number)
 internal/steps/    a line per directory for multi-directory commands, full output on failure
+internal/runner/   running commands as timed, recorded steps
+internal/report/   the JSON run reports
+internal/tools/    what bh knows about particular tools: safe flags, exit codes, summary lines
+internal/clitest/  fake command-line tools, for testing commands
 internal/version/  the version, and the build read from Go's build info
-internal/workload/ rules shared by the deploy targets (which container to update)
-tasks/<group>/     one package per group: terraform, github, kubernetes, docker, ecs, aca,
-                   release, static
-testenv/           reference environments (aws, azure, bootstrap, k8s) and the e2e tests
+internal/workload/ shared by the deploy targets: which container to update, and the wait loop
+tasks/<group>/     one package per group: run, report, terraform, github, kubernetes, docker,
+                   ecs, aca, release, static, changelog, align
+testenv/           the real-cloud e2e tests and their scripts
 docs/              the docs site's pages; docs/decisions/ holds the decision records
 tools/             CI scripts (the coverage floor)
 ```
@@ -278,7 +293,8 @@ tools/             CI scripts (the coverage floor)
 3. Write through `cmd.OutOrStdout()` and `cmd.ErrOrStderr()`, and call external tools through
    `execx`, so the command can be tested.
 4. Add completion for new arguments and flags.
-5. Document it in `docs/helpers/<name>.md` in the same change.
+5. Document it in `docs/helpers/<name>.md` in the same change, and describe its files under
+   `docs/codebase/`.
 
 Details: [Adding commands](docs/development/adding-commands.md).
 

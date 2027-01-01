@@ -33,37 +33,123 @@ pipeline variables taken from `terraform output`:
 
 1. A canary deploy of a good image to the pre-environment succeeds.
 2. A stable deploy of the same image to the main service succeeds.
-3. A canary deploy of an image that was never pushed fails (exit `1`), and the pre-environment is
+3. `bh release cleanup` scales the pre-environment from 1 back to 0.
+4. A canary deploy of an image that was never pushed fails (exit `1`), and the pre-environment is
    scaled back to 0.
-4. A canary deploy of an image whose container exits at once fails (exit `1`). On ECS the log shows
-   the container's exit code. On EKS and AKS it shows the container's own last log line.
-5. `bh release cleanup` scales the pre-environment back to 0.
+5. A canary deploy of an image whose container exits at once fails (exit `1`), and the
+   pre-environment is scaled back to 0. On ECS and Container Apps the log shows the container's exit
+   code. On EKS and AKS it shows the container's own last log line.
+
+Container Apps get more. Two use an image in a registry the apps can't pull from, which Azure
+[rejects while it updates the app](../helpers/aca.md#deploy-an-image). A canary of it fails, and the
+pre-environment is back on its previous image at 0. `bh aca deploy` of it on the main app fails too, and
+the app can still be scaled to 0 and back to 1. Two more scale the pre-environment to 0 while Azure is
+[still updating it](../helpers/aca.md#when-azure-is-still-updating-the-app): after a canary whose time ran
+out, and during an update that something else started.
+
+One more pins the pre-environment's traffic to its current revision. `bh aca deploy` must
+[refuse and change nothing](../helpers/aca.md#when-the-apps-traffic-is-pinned), must deploy with
+`--allow-no-traffic` without moving the traffic, and must work without the flag after the command it suggests.
+
+The last one scales an app to 0 whose traffic is pinned to a revision with a minimum of 1.
+[Only the new revision gets the 0](../helpers/aca.md#scaling-with-several-active-revisions), so `bh` must fail and
+name the others. At the end of the run those must still have their replica. The commands `bh` prints must then
+stop them.
+
+The main app is then used for what the shared scenarios don't show:
+
+- **Waiting separately:** a deploy with `--wait=false`, then `bh aca wait`.
+- **Two containers and autoscaling:** the test adds a second container and an HTTP scale rule with 1 to 3
+  replicas. A deploy must change one container's image and nothing else, also while the app is scaled out
+  under light traffic, and after Azure rejects an image.
+- **Going idle:** with a minimum of 0, the app must go down to no replicas by itself, and answer a request
+  again. The cool-down takes 5 minutes, so this is checked last, after AKS.
+
+After steps 1, 3, 4 and 5 the test reads the pre-environment's count with `aws`, `az` or `kubectl`,
+so it doesn't rely on what `bh` says. On EKS, `AWS_REGION` is set to a region the cluster isn't in,
+so `deploy` and `cleanup` have to take the cluster's region from the registry.
 
 The test images are in `testenv/e2e/images/`. Targets you've turned off are skipped, as is a
 whole cloud whose environment isn't up.
 
+### On a local cluster
+
+`make e2e-local` runs the same five scenarios on a throwaway [kind](https://kind.sigs.k8s.io) cluster. It
+takes about 6 minutes, costs nothing and needs only `docker`, `kind` and `kubectl`, so run it before a
+cloud run when you change anything about Kubernetes deploys. Your own kubeconfig isn't touched, and the
+cluster is deleted afterwards, even if the tests fail.
+
+It also checks `bh release` on deployments with a HorizontalPodAutoscaler, which doesn't depend on a
+cloud:
+
+- a stable deploy keeps the replica count the autoscaler chose;
+- a canary succeeds while the autoscaler raises its count;
+- after a cleanup or a failed canary, the pre-environment stays at 0.
+
+The images are loaded straight into the cluster, so `bh release push`, registries and cluster credentials
+are only tested in the clouds.
+
+### The GitOps check
+
+On each cluster, after the release scenarios, the test also bootstraps infra-nexus's GitOps layer
+the way its `kubernetes/README.md` does, at the pinned commit (`eks_gitops`, `aks_gitops`):
+
+1. It installs Flux, creates the `cluster-settings` ConfigMap from the environment's
+   `flux_cluster_settings` output, and applies `kubernetes/clusters/<cluster>` with Flux's
+   source pinned to the `NEXUS_REF` commit instead of the newest release. Flux installs the
+   platform's modules (Envoy Gateway, cert-manager, external-secrets and what's built on them), then
+   podinfo. The test waits for every Kustomization the cluster has, whatever its name, and all of
+   them must get Ready within 20 minutes. If one doesn't, the log shows Flux's objects and events.
+2. Through the Gateway's load balancer, plain HTTP must answer with a redirect to HTTPS.
+3. Over HTTPS, with the certificate checked against the cluster's private CA, podinfo must answer
+   with the message external-secrets read from the cloud's secret store (SSM Parameter Store on
+   AWS, Key Vault on Azure).
+
+It fails when infra-nexus at `NEXUS_REF` has no GitOps configuration for the cluster, or the
+environment has no `flux_cluster_settings` output, so a new pin that moves them can't go unnoticed.
+The environments' identities and the secrets'
+stores come from infra-nexus too, so with the [bootstrap identities](#running-from-github-actions),
+apply the bootstraps again from the new pin before the first run with them.
+
+On AKS, the test then gives the Gateway a public hostname and a certificate for it from Let's Encrypt's
+**staging** service, the way infra-nexus's `kubernetes/README.md` describes. The hostname is the free one
+Azure gives a public IP (`bh-e2e-<run>.<region>.cloudapp.azure.com`), so it needs no domain, account or
+email. The test passes when the site serves a staging certificate for that name. Browsers don't trust those,
+but issuing one works the same way as a real one.
+
 ## Cost
 
 These create billed resources. Each environment is meant to exist only for a test run, from about
-15 minutes (AKS only) to about 30 minutes (Container Apps, most of it deleting the environment; see
+15 minutes (AKS only) to just under an hour (Container Apps, or both targets of a cloud; see
 [the timings](#how-long-a-run-takes)).
 Rough figures, at list prices when this was written (check current pricing):
 
 | Resource | Roughly |
 | --- | --- |
 | EKS control plane | $0.10 an hour |
-| EKS node (`t3.medium`) | $0.04 an hour |
+| EKS node (`t3.large`) | $0.08 an hour |
 | AKS control plane (free tier) | $0 |
-| AKS node (`Standard_D2s_v4`) | $0.10 an hour |
-| ECS Fargate tasks, Container Apps, registries, public IPs | Cents a run |
+| AKS node (`Standard_D4s_v4`) | $0.19 an hour |
+| The Gateway's load balancer (an NLB on AWS, a standard load balancer on Azure) | $0.03 an hour |
+| ECS Fargate tasks, Container Apps, registries, public IPs, the secret stores | Cents a run |
+
+The EKS node is a `t3.large` (`TF_VAR_eks_node_instance_type` in the Makefile): the GitOps layer
+needs more pods than a `t3.medium` takes (17, a limit of its network interfaces), and a
+`t3.large` takes 35. The AKS node is a `Standard_D4s_v4` (`TF_VAR_aks_node_vm_size`), because AKS's own
+pods reserve about 1.2 of a two-CPU node's 1.9 usable CPUs, and the GitOps layer doesn't fit in the
+rest.
 
 A run of both clouds should cost a few dollars. An environment left running costs about
-**$100 a month** on AWS and **$75 a month** on Azure, so always destroy it. To skip the
+**$150 a month** on AWS and **$165 a month** on Azure, so always destroy it. To skip the
 Kubernetes clusters, set `enable_eks = false` or `enable_aks = false` (for example
 `TF_VAR_enable_eks=false make e2e-aws`).
 
-No NAT gateways or load balancers are created. Tasks and nodes get public IP addresses to reach
-their registries, and security groups allow no inbound traffic.
+No NAT gateways are created: tasks and nodes get public IP addresses to reach their registries.
+Terraform creates no load balancers, and its security groups allow no inbound traffic. The
+[GitOps check](#the-gitops-check) is the exception: Kubernetes creates a load balancer for the
+Gateway, and opens the nodes to it. On AKS it goes with the cluster. On EKS, Terraform doesn't
+know about it, so `make testenv-aws-down` deletes it first (see
+[If an environment is left behind](#if-an-environment-is-left-behind)).
 
 ## Running from your machine
 
@@ -86,7 +172,7 @@ administrator of an account or subscription kept for testing:
   `az provider show -n Microsoft.App --query registrationState` shows when it's done):
 
   ```sh
-  for ns in Microsoft.App Microsoft.ContainerService Microsoft.ContainerRegistry \
+  for ns in Microsoft.App Microsoft.ContainerService Microsoft.ContainerRegistry Microsoft.KeyVault \
             Microsoft.ManagedIdentity Microsoft.OperationalInsights Microsoft.Network Microsoft.Compute; do
     az provider register --namespace "$ns"
   done
@@ -94,11 +180,12 @@ administrator of an account or subscription kept for testing:
 
 - **A VM size it can use for the AKS node.** Which sizes are offered, and how much quota each family
   has, varies by subscription and region. In eastus, the test subscription wasn't offered
-  `Standard_B2s` and had no quota for the Bsv2 and DSv5 families, so the default is
-  `Standard_D2s_v4`. To check another size, or set one with `TF_VAR_aks_node_vm_size`:
+  `Standard_B2s` and had no quota for the Bsv2 and DSv5 families, so the
+  Makefile uses `Standard_D4s_v4`, which needs 4 vCPUs of DSv4 quota. To check a size, or set
+  another with `TF_VAR_aks_node_vm_size`:
 
   ```sh
-  az vm list-skus -l eastus --size Standard_D2s_v4 --query "[].restrictions" -o json   # [] = offered
+  az vm list-skus -l eastus --size Standard_D4s_v4 --query "[].restrictions" -o json   # [] = offered
   az vm list-usage -l eastus --query "[?contains(name.value,'DSv4')]" -o table          # quota left
   ```
 
@@ -145,31 +232,42 @@ local file in the fetched checkout, ignored by git.
 
 ### How long a run takes
 
-From the runs in December 2026 (AWS in us-east-1, Azure in eastus), one target at a time:
+From runs between 2026-12-02 and 2027-01-01 (AWS in us-east-1, Azure in eastus), one target at a time:
 
 | Run | Create | Tests | Destroy | Total |
 | --- | --- | --- | --- | --- |
 | ECS only (`TF_VAR_enable_eks=false`) | 1 minute | 21 minutes | 1 minute | 23 minutes |
 | EKS only (`TF_VAR_enable_ecs=false`) | 10 minutes | 1.5 minutes | 9.5 minutes | 21 minutes |
 | AKS only (`TF_VAR_enable_aca=false`) | 6.5 minutes | 1.5 minutes | 6.5 minutes | 15 minutes |
-| Container Apps only (`TF_VAR_enable_aks=false`) | 3 minutes | 4 minutes | 25 minutes | 32 minutes |
+| Container Apps only (`TF_VAR_enable_aks=false`) | 3 minutes | 24 minutes | 23 minutes | 52 minutes |
 
 On Kubernetes the cluster takes the time; the tests themselves take seconds, because
 `bh kubernetes deploy` fails as soon as a pod can't pull its image or keeps crashing.
-On Container Apps, destroying the environment takes the time (about 25 minutes); the tests take 4
-minutes, because [`bh aca`](../helpers/aca.md#how-waiting-works) reads the replicas' state the
-same way. In the 2026-12-09 run a replica reported `ImagePullBackOff` 32 seconds after its revision
+On Container Apps, destroying the environment takes about as long as the tests. Those have many more checks
+than the other targets', and the last one waits about 6 minutes for the app to go idle. A bad image takes
+little of it, because [`bh aca`](../helpers/aca.md#how-waiting-works) reads the replicas' state the same way.
+In the 2026-12-09 run a replica reported `ImagePullBackOff` 32 seconds after its revision
 was created and `CrashLoopBackOff` after 15 seconds, and each failed canary ended within a minute.
 
 On ECS the tests take the time, because a failed canary only fails once the platform gives up on
 it: ECS's deployment circuit breaker took about 10 minutes for an image that doesn't exist.
 Container Apps used to be the same: before `bh` read replica state, it waited for Azure to mark the
-revision `ActivationFailed`, about 10.5 minutes per failed canary, and a run took 49 minutes. Before
-0.1.8 it took 83 minutes, because `bh` didn't recognise `ActivationFailed` and waited out its
+revision `ActivationFailed`, about 10.5 minutes per failed canary, and a run with only the release
+scenarios took 49 minutes instead of 32. Before 0.1.8 it took 83 minutes, because `bh` didn't recognise `ActivationFailed` and waited out its
 timeouts ([#15](https://github.com/ccn8-caleb/build-helpers/issues/15)).
 
 A run with both targets of a cloud takes about the two added together, minus a few minutes of
-shared set-up.
+shared set-up. The 2026-12-10 runs had both targets of each cloud and the
+[GitOps check](#the-gitops-check): **57 minutes on AWS** (ECS's tests 26 minutes, EKS's 1, the
+GitOps check 6) and **39 minutes on Azure** (Container Apps' tests 4 minutes, AKS's 2, the GitOps
+check 3.5). The GitOps check is quick because Flux installs the add-ons in about 3 minutes; on AWS
+it also waits about 3 minutes for the new load balancer's DNS name to resolve. The two clouds can
+run at the same time.
+
+Later runs had more checks. On 2026-12-31 AWS took **55 minutes** with both targets. On 2027-01-01 Azure took
+**52 minutes** with both: 5 to create, 19 for the tests (Container Apps 12, AKS 1.5, the GitOps check 4.5, and
+half a minute for the idle app at the end) and 23 to destroy. The idle check costs little there, because the app
+goes idle while the AKS checks run.
 
 ### Keeping a record of a run
 
@@ -314,7 +412,8 @@ gh variable set E2E_AWS_ROLE_ARN --body "$(terraform -chdir=$NX/bootstrap/aws ou
 **3. Azure:** apply `bootstrap/azure` once, signed in as someone who can create app
 registrations and assign roles on the subscription. It creates an app registration with a
 federated credential for the `e2e` environment. The app gets Contributor on the subscription, plus
-the right to assign **only** `AcrPull` and `Azure Kubernetes Service RBAC Cluster Admin`, enforced
+the right to assign **only** the roles the environment needs (`AcrPull`,
+`Azure Kubernetes Service RBAC Cluster Admin`, `Key Vault Secrets User` and `Key Vault Secrets Officer`), enforced
 by a condition on the role assignment, so it can't grant anyone anything else.
 
 ```sh
@@ -388,6 +487,20 @@ az group delete --name bh-e2e-rg --yes
 
 On AWS, delete the EKS node group before the cluster, and the ECS services before the cluster. If
 the state file still exists (a local run), `make testenv-aws-down` is easier.
+
+**EKS's load balancer:** the [GitOps check](#the-gitops-check)'s Gateway gets a Network Load
+Balancer that Kubernetes creates, not Terraform. Left behind, it keeps costing money, and its
+network interfaces stop Terraform deleting the VPC. `make testenv-aws-down` deletes it before the
+destroy (`testenv/delete-load-balancers.sh`: it suspends Flux, so nothing puts it back, and deletes
+the Gateways and every `LoadBalancer` Service). After a lost run, while the cluster still exists,
+run it yourself:
+
+```sh
+testenv/delete-load-balancers.sh us-east-1 bh-e2e   # region and cluster name
+```
+
+If the cluster is already gone, find the load balancer by its `kubernetes.io/cluster/<cluster>`
+tag (`aws elbv2 describe-load-balancers`, then `describe-tags`) and delete it.
 
 **Task definitions:** every ECS deploy registers a new task definition revision, which Terraform
 doesn't know about. `make testenv-aws-down` deletes them all after destroying, but after a lost

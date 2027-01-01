@@ -9,6 +9,7 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 	"github.com/ccn8-caleb/build-helpers/internal/version"
 	"github.com/ccn8-caleb/build-helpers/tasks/aca"
+	"github.com/ccn8-caleb/build-helpers/tasks/align"
 	"github.com/ccn8-caleb/build-helpers/tasks/changelog"
 	"github.com/ccn8-caleb/build-helpers/tasks/docker"
 	"github.com/ccn8-caleb/build-helpers/tasks/ecs"
@@ -36,6 +37,7 @@ func NewRoot() *cobra.Command {
 		release.Command(),
 		static.Command(),
 		changelog.Command(),
+		align.Command(),
 	)
 	root.Version = version.Label()
 	root.Long = `CI/CD helper tasks, grouped by tool.

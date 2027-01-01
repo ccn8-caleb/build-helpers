@@ -50,6 +50,8 @@ func (t *target) client(cmd *cobra.Command) *Client {
 	return c
 }
 
+// register adds the flags every command in the group has, each with its
+// pipeline variable and completion.
 func (t *target) register(cmd *cobra.Command) {
 	AddGroupFlag(cmd, &t.group)
 	_ = cmd.MarkFlagRequired("group")
@@ -62,11 +64,25 @@ func (t *target) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&t.failFast, "fail-fast", true, "fail as soon as a replica can't pull its image or keeps crashing")
 }
 
+// noTrafficWarning is what --allow-no-traffic prints, unless it's hidden: what
+// can go wrong when it's used without thinking, or left in a pipeline.
+const noTrafficWarning = `Warning: with --allow-no-traffic, a deploy can succeed although nobody gets the new version.
+  - Left in a pipeline, it hides that the traffic is pinned to an old revision.
+  - bh doesn't move the traffic. When you do, naming a revision pins the app again.
+  - Old revisions stay active. One with a minimum of 1 or more replicas keeps running, and
+    costing money, until you deactivate it.
+To never show this again, set BH_HIDE_NO_TRAFFIC_WARNING=true in your shell profile or CI variables.
+`
+
+// deployCmd is `bh aca deploy`: [Client.Deploy] within --timeout. It prints
+// the revision even when the wait fails, since the revision exists by then.
 func deployCmd() *cobra.Command {
 	var (
 		t                target
 		image, container string
 		wait             bool
+		allowNoTraffic   bool
+		hideWarning      bool
 	)
 	cmd := &cobra.Command{
 		Use:   "deploy",
@@ -79,17 +95,31 @@ func deployCmd() *cobra.Command {
 			"appear. With --fail-fast (the default), a replica that can't pull its image or keeps\n" +
 			"crashing fails the deploy at once, instead of when Container Apps gives up on the\n" +
 			"revision about 10 minutes later.\n\n" +
+			"If Azure rejects the image outright, such as one in a registry the app can't pull from,\n" +
+			"the previous image is put back, because Azure would otherwise reject every later update\n" +
+			"to the app, even one that only scales it.\n\n" +
+			"If the app's traffic is pinned to other revisions (multiple-revision mode), it fails\n" +
+			"without deploying, because the new revision would get no requests. To deploy one on\n" +
+			"purpose, to try it before you move the traffic, pass --allow-no-traffic. That prints a\n" +
+			"warning about what to look out for; BH_HIDE_NO_TRAFFIC_WARNING=true hides it for good.\n\n" +
 			"With one container in the app, --container isn't needed. With several, it defaults to\n" +
 			"the container named like the app. Prints the revision name.",
 		Example: "  bh aca deploy -g myapp-rg -a myapp-api -i myregistry.azurecr.io/myapp-api:main__1a2b3c4d-42\n" +
 			"  # with CONTAINER_GROUP and CONTAINER_SERVICE set as CI variables:\n" +
-			"  bh aca deploy -i \"$IMAGE\" --timeout 20m",
+			"  bh aca deploy -i \"$IMAGE\" --timeout 20m\n" +
+			"  # traffic pinned to an older revision: start the new one without any\n" +
+			"  bh aca deploy -g myapp-rg -a myapp-api -i \"$IMAGE\" --allow-no-traffic",
 		Args:              cli.Args(cobra.NoArgs),
 		ValidArgsFunction: cli.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 			defer cancel()
-			res, err := t.client(cmd).Deploy(ctx, t.group, t.app, container, image, nil, wait)
+			if allowNoTraffic && !hideWarning {
+				fmt.Fprint(cmd.ErrOrStderr(), noTrafficWarning)
+			}
+			c := t.client(cmd)
+			c.AllowNoTraffic = allowNoTraffic
+			res, err := c.Deploy(ctx, t.group, t.app, container, image, nil, wait)
 			if res.Revision != "" {
 				fmt.Fprintln(cmd.OutOrStdout(), res.Revision)
 			}
@@ -107,9 +137,13 @@ func deployCmd() *cobra.Command {
 	cli.FlagEnv(cmd, "container", "CONTAINER_NAME")
 	_ = cmd.RegisterFlagCompletionFunc("container", cobra.NoFileCompletions)
 	cmd.Flags().BoolVar(&wait, "wait", true, "wait for the revision; --wait=false returns once the app is updated")
+	cmd.Flags().BoolVar(&allowNoTraffic, "allow-no-traffic", false, "deploy even if the app's traffic is pinned, so the new revision gets no requests")
+	cmd.Flags().BoolVar(&hideWarning, "hide-no-traffic-warning", false, "don't print the warning about --allow-no-traffic")
+	cli.FlagEnv(cmd, "hide-no-traffic-warning", "BH_HIDE_NO_TRAFFIC_WARNING")
 	return cmd
 }
 
+// scaleCmd is `bh aca scale`: [Client.SetMinReplicas] within --timeout.
 func scaleCmd() *cobra.Command {
 	var (
 		t           target
@@ -127,7 +161,9 @@ func scaleCmd() *cobra.Command {
 			"At 0 the app scales to zero when idle and isn't billed for usage, which is how a\n" +
 			"pre-environment is switched off. Container Apps can't fully stop an app: incoming\n" +
 			"requests (or other scale rules) still start replicas. Scaling in to zero happens after\n" +
-			"a 300-second cool-down, which this doesn't wait for.",
+			"a 300-second cool-down, which this doesn't wait for.\n\n" +
+			"In multiple-revision mode the count only applies to the latest revision. If others keep\n" +
+			"the app running after scaling to 0, this fails, names them and shows how to stop them.",
 		Example: "  bh aca scale -g myapp-rg -a myapp-api-prestaging --min-replicas 0\n" +
 			"  bh aca scale -g myapp-rg -a myapp-api-prestaging --min-replicas 1",
 		Args:              cli.Args(cobra.NoArgs),
@@ -152,6 +188,7 @@ func scaleCmd() *cobra.Command {
 	return cmd
 }
 
+// waitCmd is `bh aca wait`: [Client.WaitLatest] within --timeout.
 func waitCmd() *cobra.Command {
 	var t target
 	cmd := &cobra.Command{
@@ -167,12 +204,7 @@ func waitCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 			defer cancel()
-			c := t.client(cmd)
-			a, err := c.GetApp(ctx, t.group, t.app)
-			if err != nil {
-				return cli.Failf("%v", err)
-			}
-			if err := c.Wait(ctx, t.group, t.app, a.Properties.LatestRevisionName, Healthy); err != nil {
+			if err := t.client(cmd).WaitLatest(ctx, t.group, t.app); err != nil {
 				return cli.Failf("%v", err)
 			}
 			return nil
