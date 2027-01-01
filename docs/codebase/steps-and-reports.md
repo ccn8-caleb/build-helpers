@@ -44,6 +44,9 @@ with more to report. In order, it:
    `changes`
 4. prints the line, with the output after it if the step failed
 
+[`Reporter.ShowNow`](/code/internal/steps/#func-reporter-shownow) is for a step that's being stopped. It shows what
+`capture` holds and has the rest follow as it comes, and the step's end then doesn't show it again.
+
 It returns a [`Result`](/code/internal/steps/#type-result), whose `ExitCode` and `Signal` follow the
 shell's convention: a process ended by signal *n* exits 128 + *n*.
 
@@ -143,9 +146,12 @@ doesn't pass, and adds a record for each one that ran.
 `error` when it couldn't start (exit code 127, as in a shell). `exec` starts the process: with bh's
 own stdin, so prompts work, with extra variables from `AutomationEnv`, and with a copy of the output
 going to `tail` (by [`execx.Tee`](foundations.md#internalexecx)), which keeps the end of it for the summary. `bh run --vals` changes that with two
-fields: `Vars` adds the secrets to the environment, and `Withhold` sends the output to the null device instead,
+fields: `Vars` adds the secrets to the environment, and `Withhold` has the output thrown away,
 and takes away the variables in `githubFiles`, through which a step can show something on GitHub. With `Messages`, the output goes to a `finder` instead, and
 `Step` prints what it found when the command fails.
+
+[`execx.StartWrapped`](foundations.md#internalexecxwrappedgo) runs it, and stops it with care when the context ends:
+only after `Grace` without output is it killed ([`DefaultGrace`](/code/internal/runner/#constants) if that isn't set).
 
 [`Runner.Work`](/code/internal/runner/#func-runner-work) is a step that `bh` does itself with the help of a
 tool, such as reading secrets: it gets a status line and a record like a command's, but the tool's output
@@ -173,8 +179,12 @@ Applies what [`internal/tools`](#internaltools) knows to a run, and fills in the
 ### Tests
 
 `internal/runner/runner_test.go` runs steps with real shell commands; `internal/runner/tools_test.go`
-checks the exit codes, the CI variables and the record fields. `TestStepKeepsAllOutput` runs a command that writes
-thousands of lines to both streams at once, and checks that none is lost.
+checks the exit codes, the CI variables and the record fields.
+
+`internal/runner/output_test.go` checks that no output is lost. The test binary runs itself as a command that writes
+random lines to both streams at once, and every line has to arrive, in every mode. Others check the order, bytes that
+aren't ordinary text, a log that doesn't wait when it's full, and that a stopped step shows its output in time. To
+try many more random runs: `go test -run NoOutputIsLost -count 50 ./internal/runner`.
 
 ## internal/secrets
 

@@ -1,7 +1,10 @@
 package run
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +14,7 @@ import (
 
 	"github.com/ccn8-caleb/build-helpers/internal/ci"
 	"github.com/ccn8-caleb/build-helpers/internal/clitest"
+	"github.com/ccn8-caleb/build-helpers/internal/execx"
 	"github.com/ccn8-caleb/build-helpers/internal/report"
 )
 
@@ -469,6 +473,35 @@ func TestRunValsWeak(t *testing.T) {
 	env.MustCall("migrate")
 }
 
+// TestRunValsStopped: stopping bh shows a captured command's output at once,
+// but never one that got secrets.
+func TestRunValsStopped(t *testing.T) {
+	env := clitest.New(t)
+	file := valsFile(t, env, "S: ref+openbao://a/b#/c\n", `{"S":"q8Vz-Tm3k-Yw6r"}`)
+	env.On("migrate", clitest.Reply{Script: fmt.Sprintf(
+		`trap 'echo "saved $S"; exit 7' TERM; echo "$S"; kill -TERM %d; while :; do sleep 0.05; done`, os.Getpid())})
+	t.Setenv("GITHUB_ACTIONS", "true") // so that output would be captured
+	ctx, stop := execx.WithSignals(context.Background())
+	defer stop()
+	cmd := Command()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	oldOut, oldErr := execx.Stdout, execx.Stderr
+	execx.Stdout, execx.Stderr = &out, &out
+	defer func() { execx.Stdout, execx.Stderr = oldOut, oldErr }()
+	cmd.SetArgs([]string{"--vals", file, "--", "migrate"})
+	if err := cmd.ExecuteContext(ctx); err == nil || err.Error() != "stopped: got SIGTERM" {
+		t.Errorf("err = %v", err)
+	}
+	if !strings.Contains(out.String(), "==> migrate: told to stop (got SIGTERM)") || !strings.Contains(out.String(), "==> migrate: FAILED (exit 7)") {
+		t.Errorf("output:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "q8Vz") || strings.Contains(out.String(), "saved") {
+		t.Errorf("the command's output is shown:\n%s", out.String())
+	}
+}
+
 func TestRunValsFails(t *testing.T) {
 	env := clitest.New(t)
 	rep := filepath.Join(env.Dir(), "bh.json")
@@ -513,6 +546,7 @@ func TestRunValsFails(t *testing.T) {
 	env.Expect(env.Run(Command(), "run", "-v", "--vals", file, "--", "migrate"), 2)
 	env.Expect(env.Run(Command(), "run", "--messages", file, "--", "migrate"), 2)
 	env.Expect(env.Run(Command(), "run", "--allow-weak", "X", "--", "migrate"), 2)
+	env.Expect(env.Run(Command(), "run", "--grace", "0s", "--", "migrate"), 2)
 	env.Expect(env.Run(Command(), "run", "--vals", file, "--messages", "", "--", "migrate"), 2)
 	env.Expect(env.Run(Command(), "run", "--vals", file, "--messages", "nosuchfile", "--", "migrate"), 1)
 	env.MustNotCall("migrate")

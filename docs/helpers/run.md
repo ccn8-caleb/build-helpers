@@ -40,7 +40,14 @@ elsewhere it's left out. A failure always shows the output, indented under its l
     ...terraform's output...
 ```
 
-Its stdout and stderr are shown together, in the order they were written.
+**Every line the command writes is kept.** When stdout and stderr go to the same place, as in a CI log, they're
+also in the order they were written. Two things to know:
+
+- **Elsewhere than on GitHub, a pass's output is left out,** as above. Use `-v` to have it.
+- **In CI, bh holds the output until the command ends.** If bh itself is killed before that, without a signal
+  first, the output is lost with it. That can happen when a job is [cancelled on GitHub](#on-github), or when the
+  output is too big for the job's memory. For a command that runs long or writes hundreds of megabytes, use `-v`,
+  which shows each line as it comes.
 
 A command ended by a signal says which one: `==> make: FAILED (exit 143, SIGTERM) in 30.0s`.
 
@@ -61,7 +68,7 @@ bh reads them from the human-readable output, colours included, so a run with `-
 
 Without `--each`, bh exits with the command's own code. A command that a signal ended exits
 `128` plus the signal's number (`143` for SIGTERM), and one that isn't on the `PATH` exits `127`,
-as in a shell. If the command passed but its record couldn't be written to the report, bh says why
+as in a shell. If bh itself is [stopped](#stopping-a-command), it exits `1`. If the command passed but its record couldn't be written to the report, bh says why
 and exits `1`.
 
 `terraform plan -detailed-exitcode` (and tofu's) exits `2` when the plan has changes and `1` when it
@@ -72,6 +79,54 @@ branch on it:
 ```text
 ==> terraform plan: changes in 3.1s (1 to add, 0 to change, 0 to destroy)
 ```
+
+## Stopping a command
+
+A command that's killed halfway can do damage: terraform, for one, wouldn't save its state or release its lock.
+So when you press Ctrl-C or a job is cancelled, bh tells the command to stop, and then **waits for as long as it
+shows signs of life:**
+
+```text
+==> terraform apply: told to stop (got SIGTERM), and given time to do it safely
+...what it wrote until now, and what it still writes...
+==> terraform apply: FAILED (exit 1) in 42.0s
+bh run: stopped: got SIGTERM
+```
+
+- **A sign of life is output.** If the command writes nothing for a minute, bh takes it to be stuck and ends it,
+  together with what it started. Every line gives it another minute. terraform writes one every 10 seconds while
+  it waits for a change to finish.
+- **`--grace 5m` changes the minute.** Use it for a command that can be busy for longer without saying so.
+- **The output is shown from then on,** also in CI, in case the job is ended before the command is. With
+  [`--vals`](#secrets) it still isn't shown, but it does count as a sign of life.
+- **With `--each`,** the directories that are left don't start.
+
+**How the command is told** depends on what stopped bh:
+
+| bh was stopped by | The command gets |
+| --- | --- |
+| Ctrl-C in a terminal | The terminal's own SIGINT. bh adds nothing, since terraform quits without saving at a second one |
+| SIGINT elsewhere | SIGINT, and so does everything it started |
+| SIGTERM | SIGTERM, for the command alone, as its helpers (terraform's providers) have to outlive it. If it was a script, what it leaves running gets SIGINT |
+
+More signals after the first change nothing.
+
+**Your CI system has a limit of its own,** and nothing bh does can extend it. A `--grace` that's longer doesn't
+help there.
+
+### On GitHub
+
+GitHub sends the signal only to the step's shell, and [ends everything about 10 seconds
+later](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation). The shell doesn't
+pass it on, so neither bh nor the command hears of it. Put `exec` before bh, as the last line of the step. It makes
+bh take the shell's place:
+
+```yaml
+- run: exec bh run -v -- terraform apply -auto-approve tfplan
+```
+
+Ten seconds is short for an apply, so don't cancel one if you can help it. To keep a newer push from doing that,
+leave `cancel-in-progress` off in the workflow's `concurrency`.
 
 ## Many directories
 

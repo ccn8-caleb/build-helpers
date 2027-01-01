@@ -5,8 +5,8 @@ particular tool, apart from the CI systems `internal/ci` reads.
 
 ## cmd/bh
 
-`cmd/bh/main.go` is the whole program: `main` creates a context that Ctrl-C and `SIGTERM` cancel,
-runs the command tree with it, and exits with the code it gets back. Because every external tool is
+`cmd/bh/main.go` is the whole program: `main` creates a context that Ctrl-C and `SIGTERM` cancel
+([`execx.WithSignals`](/code/internal/execx/#func-withsignals)), runs the command tree with it, and exits with the code it gets back. Because every external tool is
 started with that context, stopping `bh` stops the tool too.
 
 ## internal/app
@@ -96,8 +96,10 @@ tool. They differ in where the tool's output goes:
 
 [`Tee`](/code/internal/execx/#func-tee) gives the writers for a caller that also wants a copy of both streams, such as
 the end of the output for a summary. A command's two streams are copied at the same time, so two plain writers to one
-buffer would lose lines. `Tee` uses one writer, and so one pipe, when both streams go to the same place, and a
-`lockedWriter` for the copy when they don't.
+buffer would lose lines. `Tee` uses one writer, and so one pipe, when both streams go to the same place
+(`samePlace`: one buffer, or one terminal or pipe as with `2>&1`), and a `lockedWriter` for the copy when they don't.
+[`Patient`](/code/internal/execx/#func-patient) is for writing to the log: it waits when the log can't take more
+right now, where a plain write would drop the rest.
 
 `Stdout` and `Stderr` are package variables. Tests replace them, and so does
 [`internal/steps`](steps-and-reports.md#internalsteps) to capture a step's output. They belong to the
@@ -110,6 +112,28 @@ in a CI job each tool gets a process group of its own, and the whole group is st
 (`internal/execx/group_unix.go`). In a terminal it stays in the terminal's group, because a tool outside it
 is suspended when it asks for a password or an MFA code. There `bh` stops the tool itself and stops
 waiting for the rest. `internal/execx/group_other.go` is for systems without process groups.
+
+### `internal/execx/wrapped.go`
+
+Runs a command that `bh`'s user chose, for `bh run` and the runner. Unlike a tool that `bh` calls for its own ends, it
+can be halfway through something, so there's no fixed time to stop.
+[`StartWrapped`](/code/internal/execx/#func-startwrapped) starts it and returns the function that waits for it:
+
+1. Each stream goes through a pipe that `copy` reads, and `copy` notes when something last came. Output that
+   isn't to be shown is read too, and dropped: it shows that the command is alive.
+2. `wait` is a loop around what can happen: the command exits, its output ends, the context ends, or a tick of the
+   clock. It's done when the command has exited and nothing holds its output any more.
+3. When the context ends, `tell` passes the signal on. Who gets which one is in `StartWrapped`'s comment, and
+   matters: a second signal makes terraform quit without saving, and one to its providers breaks the change they're
+   making.
+4. From then on, each tick checks how long the command has been silent. After
+   [`Stopping.Grace`](/code/internal/execx/#type-stopping) it's killed, with its group.
+
+`WithSignals` makes the context that Ctrl-C and `SIGTERM` end, with the signal as its cause (`Signalled`), which
+`interrupted` reads.
+
+`internal/execx/wrapped_test.go` stops scripts in each of these ways, and has them count the signals they get.
+`internal/execx/patient_test.go` fills a pipe that doesn't wait.
 
 `internal/execx/execx_test.go` runs each function with a real shell, and `internal/execx/stop_test.go`
 stops a script that started another program.

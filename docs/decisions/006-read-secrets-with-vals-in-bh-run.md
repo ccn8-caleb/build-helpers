@@ -110,8 +110,8 @@ bh run --vals env.yaml --report bh-report.json -- terraform plan -detailed-exitc
 
 ### Behaviour
 
-- **The command's output isn't shown,** passed or failed, in CI or on a terminal. It goes to the null device,
-  and bh doesn't read it.
+- **The command's output isn't shown,** passed or failed, in CI or on a terminal. bh throws it
+  away. All it notes is that something came, to know that a command it told to stop is still at work.
   - The first version replaced each secret with `***`. That can't be complete: a command can encode, reverse,
     split or encrypt a secret, and no filter knows every form. The owner ruled that out: "All secrets must be
     hidden". Not showing the output is the only way to be sure.

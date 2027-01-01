@@ -61,7 +61,7 @@ it complete.
 ## How a command runs
 
 1. `cmd/bh/main.go` builds the command tree with `app.NewRoot()` and hands it to
-   `cli.Execute`, with a context that is cancelled on Ctrl-C or `SIGTERM`.
+   `cli.Execute`, with a context that is cancelled on Ctrl-C or `SIGTERM` (`execx.WithSignals`).
 2. [Cobra](https://github.com/spf13/cobra) parses the arguments, finds the command, parses its
    flags and validates its positional arguments.
 3. The command's `RunE` does the work and returns an error, or `nil`.
@@ -108,7 +108,10 @@ Commands never call `os/exec` directly. They use:
 - `Tee(w)`: writers for both streams that also write to `w`. Use it, not two writers of your own: the two streams
   are copied at the same time, and lines would be lost.
 
-All of them but `Tee` first check that the tool is on `PATH` (`terraform not found on PATH` is clearer than
+- `Patient(w)`: for writing to the log yourself. It waits when the log is full.
+- `StartWrapped(ctx, cmd, ...)`: for a command the user chose, which may not be killed halfway. The runner uses it.
+
+The ones that run a tool for `bh` first check that the tool is on `PATH` (`terraform not found on PATH` is clearer than
 an exec error), log the command as `+ terraform fmt -check ...` on stderr, and cancel with the
 context.
 

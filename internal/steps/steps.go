@@ -23,6 +23,7 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -64,6 +65,7 @@ type Reporter struct {
 // "ok" line, such as "3 passed". It returns fn's error. Steps must run one
 // at a time: the capture swaps execx's writers.
 func (r Reporter) Run(name string, summary func(out string) string, fn func() error) error {
+	r.W = execx.Patient(r.W) // or a captured output could be cut short
 	if r.Mode == Verbose {
 		fmt.Fprintf(r.W, "==> %s\n", name)
 		return fn()
@@ -183,9 +185,11 @@ var signalNames = map[syscall.Signal]string{
 // keeping the last 64 KiB of it while it streams, and returns the
 // duration, output and status along with fn's error.
 func (r Reporter) RunTimed(name string, pass map[int]string, summary func(out string) string, fn func() error) Result {
+	r.W = execx.Patient(r.W) // or a captured output could be cut short
 	start := time.Now()
 	oldOut, oldErr := execx.Stdout, execx.Stderr
 	var res Result
+	shown := r.Mode == Verbose
 	if r.Mode == Verbose {
 		fmt.Fprintf(r.W, "==> %s\n", name)
 		tail := &tailBuffer{max: 64 << 10}
@@ -193,10 +197,10 @@ func (r Reporter) RunTimed(name string, pass map[int]string, summary func(out st
 		res.Err = fn()
 		res.Output = tail.String()
 	} else {
-		var buf bytes.Buffer
-		execx.Stdout, execx.Stderr = &buf, &buf
+		out := &capture{}
+		execx.Stdout, execx.Stderr = out, out
 		res.Err = fn()
-		res.Output = buf.String()
+		res.Output, shown = out.end()
 	}
 	execx.Stdout, execx.Stderr = oldOut, oldErr
 	res.Duration = time.Since(start)
@@ -224,7 +228,7 @@ func (r Reporter) RunTimed(name string, pass map[int]string, summary func(out st
 			}
 		}
 		fmt.Fprintf(r.W, "==> %s: %s%s\n", name, status, took)
-		if r.Mode != Verbose {
+		if !shown {
 			fmt.Fprint(r.W, indent(res.Output))
 		}
 		if !errors.As(res.Err, &exit) {
@@ -233,7 +237,7 @@ func (r Reporter) RunTimed(name string, pass map[int]string, summary func(out st
 		return res
 	}
 	line := name + ": " + res.Status + took
-	if r.Mode == GitHub {
+	if r.Mode == GitHub && !shown {
 		fmt.Fprintf(r.W, "::group::%s\n%s", line, res.Output)
 		if res.Output != "" && !strings.HasSuffix(res.Output, "\n") {
 			fmt.Fprintln(r.W)
@@ -243,6 +247,58 @@ func (r Reporter) RunTimed(name string, pass map[int]string, summary func(out st
 	}
 	fmt.Fprintf(r.W, "==> %s\n", line)
 	return res
+}
+
+// ShowNow prints note as a status line, and then what the step that's running
+// has written so far, if it's being captured. From there on its output is shown
+// as it comes, and not again at the end. It's for when the step may not
+// get to its end: output that bh still holds when it's killed is lost.
+func (r Reporter) ShowNow(note string) {
+	w := execx.Patient(r.W)
+	fmt.Fprintf(w, "==> %s\n", note)
+	if c, ok := execx.Stdout.(*capture); ok {
+		c.show(w)
+	}
+}
+
+// capture keeps a step's output until the step ends, or until show.
+type capture struct {
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	live io.Writer // where it's shown as it comes, after show
+}
+
+// Write adds p, and shows it if it's time to.
+func (c *capture) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.buf.Write(p)
+	if c.live != nil {
+		return c.live.Write(p)
+	}
+	return len(p), nil
+}
+
+// show writes what there is to w, and has the rest follow as it comes.
+func (c *capture) show(w io.Writer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.live == nil {
+		c.live = w
+		w.Write(c.buf.Bytes())
+	}
+}
+
+// end returns the whole output, and whether it has been shown. If it has, its
+// last line is ended, so that the status line gets one of its own.
+func (c *capture) end() (out string, shown bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out = c.buf.String()
+	if c.live != nil && out != "" && !strings.HasSuffix(out, "\n") {
+		fmt.Fprintln(c.live)
+	}
+	return out, c.live != nil
 }
 
 // FormatDuration prints a step's duration for people: tenths of a second

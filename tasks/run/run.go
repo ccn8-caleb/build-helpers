@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -33,6 +34,7 @@ type options struct {
 	chdir, name    string
 	vals, messages string
 	allowWeak      []string
+	grace          time.Duration
 	quiet, verbose bool
 }
 
@@ -55,6 +57,9 @@ func Command() *cobra.Command {
 			"On a terminal the command's output streams as usual, prompts included. In CI each run is\n" +
 			"a status line, with the output in a collapsed group on GitHub, or in full when it fails;\n" +
 			"-v streams it and --quiet keeps only the status lines and failures.\n\n" +
+			"When bh is stopped (Ctrl-C, a cancelled job), it tells COMMAND to stop and lets it finish\n" +
+			"safely, for as long as it keeps writing output. After a minute of silence, or --grace,\n" +
+			"bh ends it.\n\n" +
 			"For terraform and tofu in CI, bh sets TF_IN_AUTOMATION=1 and TF_INPUT=0 unless they're\n" +
 			"already set. When bh recognises a tool's summary (terraform test, plan and apply), it's\n" +
 			"added to the status line and the record.\n\n" +
@@ -90,6 +95,9 @@ func Command() *cobra.Command {
 			if o.vals != "" && o.verbose {
 				return cli.Usagef("-v can't be used with --vals, which doesn't show the command's output")
 			}
+			if o.grace <= 0 {
+				return cli.Usagef("--grace has to be more than 0")
+			}
 			if o.vals == "" && len(o.allowWeak) > 0 {
 				return cli.Usagef("--allow-weak goes with --vals")
 			}
@@ -124,6 +132,8 @@ func Command() *cobra.Command {
 	_ = cmd.RegisterFlagCompletionFunc("allow-weak", cobra.NoFileCompletions)
 	f.StringVar(&o.messages, "messages", "", "with --vals: when the command fails, say which of the messages in this file its output had")
 	_ = cmd.MarkFlagFilename("messages")
+	f.DurationVar(&o.grace, "grace", runner.DefaultGrace, "when bh is stopped: end the command once it has written nothing for this long")
+	_ = cmd.RegisterFlagCompletionFunc("grace", cobra.NoFileCompletions)
 	f.BoolVarP(&o.quiet, "quiet", "q", false, "only status lines, and a failed run's output")
 	f.BoolVarP(&o.verbose, "verbose", "v", false, "stream the command's output, in CI too")
 	return cmd
@@ -153,7 +163,7 @@ func (o options) run(ctx context.Context, cmd *cobra.Command, argv []string) err
 
 	r := &runner.Runner{
 		Reporter: steps.Reporter{W: stderr, Mode: o.mode(env)}, Env: env, Stdin: cmd.InOrStdin(),
-		ReportFile: o.reportFile, Warn: stderr, Who: cmd.CommandPath(),
+		ReportFile: o.reportFile, Warn: stderr, Who: cmd.CommandPath(), Grace: o.grace,
 	}
 	if o.vals != "" {
 		if err := o.readSecrets(ctx, r, name); err != nil {
@@ -178,7 +188,7 @@ func (o options) run(ctx context.Context, cmd *cobra.Command, argv []string) err
 			lastCode = res.ExitCode
 		}
 		if ctx.Err() != nil {
-			return cli.Failf("stopped: %v", ctx.Err())
+			return cli.Failf("stopped: %v", context.Cause(ctx))
 		}
 	}
 
@@ -234,7 +244,7 @@ func (o options) readSecrets(ctx context.Context, r *runner.Runner, name string)
 		return nil
 	})
 	if ctx.Err() != nil {
-		return cli.Failf("stopped: %v", ctx.Err())
+		return cli.Failf("stopped: %v", context.Cause(ctx))
 	}
 	if !res.Passed() {
 		return cli.Failf("can't use the secrets in %s, so %s didn't start", o.vals, name)

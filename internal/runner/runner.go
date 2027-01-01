@@ -45,13 +45,16 @@ type Runner struct {
 	// over bh's own environment and [AutomationEnv].
 	Vars []string
 	// Withhold throws the commands' output away, passed or failed, because
-	// it may hold secrets. bh doesn't read it, except to look for Messages, so there's no summary.
-	// It also takes away the variables in githubFiles.
+	// it may hold secrets. bh only looks for Messages in it, so there's no
+	// summary. It also takes away the variables in githubFiles.
 	Withhold bool
 	// Messages are what to look for in the output that's withheld. When a
 	// command fails, the ones that were in it are shown and recorded, or that
 	// there were none, unless this is nil. None of them may give a secret away.
 	Messages []string
+	// Grace is how long a command that was told to stop may write nothing
+	// before it's ended; 0 means [DefaultGrace].
+	Grace time.Duration
 	// Echo prints each command line before it runs ("+ terraform init
 	// -backend=false"), as execx does: in a step of several commands, it
 	// shows which one failed.
@@ -62,8 +65,14 @@ type Runner struct {
 	Who  string
 
 	runID     string
+	step      string // the name of the one that's running
 	reportErr error
 }
+
+// DefaultGrace is how long a command may be silent while it stops. It's
+// longer than the 10 seconds between terraform's messages while it waits for a
+// change to finish.
+const DefaultGrace = time.Minute
 
 // Command is one command of a step.
 type Command struct {
@@ -91,6 +100,7 @@ func (r Result) Passed() bool { return r.Outcome == report.OK || r.Outcome == re
 // the last one's result. Steps run one at a time, as [steps.Reporter]
 // needs.
 func (r *Runner) Step(ctx context.Context, name, dir string, cmds ...Command) Result {
+	r.step = name
 	var last report.Record
 	// RunTimed reads pass after the step, so it gets the codes of the
 	// command that ran last: an earlier one's failure never passes as a
@@ -239,13 +249,16 @@ func (r *Runner) command(ctx context.Context, dir string, c Command) (report.Rec
 
 // exec runs argv in dir with the automation environment and [Runner.Vars],
 // its output going to execx's writers and to out, or with [Runner.Withhold]
-// nowhere, or only through find when there are messages to look for.
+// nowhere, or only through find when there are messages to look for. When ctx
+// ends, the command is told to stop and gets the time to do that safely
+// ([execx.StartWrapped]). Its output is then shown as it comes, since whoever
+// stopped bh may not wait for the end.
 func (r *Runner) exec(ctx context.Context, dir string, argv []string, out io.Writer, find *finder) error {
 	path, err := exec.LookPath(argv[0])
 	if err != nil {
 		return &startError{fmt.Errorf("%s: not found on PATH", argv[0])}
 	}
-	c := exec.CommandContext(ctx, path, argv[1:]...)
+	c := exec.Command(path, argv[1:]...)
 	c.Args[0] = argv[0]
 	c.Dir = dir
 	c.Env = append(os.Environ(), AutomationEnv(argv, r.Env, os.LookupEnv)...)
@@ -253,7 +266,7 @@ func (r *Runner) exec(ctx context.Context, dir string, argv []string, out io.Wri
 	c.Stdin = r.Stdin
 	c.Stdout, c.Stderr = execx.Tee(out)
 	if r.Withhold {
-		c.Stdout, c.Stderr = nil, nil // the null device
+		c.Stdout, c.Stderr = nil, nil // thrown away
 		if len(r.Messages) > 0 {
 			c.Stdout, c.Stderr = find.stream(), find.stream()
 		}
@@ -262,10 +275,26 @@ func (r *Runner) exec(ctx context.Context, dir string, argv []string, out io.Wri
 			return slices.Contains(githubFiles, name)
 		})
 	}
-	if err := c.Start(); err != nil {
+	if err := ctx.Err(); err != nil {
+		return &startError{context.Cause(ctx)}
+	}
+	grace := r.Grace
+	if grace == 0 {
+		grace = DefaultGrace
+	}
+	wait, err := execx.StartWrapped(ctx, c, execx.Stopping{
+		Grace: grace,
+		Told: func() {
+			r.Reporter.ShowNow(fmt.Sprintf("%s: told to stop (%v), and given time to do it safely", r.step, context.Cause(ctx)))
+		},
+		Ended: func() {
+			r.Reporter.ShowNow(fmt.Sprintf("%s: wrote nothing for %v after it was told to stop, so bh ends it", r.step, grace))
+		},
+	})
+	if err != nil {
 		return &startError{err}
 	}
-	return c.Wait()
+	return wait()
 }
 
 // githubFiles are the variables with the files through which a step shows
