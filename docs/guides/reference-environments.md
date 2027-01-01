@@ -40,6 +40,11 @@ pipeline variables taken from `terraform output`:
    pre-environment is scaled back to 0. On ECS and Container Apps the log shows the container's exit
    code. On EKS and AKS it shows the container's own last log line.
 
+Container Apps get two more, with an image in a registry the apps can't pull from, which Azure
+[rejects while it updates the app](../helpers/aca.md#deploy-an-image). A canary of it fails, and the
+pre-environment is back on its previous image at 0. `bh aca deploy` of it on the main app fails too, and
+the app can still be scaled to 0 and back to 1.
+
 After steps 1, 3, 4 and 5 the test reads the pre-environment's count with `aws`, `az` or `kubectl`,
 so it doesn't rely on what `bh` says. On EKS, `AWS_REGION` is set to a region the cluster isn't in,
 so `deploy` and `cleanup` have to take the cluster's region from the registry.

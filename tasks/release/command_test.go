@@ -138,6 +138,30 @@ func TestDeployACACanaryFails(t *testing.T) {
 	}
 }
 
+// #48: Azure rejects the canary's image while updating the app. The app then
+// still shows its old image and minimum, and only its state is Failed.
+func TestDeployACACanaryRejectedImage(t *testing.T) {
+	env := pipeline(t, acr)
+	env.Set("CONTAINER_GROUP", "rg")
+	env.On("az", clitest.Reply{Once: true, Stdout: appBefore}, "containerapp show")
+	env.On("az", clitest.Reply{Once: true, Stdout: strings.Replace(appBefore, "Succeeded", "Failed", 1)}, "containerapp show")
+	env.On("az", clitest.Reply{Stdout: appBefore}, "containerapp show")
+	env.On("az", clitest.Reply{Stderr: "ERROR: DENIED\n", Exit: 1}, "containerapp update", "--image "+acr)
+	env.On("az", clitest.Reply{Stdout: appBefore}, "containerapp update", "--image old")
+
+	r := env.Run(Command(), "release", "deploy", "--mode", "canary")
+	env.Expect(r, 1)
+	env.MustCall("az", "containerapp update", "--image old --min-replicas 0")
+	for _, want := range []string{"DENIED", "api: back on old", "api: min replicas already 0"} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+		}
+	}
+	if strings.Contains(r.Stderr, "failed too") {
+		t.Errorf("the pre-environment wasn't scaled back:\n%s", r.Stderr)
+	}
+}
+
 const (
 	k8sBefore = `{"metadata":{"name":"api","generation":1},"spec":{"replicas":2,"selector":{"matchLabels":{"app":"api"}},` +
 		`"template":{"spec":{"containers":[{"name":"api","image":"old"}]}}},"status":{"observedGeneration":1,"replicas":2,"updatedReplicas":2,"availableReplicas":2}}`

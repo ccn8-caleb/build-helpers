@@ -112,7 +112,8 @@ With `DEPLOYMENT_MODE=canary`, `deploy`:
 
 On Container Apps, "scaling" is the minimum replica count. It's set in the same update as the image,
 so the new revision starts with replicas whose health can be checked, and it goes back to 0 if the
-deploy fails.
+deploy fails. If Azure rejects the image outright, `bh` puts the previous one back first, because Azure
+would otherwise reject the change to 0 as well ([details](aca.md#deploy-an-image)).
 
 When you're done with it (typically after the real deploy), [`bh release cleanup`](/reference/bh/release/cleanup/)
 scales it to 0. On ECS and Kubernetes it waits until the tasks or pods have stopped. On Container Apps it sets the minimum

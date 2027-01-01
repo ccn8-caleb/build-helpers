@@ -42,8 +42,14 @@ only through pipeline variables. Two checks matter most:
   `bh` printed. Each `target` has a `count` command that reads it (`deploymentCount` for both
   clusters).
 
+`scaledBack` is the check after a failed canary: the log says so, and the count is 0.
+
 The cleanup runs while the good canary is still up. After a failed canary there would be nothing left
 for it to scale down.
+
+On Container Apps, `rejectedImage` then deploys an image Azure refuses at update time, to the
+pre-environment and to the main app. Each must have its previous image again, and the main app must
+still scale.
 
 `kubeconfig` and `applyManifest` prepare a cluster, `otherRegion` picks a region the EKS cluster isn't
 in, and `run` and `with` are helpers.

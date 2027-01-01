@@ -32,6 +32,30 @@ bh aca deploy -g myapp-rg -a myapp-api -i myregistry.azurecr.io/myapp-api:main__
 If the image is already the one running and nothing else changes, Azure may not create a revision.
 `deploy` then says so and follows the current one.
 
+**If Azure rejects the image,** `deploy` puts the previous one back. Azure checks some images while it
+updates the app, for example one in a registry the app can't pull from, and then the update in step 3
+fails:
+
+```text
+ERROR: Failed to provision revision for container app 'myapp-api'. Error details: … Field 'template.containers.myapp-api.image' is invalid with details: 'Invalid value: "ghcr.io/other/api:1": … DENIED: requested access to the resource is denied'
+myapp-api: Azure rejected the update; putting myregistry.azurecr.io/myapp-api:main__0f9e8d7c-41 back, with min replicas 1
+myapp-api: back on myregistry.azurecr.io/myapp-api:main__0f9e8d7c-41
+```
+
+The old revision keeps running throughout. But Azure remembers the rejected image and adds it to every
+later update, so without this even a change to the replica count would fail with the same error, until
+someone deployed a good image. Reading the app doesn't show it: the image and replica count look
+unchanged, and only the app's `provisioningState` is `Failed`. So when the update fails and the app is
+`Failed`, `deploy` updates it once more with the image and the minimum replica count it had before. It
+still exits `1`.
+
+- If the update failed for another reason (`az` couldn't reach Azure, say) and the app isn't `Failed`,
+  `deploy` changes nothing more.
+- If putting the image back fails too, `deploy` says so. To clear the app yourself, deploy an image
+  that Azure accepts.
+- A tag that doesn't exist in the app's own registry isn't rejected here. Azure accepts the update, and
+  the new revision then fails to start ([How waiting works](#how-waiting-works)).
+
 **Output:** the revision name on stdout. Progress goes to stderr:
 
 ```text
