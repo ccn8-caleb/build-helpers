@@ -240,3 +240,47 @@ func TestShip(t *testing.T) {
 		})
 	}
 }
+
+// A canary whose az is stopped at the time limit, while Azure goes on with
+// the update. The app still shows its old minimum of 0 then; once Azure is
+// done it's 1, and has to go back to 0.
+func TestCanaryDeployACATimesOut(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	minimum, busy := 0, 0
+	c := &aca.Client{Log: &bytes.Buffer{}, Poll: time.Millisecond}
+	c.Run = func(ctx context.Context, args ...string) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		state := "Succeeded"
+		switch line := strings.Join(args, " "); {
+		case strings.Contains(line, "update") && strings.Contains(line, "--image new"):
+			busy = 2
+			cancel()
+			return nil, errors.New("stopped: the time ran out")
+		case strings.Contains(line, "update") && strings.Contains(line, "--min-replicas 0"):
+			minimum = 0
+		}
+		shown := minimum
+		if busy > 0 {
+			state = "InProgress"
+			if busy--; busy == 0 {
+				minimum = 1
+			}
+		}
+		return json.Marshal(map[string]any{"name": "api", "properties": map[string]any{
+			"provisioningState": state, "latestRevisionName": "api--r1",
+			"template": map[string]any{"containers": []any{map[string]any{"name": "api", "image": "old"}},
+				"scale": map[string]any{"minReplicas": shown}}}})
+	}
+	one := 1
+	tf := targetFlags{group: "rg", ecs: ecs.Target{Service: "api"}}
+	err := acaService(c, &tf).ship(ctx, "new", &one, true)
+	if err == nil || !strings.Contains(err.Error(), "the time ran out") {
+		t.Errorf("err = %v", err)
+	}
+	if minimum != 0 {
+		t.Errorf("the pre-environment was left at a minimum of %d\n%s", minimum, c.Log)
+	}
+}

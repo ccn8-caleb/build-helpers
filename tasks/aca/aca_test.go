@@ -33,6 +33,10 @@ type fakeAZ struct {
 	// one names another image, and that one applies all of it.
 	reject string
 	asked  Update
+	// updating is how many more shows find Azure still busy with an update.
+	// Until then show gives the values from before it; then it's applied
+	// (or refused), with what's in asked.
+	updating int
 }
 
 // update applies an az containerapp update to the app, or refuses it.
@@ -73,6 +77,17 @@ func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, args)
 	switch {
 	case args[1] == "show":
+		if f.updating > 0 {
+			busy := f.app
+			busy.Properties.ProvisioningState = "InProgress"
+			if f.updating--; f.updating == 0 {
+				_ = f.update([]string{"containerapp", "update"})
+				if f.newRev != "" && f.app.Properties.ProvisioningState == "Succeeded" {
+					f.app.Properties.LatestRevisionName = f.newRev
+				}
+			}
+			return json.Marshal(busy)
+		}
 		return json.Marshal(f.app)
 	case args[1] == "update":
 		if err := f.update(args); err != nil {
@@ -649,5 +664,105 @@ func TestDeployRejectedImageNotPutBack(t *testing.T) {
 				t.Errorf("log lacks %q:\n%s", tt.want, log.String())
 			}
 		})
+	}
+}
+
+// An update somebody else started, or one whose az was stopped, is still
+// running: show gives the minimum from before it. Recorded on real Container
+// Apps, bh said "already 0" and Azure then set it to 1.
+func TestSetMinReplicasDuringUpdate(t *testing.T) {
+	zero, one := 0, 1
+	f := &fakeAZ{
+		app: app(Container{"web", "reg/api:old"}), newRev: "myapp-api--rev2",
+		asked: Update{Image: "reg/api:new", Container: "web", MinReplicas: &one}, updating: 2,
+	}
+	f.app.Properties.Template.Scale.MinReplicas = &zero
+	var log bytes.Buffer
+	if err := f.client(&log).SetMinReplicas(context.Background(), "rg", "myapp-api", 0, false); err != nil {
+		t.Fatalf("SetMinReplicas: %v\n%s", err, log.String())
+	}
+	p := f.app.Properties.Template
+	if *p.Scale.MinReplicas != 0 || p.Containers[0].Image != "reg/api:new" {
+		t.Errorf("app left at a minimum of %d with %s", *p.Scale.MinReplicas, p.Containers[0].Image)
+	}
+	if n := strings.Count(log.String(), "waiting for Azure to finish an update"); n != 1 {
+		t.Errorf("said it's waiting %d times, want once:\n%s", n, log.String())
+	}
+	if !strings.Contains(log.String(), "min replicas 1 -> 0") {
+		t.Errorf("log:\n%s", log.String())
+	}
+}
+
+// az is stopped at the time limit while Azure updates the app. Once Azure is
+// done, a good image is left alone, and a rejected one is undone.
+func TestDeployStoppedMidUpdate(t *testing.T) {
+	for _, tt := range []struct {
+		name, image, want string
+		updates           int
+	}{
+		{"good image", "reg/api:new", "reg/api:new", 1},
+		{"rejected image", "bad:1", "reg/api:old", 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeAZ{app: app(Container{"web", "reg/api:old"}), newRev: "myapp-api--rev2", reject: "bad:1"}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			updates := 0
+			var log bytes.Buffer
+			c := f.client(&log)
+			c.Run = func(ctx context.Context, args ...string) ([]byte, error) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if args[1] == "update" {
+					if updates++; updates == 1 {
+						f.asked, f.updating = Update{Image: tt.image, Container: "web"}, 2
+						cancel()
+						return nil, errors.New("stopped: the time ran out")
+					}
+				}
+				return f.run(ctx, args...)
+			}
+			_, err := c.Deploy(ctx, "rg", "myapp-api", "", tt.image, nil, true)
+			if err == nil || !strings.Contains(err.Error(), "the time ran out") {
+				t.Fatalf("err = %v, want the update's own", err)
+			}
+			p := f.app.Properties
+			if p.ProvisioningState != "Succeeded" || p.Template.Containers[0].Image != tt.want || updates != tt.updates {
+				t.Errorf("app left %s with %s after %d updates\n%s", p.ProvisioningState, p.Template.Containers[0].Image, updates, log.String())
+			}
+		})
+	}
+}
+
+// An update that never finishes ends the command at its time limit.
+func TestUpdateNeverFinishes(t *testing.T) {
+	f := &fakeAZ{app: app(Container{"web", "reg/api:old"}), updating: 1 << 30}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	var log bytes.Buffer
+	_, err := f.client(&log).Deploy(ctx, "rg", "myapp-api", "", "reg/api:new", nil, true)
+	if err == nil || !strings.Contains(err.Error(), "Azure is still working on an earlier update") {
+		t.Errorf("err = %v", err)
+	}
+	if f.called("update") != "" {
+		t.Error("updated the app anyway")
+	}
+}
+
+// During an update the latest revision is still the one before it, and
+// waiting for that would succeed at once.
+func TestWaitLatestDuringUpdate(t *testing.T) {
+	f := &fakeAZ{
+		app: app(Container{"web", "reg/api:old"}), newRev: "myapp-api--rev2", updating: 2,
+		asked:     Update{Image: "reg/api:new", Container: "web"},
+		revisions: []Revision{rev("myapp-api--rev2", "Provisioned", "Running", "Healthy", 1)},
+	}
+	var log bytes.Buffer
+	if err := f.client(&log).WaitLatest(context.Background(), "rg", "myapp-api"); err != nil {
+		t.Fatalf("WaitLatest: %v\n%s", err, log.String())
+	}
+	if got := f.called("revision"); !strings.Contains(got, "--revision myapp-api--rev2") {
+		t.Errorf("waited with %q, want the new revision", got)
 	}
 }

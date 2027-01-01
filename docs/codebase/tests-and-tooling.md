@@ -49,7 +49,8 @@ for it to scale down.
 
 On Container Apps, `rejectedImage` then deploys an image Azure refuses at update time, to the
 pre-environment and to the main app. Each must have its previous image again, and the main app must
-still scale.
+still scale. `unfinishedUpdate` scales the pre-environment to 0 while Azure is still updating it: after a
+canary whose time ran out, and during an update something else started.
 
 `kubeconfig` and `applyManifest` prepare a cluster, `otherRegion` picks a region the EKS cluster isn't
 in, and `run` and `with` are helpers.

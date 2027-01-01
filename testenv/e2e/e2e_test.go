@@ -291,6 +291,39 @@ func rejectedImage(t *testing.T, tg target) {
 	})
 }
 
+// unfinishedUpdate scales the pre-environment of a container app back to 0
+// while Azure is still updating it. Until the update is done, the app shows
+// the minimum from before it, so bh has to wait for that, or it takes the
+// app for scaled to 0 already. First the update is a canary's whose time runs
+// out, then one that something else started. goodTag is an image that works.
+func unfinishedUpdate(t *testing.T, tg target, goodTag string) {
+	t.Run("canary_timed_out", func(t *testing.T) {
+		// Long enough to start the update, which takes 10 to 20 seconds, and
+		// too short to finish it.
+		r := run(t, with(tg.env, map[string]string{
+			"CONTAINER_SERVICE": tg.pre, "TAG": goodTag, "DEPLOYMENT_MODE": "canary",
+		}), bh, "release", "deploy", "--timeout", "6s")
+		if r.code != 1 || !strings.Contains(r.stderr, "the time ran out") {
+			t.Errorf("exit %d, want 1, because the time ran out", r.code)
+		}
+		tg.scaledBack(t, r)
+	})
+	t.Run("scale_during_update", func(t *testing.T) {
+		if r := run(t, nil, "az", "containerapp", "update", "-g", tg.env["CONTAINER_GROUP"], "-n", tg.pre,
+			"--min-replicas", "1", "--no-wait", "-o", "none"); r.code != 0 {
+			t.Fatal("starting the update failed")
+		}
+		r := run(t, with(tg.env, map[string]string{"CONTAINER_SERVICE": tg.pre}), bh, "aca", "scale", "--min-replicas", "0", "--timeout", "10m")
+		if r.code != 0 {
+			t.Fatalf("exit %d, want 0", r.code)
+		}
+		if !strings.Contains(r.stderr, "waiting for Azure to finish an update") {
+			t.Error("bh didn't wait for the update that was running")
+		}
+		tg.wantCount(t, tg.pre, 0)
+	})
+}
+
 // notTimedOut fails the test if a deploy that was meant to fail only ran
 // into its --timeout, or couldn't read the logs that explain the failure:
 // bh should recognise the failure and say why.
@@ -421,6 +454,7 @@ func TestAzure(t *testing.T) {
 		}
 		scenarios(t, tg, tag)
 		rejectedImage(t, tg)
+		unfinishedUpdate(t, tg, tag)
 	})
 	t.Run("aks", func(t *testing.T) {
 		if out["aks_cluster"] == "" {
