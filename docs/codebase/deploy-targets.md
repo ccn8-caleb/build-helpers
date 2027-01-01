@@ -104,13 +104,18 @@ the latest revision first, then waits for that one.
    line, with the help of `oneLine`. A line it can't read is shown as it is, so a change in Azure's
    format never hides the cause.
 7. **The whole flow.** [`Deploy`](/code/tasks/aca/#func-client-deploy) can set the minimum replicas in
-   the same update as the image, so that a canary starts with something to check.
+   the same update as the image, so that a canary starts with something to check. If that update fails
+   and the app is now `Failed`, Azure rejected it and will reject every later one as well, so `putBack`
+   applies the previous image and minimum again. It goes by the state alone, because the app still
+   shows its old image, and names both values, because Azure remembers the rejected ones. Like
+   `ship`'s scale-down, it has a time limit of its own (`putBackTimeout`).
    [`SetMinReplicas`](/code/tasks/aca/#func-client-setminreplicas) does nothing if the count is already
    right, since any update would create a revision.
 
 ### Tests
 
-`tasks/aca/aca_test.go` drives the client, and `tasks/aca/command_test.go` runs the commands.
+`tasks/aca/aca_test.go` drives the client with `fakeAZ`, which can also reject an image the way Azure was
+recorded doing it, and hold on to it for later updates. `tasks/aca/command_test.go` runs the commands.
 `tasks/aca/testdata/replicas-crash.json` and `tasks/aca/testdata/replicas-missing-image.json` are
 replica lists of a crashing container and of an image that doesn't exist.
 

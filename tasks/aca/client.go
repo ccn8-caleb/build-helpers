@@ -485,6 +485,9 @@ type DeployResult struct {
 // If the image is already the app's image and nothing else changes, Azure
 // may create no new revision; Deploy then follows the existing latest
 // revision.
+//
+// If the update fails because Azure rejects it, Deploy puts the app back as
+// it was (putBack) before it returns the error.
 func (c *Client) Deploy(ctx context.Context, group, app, container, image string, minReplicas *int, wait bool) (DeployResult, error) {
 	before, err := c.GetApp(ctx, group, app)
 	if err != nil {
@@ -497,6 +500,11 @@ func (c *Client) Deploy(ctx context.Context, group, app, container, image string
 	fmt.Fprintf(c.Log, "%s: %s -> %s\n", app, prev, image)
 	after, err := c.UpdateApp(ctx, group, app, Update{Image: image, Container: name, MinReplicas: minReplicas})
 	if err != nil {
+		minBefore := before.Properties.Template.Scale.MinReplicas
+		if minBefore == nil && minReplicas != nil {
+			minBefore = new(int) // unset means 0
+		}
+		c.putBack(ctx, group, app, Update{Image: prev, Container: name, MinReplicas: minBefore})
 		return DeployResult{PreviousImage: prev}, err
 	}
 	rev := after.Properties.LatestRevisionName
@@ -513,6 +521,49 @@ func (c *Client) Deploy(ctx context.Context, group, app, container, image string
 		return res, nil
 	}
 	return res, c.Wait(ctx, group, app, rev, Healthy)
+}
+
+// putBackTimeout is how long undoing a rejected update may take.
+const putBackTimeout = 5 * time.Minute
+
+// putBack undoes an update Azure rejected, by applying prev: the image and
+// minimum replica count from before it.
+//
+// Azure checks some images while it updates an app, such as one in a
+// registry the app can't pull from. When it rejects one, the running
+// revision carries on, but the app is Failed and Azure keeps the rejected
+// values: it adds them to every later update, and rejects that too, until
+// one names a good image. Reading the app shows none of this except the
+// Failed state: the image and minimum are still the old ones. So the state
+// is what putBack goes by, and prev names both values, since a minimum left
+// out would be the rejected one.
+//
+// An app that isn't Failed is left alone: the update never got that far
+// (az couldn't reach Azure, say). What it does, and any failure, is only
+// logged, as the caller returns the rejection. It has its own time limit,
+// so it still runs when ctx has ended.
+func (c *Client) putBack(ctx context.Context, group, app string, prev Update) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), putBackTimeout)
+	defer cancel()
+	now, err := c.GetApp(ctx, group, app)
+	if err != nil {
+		fmt.Fprintf(c.Log, "%s: couldn't check the app after the failed update: %v\n", app, err)
+		return
+	}
+	if now.Properties.ProvisioningState != "Failed" {
+		return
+	}
+	with := ""
+	if prev.MinReplicas != nil {
+		with = fmt.Sprintf(", with min replicas %d", *prev.MinReplicas)
+	}
+	fmt.Fprintf(c.Log, "%s: Azure rejected the update; putting %s back%s\n", app, prev.Image, with)
+	if _, err := c.UpdateApp(ctx, group, app, prev); err != nil {
+		fmt.Fprintf(c.Log, "%s: putting %s back failed too: %v\n", app, prev.Image, err)
+		fmt.Fprintf(c.Log, "%s: Azure may reject every update to the app until you deploy an image it accepts\n", app)
+		return
+	}
+	fmt.Fprintf(c.Log, "%s: back on %s\n", app, prev.Image)
 }
 
 // SetMinReplicas sets the app's minimum replica count. At 0 the app scales

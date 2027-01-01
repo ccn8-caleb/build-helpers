@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +26,47 @@ type fakeAZ struct {
 	logs       string
 	replicas   []string // each replica list's JSON in turn (repeating the last); none means []
 	replicaErr error
+	// reject is an image Azure refuses while it updates the app. As recorded
+	// on real Container Apps (#48), the app is then Failed, show still gives
+	// the image and minimum from before, and what was asked for is kept out of
+	// sight in asked: later updates add to it, so they're refused too until
+	// one names another image, and that one applies all of it.
+	reject string
+	asked  Update
+}
+
+// update applies an az containerapp update to the app, or refuses it.
+func (f *fakeAZ) update(args []string) error {
+	for i, a := range args[:len(args)-1] {
+		switch v := args[i+1]; a {
+		case "--container-name":
+			f.asked.Container = v
+		case "--image":
+			f.asked.Image = v
+		case "--min-replicas":
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return err
+			}
+			f.asked.MinReplicas = &n
+		}
+	}
+	p := &f.app.Properties
+	if f.reject != "" && f.asked.Image == f.reject {
+		p.ProvisioningState = "Failed"
+		return fmt.Errorf("exit status 1 (%s: DENIED)", f.reject)
+	}
+	for i := range p.Template.Containers {
+		if f.asked.Image != "" && p.Template.Containers[i].Name == f.asked.Container {
+			p.Template.Containers[i].Image = f.asked.Image
+		}
+	}
+	if f.asked.MinReplicas != nil {
+		p.Template.Scale.MinReplicas = f.asked.MinReplicas
+	}
+	f.asked = Update{}
+	p.ProvisioningState = "Succeeded"
+	return nil
 }
 
 func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
@@ -32,10 +75,12 @@ func (f *fakeAZ) run(_ context.Context, args ...string) ([]byte, error) {
 	case args[1] == "show":
 		return json.Marshal(f.app)
 	case args[1] == "update":
+		if err := f.update(args); err != nil {
+			return nil, err
+		}
 		if f.newRev != "" {
 			f.app.Properties.LatestRevisionName = f.newRev
 		}
-		f.app.Properties.ProvisioningState = "Succeeded"
 		return json.Marshal(f.app)
 	case args[1] == "revision" && args[2] == "show":
 		r := f.revisions[0]
@@ -476,5 +521,133 @@ func TestDeployReplicaListFails(t *testing.T) {
 	var log bytes.Buffer
 	if _, err := f.client(&log).Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:new", nil, true); err != nil {
 		t.Fatalf("Deploy: %v\n%s", err, log.String())
+	}
+}
+
+// #48: an image Azure rejects at update time. Deploy puts back the image and
+// the minimum the app had, in one update, and the app can be scaled again.
+func TestDeployRejectedImage(t *testing.T) {
+	zero, one := 0, 1
+	for _, tt := range []struct {
+		name            string
+		before, canary  *int
+		wantMin         *int
+		wantUpdate, log string
+	}{
+		{"canary from 0", &zero, &one, &zero, "--image reg/api:old --min-replicas 0", "putting reg/api:old back, with min replicas 0"},
+		{"canary that was already at 1", &one, &one, &one, "--image reg/api:old --min-replicas 1", "putting reg/api:old back, with min replicas 1"},
+		// Azure's default minimum is 0. Without naming it, the canary's
+		// rejected 1 would be applied with the good image.
+		{"canary with no minimum set", nil, &one, &zero, "--image reg/api:old --min-replicas 0", "putting reg/api:old back, with min replicas 0"},
+		{"stable", &one, nil, &one, "--image reg/api:old --min-replicas 1", "putting reg/api:old back, with min replicas 1"},
+		{"stable with no minimum set", nil, nil, nil, "--image reg/api:old --output", "putting reg/api:old back\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeAZ{app: app(Container{"web", "reg/api:old"}), reject: "ghcr.io/other/api:1"}
+			f.app.Properties.Template.Scale.MinReplicas = tt.before
+			var log bytes.Buffer
+			c := f.client(&log)
+			res, err := c.Deploy(context.Background(), "rg", "myapp-api", "", "ghcr.io/other/api:1", tt.canary, true)
+			if err == nil || !strings.Contains(err.Error(), "DENIED") {
+				t.Fatalf("err = %v, want the rejection", err)
+			}
+			if res.Revision != "" || res.PreviousImage != "reg/api:old" {
+				t.Errorf("result = %+v", res)
+			}
+			p := f.app.Properties
+			if p.ProvisioningState != "Succeeded" || p.Template.Containers[0].Image != "reg/api:old" {
+				t.Errorf("app left %s with %s", p.ProvisioningState, p.Template.Containers[0].Image)
+			}
+			if got := p.Template.Scale.MinReplicas; (got == nil) != (tt.wantMin == nil) || (got != nil && *got != *tt.wantMin) {
+				t.Errorf("min replicas = %v, want %v", got, tt.wantMin)
+			}
+			if last := strings.Join(f.calls[len(f.calls)-1], " "); !strings.Contains(last, tt.wantUpdate) {
+				t.Errorf("last call = %q, want %q in it", last, tt.wantUpdate)
+			}
+			for _, want := range []string{tt.log, "back on reg/api:old"} {
+				if !strings.Contains(log.String(), want) {
+					t.Errorf("log lacks %q:\n%s", want, log.String())
+				}
+			}
+			if err := c.SetMinReplicas(context.Background(), "rg", "myapp-api", 0, false); err != nil {
+				t.Errorf("the app can't be scaled afterwards: %v", err)
+			}
+		})
+	}
+}
+
+// The previous image is put back even when the deploy's time has run out.
+func TestDeployRejectedImageAfterTimeout(t *testing.T) {
+	f := &fakeAZ{app: app(Container{"web", "reg/api:old"}), reject: "bad:1"}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var log bytes.Buffer
+	c := f.client(&log)
+	c.Run = func(ctx context.Context, args ...string) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		out, err := f.run(ctx, args...)
+		if err != nil {
+			cancel()
+		}
+		return out, err
+	}
+	if _, err := c.Deploy(ctx, "rg", "myapp-api", "", "bad:1", nil, true); err == nil {
+		t.Fatal("rejected image accepted")
+	}
+	if !strings.Contains(log.String(), "back on reg/api:old") {
+		t.Errorf("log:\n%s", log.String())
+	}
+}
+
+// An update that failed without reaching the app changes nothing.
+func TestDeployUpdateFailsElsewhere(t *testing.T) {
+	f := &fakeAZ{app: app(Container{"web", "reg/api:old"})}
+	updates := 0
+	var log bytes.Buffer
+	c := f.client(&log)
+	c.Run = func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[1] == "update" {
+			updates++
+			return nil, errors.New("connection reset")
+		}
+		return f.run(ctx, args...)
+	}
+	if _, err := c.Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:new", nil, true); err == nil || !strings.Contains(err.Error(), "connection reset") {
+		t.Fatalf("err = %v", err)
+	}
+	if updates != 1 || strings.Contains(log.String(), "back") {
+		t.Errorf("%d updates, want 1; log:\n%s", updates, log.String())
+	}
+}
+
+// When the app can't be repaired, the log says so and the error is still
+// the deploy's own.
+func TestDeployRejectedImageNotPutBack(t *testing.T) {
+	for _, tt := range []struct{ name, failing, want string }{
+		{"reading the app fails", "show", "couldn't check the app after the failed update: az containerapp show: expired"},
+		{"the previous image is refused too", "update", "putting reg/api:old back failed too: az containerapp update: expired"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeAZ{app: app(Container{"web", "reg/api:old"}), reject: "bad:1"}
+			var log bytes.Buffer
+			c := f.client(&log)
+			rejected := false
+			c.Run = func(ctx context.Context, args ...string) ([]byte, error) {
+				if rejected && args[1] == tt.failing {
+					return nil, errors.New("expired")
+				}
+				out, err := f.run(ctx, args...)
+				rejected = rejected || err != nil
+				return out, err
+			}
+			if _, err := c.Deploy(context.Background(), "rg", "myapp-api", "", "bad:1", nil, true); err == nil || !strings.Contains(err.Error(), "DENIED") {
+				t.Fatalf("err = %v, want the rejection", err)
+			}
+			if !strings.Contains(log.String(), tt.want) {
+				t.Errorf("log lacks %q:\n%s", tt.want, log.String())
+			}
+		})
 	}
 }

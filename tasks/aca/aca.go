@@ -83,6 +83,9 @@ func deployCmd() *cobra.Command {
 			"appear. With --fail-fast (the default), a replica that can't pull its image or keeps\n" +
 			"crashing fails the deploy at once, instead of when Container Apps gives up on the\n" +
 			"revision about 10 minutes later.\n\n" +
+			"If Azure rejects the image outright, such as one in a registry the app can't pull from,\n" +
+			"the previous image is put back, because Azure would otherwise reject every later update\n" +
+			"to the app, even one that only scales it.\n\n" +
 			"With one container in the app, --container isn't needed. With several, it defaults to\n" +
 			"the container named like the app. Prints the revision name.",
 		Example: "  bh aca deploy -g myapp-rg -a myapp-api -i myregistry.azurecr.io/myapp-api:main__1a2b3c4d-42\n" +

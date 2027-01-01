@@ -174,6 +174,16 @@ func (tg target) wantCount(t *testing.T, service string, want int) {
 	}
 }
 
+// scaledBack checks what a failed canary leaves behind: a pre-environment
+// at 0, and a log that says so.
+func (tg target) scaledBack(t *testing.T, r result) {
+	t.Helper()
+	if !strings.Contains(r.stderr, "canary failed") || strings.Contains(r.stderr, "failed too") {
+		t.Error("bh didn't report scaling the pre-environment back")
+	}
+	tg.wantCount(t, tg.pre, 0)
+}
+
 // deploymentCount returns the target.count of a cluster's deployments.
 func deploymentCount(kc string) func(string) []string {
 	return func(name string) []string {
@@ -187,14 +197,6 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 		return run(t, with(tg.env, map[string]string{
 			"CONTAINER_SERVICE": service, "TAG": tag, "DEPLOYMENT_MODE": mode,
 		}), bh, "release", "deploy", "--timeout", "20m")
-	}
-	// scaledBack checks what a failed canary leaves behind.
-	scaledBack := func(t *testing.T, r result) {
-		t.Helper()
-		if !strings.Contains(r.stderr, "canary failed") || strings.Contains(r.stderr, "failed too") {
-			t.Error("bh didn't report scaling the pre-environment back")
-		}
-		tg.wantCount(t, tg.pre, 0)
 	}
 	t.Run("canary_good", func(t *testing.T) {
 		if r := deploy(tg.pre, goodTag, "canary"); r.code != 0 {
@@ -219,7 +221,7 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 			t.Fatalf("exit %d, want 1", r.code)
 		}
 		notTimedOut(t, r)
-		scaledBack(t, r)
+		tg.scaledBack(t, r)
 	})
 	t.Run("canary_crash", func(t *testing.T) {
 		r := deploy(tg.pre, "crash-"+runID, "canary")
@@ -230,7 +232,62 @@ func scenarios(t *testing.T, tg target, goodTag string) {
 		if tg.crashSays != "" && !strings.Contains(r.stderr, tg.crashSays) {
 			t.Errorf("the log doesn't show the crash (%q)", tg.crashSays)
 		}
-		scaledBack(t, r)
+		tg.scaledBack(t, r)
+	})
+}
+
+// rejectedImage deploys an image Azure rejects while it updates a container
+// app (#48): one in a registry the app can't pull from. Azure then rejects
+// every later update too, until one names a good image, so bh has to put
+// the previous one back. It's tried as a canary on the pre-environment, and
+// with bh aca deploy on the main app, which must still scale to 0 and back
+// afterwards (the environment caps apps at 1 replica).
+func rejectedImage(t *testing.T, tg target) {
+	const registry, name = "ghcr.io/ccn8-caleb", "bh-e2e-no-access"
+	image := func(t *testing.T, app string) string {
+		t.Helper()
+		r := run(t, nil, "az", "containerapp", "show", "-g", tg.env["CONTAINER_GROUP"], "-n", app,
+			"--query", "properties.template.containers[0].image", "-o", "tsv")
+		if r.code != 0 {
+			t.Fatalf("reading %s's image failed", app)
+		}
+		return strings.TrimSpace(r.stdout)
+	}
+	// putBack checks that Azure rejected the image, and that the app has
+	// the one from before again.
+	putBack := func(t *testing.T, r result, app, before string) {
+		t.Helper()
+		if r.code != 1 {
+			t.Fatalf("exit %d, want 1", r.code)
+		}
+		if !strings.Contains(r.stderr, "Azure rejected the update") || !strings.Contains(r.stderr, "back on "+before) {
+			t.Error("bh didn't report putting the previous image back")
+		}
+		if now := image(t, app); now != before {
+			t.Errorf("%s has the image %s, want %s", app, now, before)
+		}
+	}
+	t.Run("canary_rejected_image", func(t *testing.T) {
+		before := image(t, tg.pre)
+		r := run(t, with(tg.env, map[string]string{
+			"DEPLOY_TARGET": "aca", "CONTAINER_SERVICE": tg.pre, "DEPLOYMENT_MODE": "canary",
+			"DOCKER_REGISTRY_URI": registry, "DEST_IMAGE": name, "TAG": "1",
+		}), bh, "release", "deploy", "--timeout", "10m")
+		putBack(t, r, tg.pre, before)
+		tg.scaledBack(t, r)
+	})
+	t.Run("deploy_rejected_image", func(t *testing.T) {
+		before := image(t, tg.main)
+		env := with(tg.env, map[string]string{"CONTAINER_SERVICE": tg.main})
+		r := run(t, env, bh, "aca", "deploy", "-i", registry+"/"+name+":1", "--timeout", "10m")
+		putBack(t, r, tg.main, before)
+		tg.wantCount(t, tg.main, 1)
+		for _, n := range []int{0, 1} {
+			if r := run(t, env, bh, "aca", "scale", "--min-replicas", strconv.Itoa(n), "--timeout", "10m"); r.code != 0 {
+				t.Fatalf("scaling to %d afterwards: exit %d, want 0", n, r.code)
+			}
+			tg.wantCount(t, tg.main, n)
+		}
 	})
 }
 
@@ -354,14 +411,16 @@ func TestAzure(t *testing.T) {
 			t.Skip("Container Apps are disabled (enable_aca = false)")
 		}
 		// An Azure registry without a cluster means Container Apps.
-		scenarios(t, target{
+		tg := target{
 			name: "aca", env: base, main: out["aca_app"], pre: out["aca_pre_app"],
 			crashSays: "exit code '3'", // from the revision's system logs
 			count: func(app string) []string {
 				return []string{"az", "containerapp", "show", "-g", out["CONTAINER_GROUP"], "-n", app,
 					"--query", "properties.template.scale.minReplicas", "-o", "tsv"}
 			},
-		}, tag)
+		}
+		scenarios(t, tg, tag)
+		rejectedImage(t, tg)
 	})
 	t.Run("aks", func(t *testing.T) {
 		if out["aks_cluster"] == "" {
