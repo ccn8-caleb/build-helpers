@@ -199,6 +199,11 @@ jobs:
 `rollout-wait` waits on all three in parallel and fails the job if any of them doesn't finish in
 time. See [how it works](../helpers/kubernetes.md#wait-for-rollouts).
 
+## Use a secret from OpenBao, AWS or Azure
+
+A step can read a secret from a store with GitHub's own short-lived token, so none is stored in the repository's
+settings. [Give a pipeline step its secrets](secrets.md) has the setup and the job for each store.
+
 ## Passing values between steps
 
 ```yaml

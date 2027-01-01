@@ -222,6 +222,8 @@ bh run: the output of migrate.sh isn't shown, as it could hold a secret
 The file holds addresses, not secrets, so it can be in your repository. Don't put a password or a
 `secret_id` in an address, though `vals` accepts some there.
 
+**No store yet?** [Give a pipeline step its secrets](../guides/secrets.md) goes from choosing one to the finished job.
+
 **Know these before you use it:**
 
 - **The command's output is never shown,** whether it passes or fails. See [why, and how to work with
@@ -455,31 +457,10 @@ bh signs in to nothing. `vals` does, from the job's environment:
 > **What's been tested:** on 2027-01-01, with `vals` 0.54.0: OpenBao 2.7.3, and both AWS stores and Key Vault in
 > real accounts. Each permission in the table was enough on its own, with `kms:Decrypt` added for secrets encrypted
 > with our own KMS key. AWS was signed in with a profile and with a role's `AWS_…` variables. Azure was signed in with
-> `az login`, a client secret, a certificate, and GitHub's token as below.
+> `az login`, a client secret, a certificate, and [GitHub's token](../guides/secrets.md#azure).
 
-**To read a Key Vault from GitHub without a stored password,** let an app in Microsoft Entra ID trust your
-repository (a *federated credential*), and give it `Key Vault Secrets User`. Then hand `vals` GitHub's own token:
-
-```yaml
-permissions:
-  contents: read
-  id-token: write # lets the job ask GitHub for a token
-steps:
-  # ... install bh and vals
-  - env:
-      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
-      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
-      AZURE_FEDERATED_TOKEN_FILE: ${{ runner.temp }}/azure-token
-    run: |
-      curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-        "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" |
-        jq -r .value > "$AZURE_FEDERATED_TOKEN_FILE"
-      bh run --vals env.yaml -- ./migrate.sh
-```
-
-- **The subject that the app trusts has to match the token's exactly.** Newer repositories have numbers in it, as in
-  `repo:OWNER@123/REPO@456:ref:refs/heads/main`. `gh api repos/OWNER/REPO/actions/oidc/customization/sub` shows yours.
-- **The token only lasts a few minutes,** so get it in the step that uses it.
+**To set a store up,** and sign in from GitHub or GitLab without a stored password, follow [Give a pipeline step its
+secrets](../guides/secrets.md).
 
 **This is for secrets a pipeline step needs.** A running app should read its own from the store, with its
 own identity: ECS, Container Apps and Kubernetes (with external-secrets) can all do that, and then the

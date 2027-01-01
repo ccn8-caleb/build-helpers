@@ -135,6 +135,11 @@ deploy:
 If a rollout fails, the job log shows the service events and why the tasks stopped. See
 [how waiting works](../helpers/ecs.md#how-waiting-works).
 
+## Use a secret from OpenBao, AWS or Azure
+
+A job can read a secret from a store with its own ID token, so none is stored in CI/CD variables. [Give a pipeline step
+its secrets](secrets.md) has the setup and the job for each store.
+
 ## Several services
 
 When one build produces several images (an API, a worker, a web client), repeat the commands per

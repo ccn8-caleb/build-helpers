@@ -165,6 +165,9 @@ bh has no default. The guide compares them:
 
 Prices were looked up on 2027-01-01, and are checked again on the price pages when the guide is written.
 
+*2027-01-01, later:* [the guide](../guides/secrets.md) is written. AWS's and Azure's price lists confirm these prices,
+including Key Vault's.
+
 ## Consequences
 
 - **Better:** one way to use a secret in a pipeline, whichever store it's in and on any platform, with no
