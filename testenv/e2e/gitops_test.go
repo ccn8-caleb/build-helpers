@@ -22,15 +22,17 @@ import (
 // way infra-nexus's kubernetes/README.md does, at the pinned infra-nexus
 // commit, then checks it from outside the cluster:
 //
-//  1. Flux installs the infrastructure (Envoy Gateway, cert-manager,
-//     external-secrets) and the apps, and every Kustomization gets Ready
+//  1. Flux installs the platform modules (Envoy Gateway, cert-manager,
+//     external-secrets and what's built on them) and the apps, and every
+//     Kustomization gets Ready
 //  2. the Gateway's load balancer redirects HTTP to HTTPS
 //  3. over HTTPS, with the certificate checked against the cluster's private
 //     CA, podinfo answers with the message external-secrets read from the
 //     cloud's secret store
 //
-// It skips when the pinned infra-nexus has no GitOps layer for the cluster,
-// or the environment doesn't output the values Flux substitutes.
+// It fails, rather than skips, when the pinned infra-nexus has no GitOps
+// layer for the cluster or the environment doesn't output the values Flux
+// substitutes: a skip would hide that a new pin moved them.
 
 // nexusDir is the infra-nexus checkout, relative to this package.
 const nexusDir = "../.nexus"
@@ -41,8 +43,8 @@ const nexusDir = "../.nexus"
 // which only the cloud's secret store has.
 func gitops(t *testing.T, kc, cluster, env, storeSays string) {
 	t.Helper()
-	if _, err := os.Stat(filepath.Join(nexusDir, "kubernetes/clusters", cluster, "infrastructure.yaml")); err != nil {
-		t.Skipf("infra-nexus at NEXUS_REF has no GitOps infrastructure for %s", cluster)
+	if _, err := os.Stat(filepath.Join(nexusDir, "kubernetes/clusters", cluster, "kustomization.yaml")); err != nil {
+		t.Fatalf("infra-nexus at NEXUS_REF has no GitOps configuration for %s: %v", cluster, err)
 	}
 	settings := mapOutput(t, env, "flux_cluster_settings")
 	kubectl := func(args ...string) result {
@@ -84,12 +86,7 @@ func gitops(t *testing.T, kc, cluster, env, storeSays string) {
 	if r := kubectl("apply", "-k", pinnedCluster(t, cluster)); r.code != 0 {
 		t.Fatalf("applying kubernetes/clusters/%s failed", cluster)
 	}
-	if r := kubectl("-n", "flux-system", "wait", "--for=condition=Ready", "--timeout", "20m",
-		"kustomization/infra-controllers", "kustomization/infra-configs", "kustomization/apps"); r.code != 0 {
-		kubectl("get", "gitrepositories,kustomizations,helmreleases", "-A")
-		kubectl("-n", "flux-system", "get", "events", "--sort-by", ".lastTimestamp")
-		t.Fatal("Flux didn't get the infrastructure and apps Ready")
-	}
+	waitForFlux(t, kubectl, "20m")
 
 	addr := gatewayAddress(t, kubectl)
 	ca := kubectl("-n", "envoy-gateway-system", "get", "secret", "public-gateway-tls", "-o", `jsonpath={.data.ca\.crt}`)
@@ -132,13 +129,35 @@ func gitops(t *testing.T, kc, cluster, env, storeSays string) {
 	})
 }
 
-// mapOutput reads one Terraform output that's a map of strings. It skips
-// the test if the environment doesn't have it.
+// waitForFlux waits until every Kustomization is Ready: one per platform
+// module and per app, whatever infra-nexus calls them. flux-system, the
+// cluster's own directory, is left out, since pinnedCluster suspends it.
+func waitForFlux(t *testing.T, kubectl func(...string) result, timeout string) {
+	t.Helper()
+	list := kubectl("-n", "flux-system", "get", "kustomizations", "-o", "name")
+	var names []string
+	for _, name := range strings.Fields(list.stdout) {
+		if !strings.HasSuffix(name, "/flux-system") {
+			names = append(names, name)
+		}
+	}
+	if list.code != 0 || len(names) == 0 {
+		t.Fatal("the cluster has no Kustomizations to wait for")
+	}
+	args := append([]string{"-n", "flux-system", "wait", "--for=condition=Ready", "--timeout", timeout}, names...)
+	if r := kubectl(args...); r.code != 0 {
+		kubectl("get", "gitrepositories,kustomizations,helmreleases", "-A")
+		kubectl("-n", "flux-system", "get", "events", "--sort-by", ".lastTimestamp")
+		t.Fatal("Flux didn't get every Kustomization Ready")
+	}
+}
+
+// mapOutput reads one Terraform output that's a map of strings.
 func mapOutput(t *testing.T, env, name string) map[string]string {
 	t.Helper()
 	out, err := exec.Command("terraform", "-chdir="+envDir+env, "output", "-json", name).Output()
 	if err != nil {
-		t.Skipf("the %s environment has no %s output (infra-nexus at NEXUS_REF predates it, or it isn't applied): %v", env, name, err)
+		t.Fatalf("the %s environment has no %s output: %v", env, name, err)
 	}
 	var m map[string]string
 	if err := json.Unmarshal(out, &m); err != nil {

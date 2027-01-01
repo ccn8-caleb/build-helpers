@@ -54,16 +54,18 @@ the way its `kubernetes/README.md` does, at the pinned commit (`eks_gitops`, `ak
 
 1. It installs Flux, creates the `cluster-settings` ConfigMap from the environment's
    `flux_cluster_settings` output, and applies `kubernetes/clusters/<cluster>` with Flux's
-   source pinned to the `NEXUS_REF` commit instead of the newest release. Flux installs Envoy
-   Gateway, cert-manager and external-secrets, then podinfo, and every Kustomization must get
-   Ready within 20 minutes. If one doesn't, the log shows Flux's objects and events.
+   source pinned to the `NEXUS_REF` commit instead of the newest release. Flux installs the
+   platform's modules (Envoy Gateway, cert-manager, external-secrets and what's built on them), then
+   podinfo. The test waits for every Kustomization the cluster has, whatever its name, and all of
+   them must get Ready within 20 minutes. If one doesn't, the log shows Flux's objects and events.
 2. Through the Gateway's load balancer, plain HTTP must answer with a redirect to HTTPS.
 3. Over HTTPS, with the certificate checked against the cluster's private CA, podinfo must answer
    with the message external-secrets read from the cloud's secret store (SSM Parameter Store on
    AWS, Key Vault on Azure).
 
-It skips when infra-nexus at `NEXUS_REF` has no GitOps infrastructure for the cluster, or the
-environment has no `flux_cluster_settings` output. The environments' identities and the secrets'
+It fails when infra-nexus at `NEXUS_REF` has no GitOps configuration for the cluster, or the
+environment has no `flux_cluster_settings` output, so a new pin that moves them can't go unnoticed.
+The environments' identities and the secrets'
 stores come from infra-nexus too, so with the [bootstrap identities](#running-from-github-actions),
 apply the bootstraps again from the new pin before the first run with them.
 
@@ -79,16 +81,18 @@ Rough figures, at list prices when this was written (check current pricing):
 | EKS control plane | $0.10 an hour |
 | EKS node (`t3.large`) | $0.08 an hour |
 | AKS control plane (free tier) | $0 |
-| AKS node (`Standard_D2s_v4`) | $0.10 an hour |
+| AKS node (`Standard_D4s_v4`) | $0.19 an hour |
 | The Gateway's load balancer (an NLB on AWS, a standard load balancer on Azure) | $0.03 an hour |
 | ECS Fargate tasks, Container Apps, registries, public IPs, the secret stores | Cents a run |
 
 The EKS node is a `t3.large` (`TF_VAR_eks_node_instance_type` in the Makefile): the GitOps layer
 needs more pods than a `t3.medium` takes (17, a limit of its network interfaces), and a
-`t3.large` takes 35.
+`t3.large` takes 35. The AKS node is a `Standard_D4s_v4` (`TF_VAR_aks_node_vm_size`), because AKS's own
+pods reserve about 1.2 of a two-CPU node's 1.9 usable CPUs, and the GitOps layer doesn't fit in the
+rest.
 
 A run of both clouds should cost a few dollars. An environment left running costs about
-**$150 a month** on AWS and **$95 a month** on Azure, so always destroy it. To skip the
+**$150 a month** on AWS and **$165 a month** on Azure, so always destroy it. To skip the
 Kubernetes clusters, set `enable_eks = false` or `enable_aks = false` (for example
 `TF_VAR_enable_eks=false make e2e-aws`).
 
@@ -128,11 +132,12 @@ administrator of an account or subscription kept for testing:
 
 - **A VM size it can use for the AKS node.** Which sizes are offered, and how much quota each family
   has, varies by subscription and region. In eastus, the test subscription wasn't offered
-  `Standard_B2s` and had no quota for the Bsv2 and DSv5 families, so the default is
-  `Standard_D2s_v4`. To check another size, or set one with `TF_VAR_aks_node_vm_size`:
+  `Standard_B2s` and had no quota for the Bsv2 and DSv5 families, so the
+  Makefile uses `Standard_D4s_v4`, which needs 4 vCPUs of DSv4 quota. To check a size, or set
+  another with `TF_VAR_aks_node_vm_size`:
 
   ```sh
-  az vm list-skus -l eastus --size Standard_D2s_v4 --query "[].restrictions" -o json   # [] = offered
+  az vm list-skus -l eastus --size Standard_D4s_v4 --query "[].restrictions" -o json   # [] = offered
   az vm list-usage -l eastus --query "[?contains(name.value,'DSv4')]" -o table          # quota left
   ```
 

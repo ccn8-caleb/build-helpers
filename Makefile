@@ -49,7 +49,7 @@ clean:
 NEXUS_REPO ?= https://github.com/ccn8-caleb/infra-nexus.git
 # The infra-nexus commit the e2e environments come from. Move it in a
 # pull request of its own, and run the e2e tests on it.
-NEXUS_REF  ?= aa7c42a5512070ef9e753f6b4ed72976f467940d
+NEXUS_REF  ?= 108b0bad193301c26f367935cabf888b8b788ee4
 NEXUS_DIR  := testenv/.nexus
 ENVS       := $(NEXUS_DIR)/environments/bh-e2e
 
@@ -73,6 +73,9 @@ testenv-check: testenv-fetch
 # external-secrets, podinfo) needs more pods than a t3.medium takes (17, an
 # ENI limit); a t3.large takes 35, for about the price of two t3.mediums.
 export TF_VAR_eks_node_instance_type ?= t3.large
+# AKS's node: AKS's own pods reserve most of 2 vCPUs, which leaves no room
+# for all of podinfo's replicas. 4 vCPUs fit everything.
+export TF_VAR_aks_node_vm_size ?= Standard_D4s_v4
 
 # make testenv-aws-up / testenv-azure-up: create an environment.
 testenv-%-up: testenv-fetch
