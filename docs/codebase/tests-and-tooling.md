@@ -55,6 +55,17 @@ canary whose time ran out, and during an update something else started.
 `kubeconfig` and `applyManifest` prepare a cluster, `otherRegion` picks a region the EKS cluster isn't
 in, and `run` and `with` are helpers.
 
+### `testenv/e2e/aca_test.go`
+
+What only Container Apps can show, on the main app after the scenarios. `waitApart` deploys and waits as two
+commands. `twoContainersScaling` adds a sidecar and a scale rule through `az rest`, then compares the app's
+template (`acaTemplate`) before and after each deploy: only one image may differ. The sidecar is the first
+container, so a deploy that took the first one would be caught. `load` is the light traffic that makes the
+app scale out. `idleAndWake` runs at the very end, once the app has had time to go idle.
+
+`acaShow` and `acaReplicas` read the app with `az`, and `eventually` repeats a check until it's true or its
+time is up.
+
 ### `testenv/e2e/gitops_test.go`
 
 `gitops` installs infra-nexus's GitOps layer on a cluster, then checks it from outside: HTTP must
@@ -62,6 +73,9 @@ redirect, and HTTPS must answer with a value from the cloud's secret store. `map
 `pinnedCluster` prepare the settings and pin the commit. `waitForFlux` waits for every Kustomization
 the cluster has, so the test doesn't depend on infra-nexus's names for them. `gatewayAddress` waits for
 the load balancer, and `retryGet` keeps trying while DNS catches up.
+
+`publicCertificate` runs after that, on AKS only. It patches Flux's gateway Kustomization twice: first for
+the hostname, and, once that resolves, for the Let's Encrypt staging certificate.
 
 ### The rest of `testenv`
 
