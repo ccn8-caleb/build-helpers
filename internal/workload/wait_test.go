@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -15,6 +16,13 @@ func TestWaiter(t *testing.T) {
 		err     error
 	}
 	boom := errors.New("api down")
+	// retry is what n failed reads in a row log.
+	retry := func(n int) (log string) {
+		for i := range n {
+			log += fmt.Sprintf("api: couldn't read its status, trying again (%d of 5): api down\n", i+1)
+		}
+		return log
+	}
 	for _, tt := range []struct {
 		name      string
 		checks    []check // the last one repeats
@@ -30,8 +38,20 @@ func TestWaiter(t *testing.T) {
 			wantErr: "api: rolled back", wantLog: "api: 0/2\napi: rolled back\n", explained: true},
 		{name: "watch gives up", checks: []check{{InProgress, "0/2", nil}}, watch: "a pod is stuck",
 			wantErr: "api: a pod is stuck (0/2)", wantLog: "api: 0/2\n", explained: true},
-		{name: "a check's own error isn't explained", checks: []check{{InProgress, "0/2", nil}, {err: boom}},
-			wantErr: "api down", wantLog: "api: 0/2\n"},
+		{name: "a failed read is tried again", checks: []check{{InProgress, "0/2", nil}, {err: boom}, {InProgress, "0/2", nil}, {Completed, "2/2", nil}},
+			wantLog: "api: 0/2\n" + retry(1) + "api: 2/2\n"},
+		{name: "the first read fails", checks: []check{{err: boom}, {Completed, "2/2", nil}},
+			wantLog: retry(1) + "api: 2/2\n"},
+		{name: "only failures in a row count", checks: []check{{err: boom}, {err: boom}, {err: boom}, {err: boom}, {InProgress, "0/2", nil},
+			{err: boom}, {err: boom}, {err: boom}, {err: boom}, {Completed, "2/2", nil}},
+			wantLog: retry(4) + "api: 0/2\n" + retry(4) + "api: 2/2\n"},
+		{name: "reads keep failing, which isn't explained", checks: []check{{InProgress, "0/2", nil}, {err: boom}},
+			wantErr: "api: couldn't read its status 5 times in a row: api down", wantLog: "api: 0/2\n" + retry(4)},
+		{name: "a rollout that failed isn't tried again", checks: []check{{err: boom}, {Failed, "rolled back", nil}, {Completed, "2/2", nil}},
+			wantErr: "api: rolled back", wantLog: retry(1) + "api: rolled back\n", explained: true},
+		{name: "no summary, no line", checks: []check{{InProgress, "0/2", nil}, {Completed, "", nil}}, wantLog: "api: 0/2\n"},
+		{name: "time runs out during the first read", checks: []check{{err: boom}}, cancel: 1,
+			wantErr: "api: gave up waiting (its status was never read)", explained: true},
 		{name: "time runs out between checks", checks: []check{{InProgress, "0/2", nil}}, cancel: 1,
 			wantErr: "api: gave up waiting (0/2)", wantLog: "api: 0/2\n", explained: true},
 		{name: "time runs out during a check", checks: []check{{InProgress, "0/2", nil}, {err: boom}}, cancel: 2,

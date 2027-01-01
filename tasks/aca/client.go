@@ -153,21 +153,37 @@ func (c *Client) GetApp(ctx context.Context, group, app string) (App, error) {
 // lost when it finishes: a minimum that's "already 0" becomes 1. An update
 // can outlive the az that started it (one stopped at a time limit, or
 // --no-wait), or be somebody else's.
+//
+// The first read must succeed: that's where a mistyped name shows.
 func (c *Client) settled(ctx context.Context, group, app string) (App, error) {
-	for first := true; ; first = false {
-		a, err := c.GetApp(ctx, group, app)
-		if err != nil || a.Properties.ProvisioningState != "InProgress" {
-			return a, err
-		}
-		if first {
-			fmt.Fprintf(c.Log, "%s: waiting for Azure to finish an update that's still running\n", app)
-		}
-		select {
-		case <-ctx.Done():
-			return a, fmt.Errorf("%s: gave up waiting: Azure is still working on an earlier update", app)
-		case <-time.After(cmp.Or(c.Poll, 10*time.Second)):
-		}
+	a, err := c.GetApp(ctx, group, app)
+	if err != nil || a.Properties.ProvisioningState != updating {
+		return a, err
 	}
+	return c.waitSettled(ctx, group, app)
+}
+
+// updating is an app's provisioning state while Azure works on an update.
+const updating = "InProgress"
+
+// waitSettled waits until Azure isn't updating the app, and returns it. Unlike
+// settled, it also tries again when the first read fails.
+func (c *Client) waitSettled(ctx context.Context, group, app string) (App, error) {
+	var a App
+	err := workload.Waiter{
+		Name: app, Log: c.Log, Poll: cmp.Or(c.Poll, 10*time.Second),
+		Check: func(ctx context.Context) (State, string, error) {
+			var err error
+			if a, err = c.GetApp(ctx, group, app); err != nil {
+				return Failed, "", err
+			}
+			if a.Properties.ProvisioningState == updating {
+				return InProgress, "waiting for Azure to finish an update that's still running", nil
+			}
+			return Completed, "", nil
+		},
+	}.Wait(ctx)
+	return a, err
 }
 
 // GetRevision returns one revision of the app.
@@ -637,9 +653,9 @@ const putBackTimeout = 5 * time.Minute
 func (c *Client) putBack(ctx context.Context, group, app string, prev Update) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), putBackTimeout)
 	defer cancel()
-	now, err := c.settled(ctx, group, app)
+	now, err := c.waitSettled(ctx, group, app)
 	if err != nil {
-		fmt.Fprintf(c.Log, "%s: couldn't check the app after the failed update: %v\n", app, err)
+		fmt.Fprintf(c.Log, "couldn't check the app after the failed update: %v\n", err)
 		return
 	}
 	if now.Properties.ProvisioningState != "Failed" {

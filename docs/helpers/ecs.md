@@ -57,6 +57,7 @@ definition:
 | The deployment is no longer the primary one, or it's gone after having appeared | Rolled back, exit `1` |
 | The deployment hasn't appeared yet | Still starting. Gives up after 2 minutes |
 | The service is draining or inactive | Failed, exit `1` |
+| A status read fails (AWS doesn't answer, say) | Tried again at the next check. Gives up after 5 in a row, exit `1` |
 | `--timeout` (default `15m`) passes | Gave up, exit `1` |
 
 While waiting, new **service events** are printed as they appear ("unable to place a task",

@@ -157,7 +157,7 @@ Kubernetes Job. A package fills in what it looks at, and
 
 | Field | What the package provides |
 | --- | --- |
-| `Check` | One look at the rollout: a [`State`](/code/internal/workload/#type-state) (in progress, completed or failed) and a line of text |
+| `Check` | One look at the rollout: a [`State`](/code/internal/workload/#type-state) (in progress, completed or failed) and a line of text. An error means it couldn't look |
 | `Watch` | Optional. Looks for something that will never succeed, such as an image that can't be pulled, and returns the reason to stop now |
 | `Explain` | Optional. Logs why it failed. It needs a timeout of its own, because the wait's context may be the thing that ended |
 
@@ -169,7 +169,11 @@ Kubernetes Job. A package fills in what it looks at, and
 | The state is failed | The text | Yes |
 | `Watch` gave a reason | The reason, with the text | Yes |
 | The context ended | "gave up waiting", with the last text | Yes |
-| `Check` failed while there was still time | That error. It isn't retried | No |
+| `Check` failed 5 times in a row (`maxFailedReads`) | The last of those errors | No |
+
+Fewer failures than that are logged and tried again at the next check, because a cloud's API can be away for a
+moment while the rollout goes well. Something that doesn't exist fails every time as well, so each package reads
+its target once before it waits: a mistyped name then fails at once.
 
 [`Once`](/code/internal/workload/#type-once) prints a line the first time only, for problems that every
 check finds again. [`FatalReasons`](/code/internal/workload/#variables) lists the container states that
