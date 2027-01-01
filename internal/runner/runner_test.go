@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,4 +105,55 @@ func TestTail(t *testing.T) {
 	if b.String() != "defg" {
 		t.Errorf("tail = %q", b.String())
 	}
+}
+
+// TestStepKeepsAllOutput: a command that writes to stdout and stderr at the
+// same time loses none of it, whether it's captured or streamed, and
+// captured output is in the order it was written.
+func TestStepKeepsAllOutput(t *testing.T) {
+	const n = 3000
+	env := clitest.New(t)
+	env.On("busy", clitest.Reply{Script: fmt.Sprintf(
+		`f() { i=0; while [ $i -lt %d ]; do echo "$1 $i."; i=$((i+1)); done; }; f out & f err >&2; wait; exit 1`, n)})
+	env.On("turns", clitest.Reply{Script: `i=0; while [ $i -lt 300 ]; do echo "out $i."; echo "err $i." >&2; i=$((i+1)); done; exit 1`})
+	complete := func(what, out string, streams ...string) {
+		t.Helper()
+		lost := 0
+		for _, s := range streams {
+			for i := range n {
+				if strings.Count(out, fmt.Sprintf("%s %d.\n", s, i)) != 1 {
+					lost++
+				}
+			}
+		}
+		if lost > 0 {
+			t.Errorf("%s: %d of %d lines are lost or broken", what, lost, n*len(streams))
+		}
+	}
+
+	_, out, _ := step(t, env, false, argv("busy"))
+	complete("captured", out, "out", "err")
+
+	_, out, _ = step(t, env, false, argv("turns"))
+	var want strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&want, "    out %d.\n    err %d.\n", i, i)
+	}
+	if !strings.HasSuffix(out, want.String()) {
+		t.Error("captured output isn't in the order it was written")
+	}
+
+	var stdout, stderr bytes.Buffer
+	oldOut, oldErr := execx.Stdout, execx.Stderr
+	execx.Stdout, execx.Stderr = &stdout, &stderr
+	defer func() { execx.Stdout, execx.Stderr = oldOut, oldErr }()
+	r := &Runner{Reporter: steps.Reporter{W: &bytes.Buffer{}, Mode: steps.Verbose}}
+	r.Step(context.Background(), "x", ".", argv("busy"))
+	complete("streamed stdout", stdout.String(), "out")
+	complete("streamed stderr", stderr.String(), "err")
+	kept := &tail{max: 1 << 20}
+	if err := r.exec(context.Background(), ".", []string{"busy"}, kept, newFinder(nil)); err == nil {
+		t.Error("busy passed")
+	}
+	complete("kept for the summary", kept.String(), "out", "err")
 }

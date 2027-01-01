@@ -251,7 +251,7 @@ func (r *Runner) exec(ctx context.Context, dir string, argv []string, out io.Wri
 	c.Env = append(os.Environ(), AutomationEnv(argv, r.Env, os.LookupEnv)...)
 	c.Env = append(c.Env, r.Vars...)
 	c.Stdin = r.Stdin
-	c.Stdout, c.Stderr = io.MultiWriter(execx.Stdout, out), io.MultiWriter(execx.Stderr, out)
+	c.Stdout, c.Stderr = execx.Tee(out)
 	if r.Withhold {
 		c.Stdout, c.Stderr = nil, nil // the null device
 		if len(r.Messages) > 0 {

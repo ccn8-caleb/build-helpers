@@ -94,6 +94,11 @@ tool. They differ in where the tool's output goes:
 | [`Output`](/code/internal/execx/#func-output) | Returned | `Stderr` | Reading a tool's answer |
 | [`Combined`](/code/internal/execx/#func-combined) | Returned, mixed | Returned, mixed | Tools running in parallel |
 
+[`Tee`](/code/internal/execx/#func-tee) gives the writers for a caller that also wants a copy of both streams, such as
+the end of the output for a summary. A command's two streams are copied at the same time, so two plain writers to one
+buffer would lose lines. `Tee` uses one writer, and so one pipe, when both streams go to the same place, and a
+`lockedWriter` for the copy when they don't.
+
 `Stdout` and `Stderr` are package variables. Tests replace them, and so does
 [`internal/steps`](steps-and-reports.md#internalsteps) to capture a step's output. They belong to the
 whole process, so steps can't run at the same time.

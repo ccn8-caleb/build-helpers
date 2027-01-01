@@ -37,7 +37,8 @@ it's printed too, since the output won't explain it.
 **[`Reporter.RunTimed`](/code/internal/steps/#func-reporter-runtimed)** does the same for `bh run`,
 with more to report. In order, it:
 
-1. runs the function and times it, keeping all the output, or the last 64 KiB in `Verbose`
+1. runs the function and times it, keeping all the output, or the last 64 KiB in `Verbose` (through
+   [`execx.Tee`](foundations.md#internalexecx))
 2. asks `summary` for a short note about the output
 3. decides the status. An exit code listed in `pass` isn't a failure, but gets its own word, such as
    `changes`
@@ -141,7 +142,7 @@ doesn't pass, and adds a record for each one that ran.
 `command` runs one command and fills in its record. The outcome is `ok`, `changes`, `failed`, or
 `error` when it couldn't start (exit code 127, as in a shell). `exec` starts the process: with bh's
 own stdin, so prompts work, with extra variables from `AutomationEnv`, and with a copy of the output
-going to `tail`, which keeps the end of it for the summary. `bh run --vals` changes that with two
+going to `tail` (by [`execx.Tee`](foundations.md#internalexecx)), which keeps the end of it for the summary. `bh run --vals` changes that with two
 fields: `Vars` adds the secrets to the environment, and `Withhold` sends the output to the null device instead,
 and takes away the variables in `githubFiles`, through which a step can show something on GitHub. With `Messages`, the output goes to a `finder` instead, and
 `Step` prints what it found when the command fails.
@@ -172,7 +173,8 @@ Applies what [`internal/tools`](#internaltools) knows to a run, and fills in the
 ### Tests
 
 `internal/runner/runner_test.go` runs steps with real shell commands; `internal/runner/tools_test.go`
-checks the exit codes, the CI variables and the record fields.
+checks the exit codes, the CI variables and the record fields. `TestStepKeepsAllOutput` runs a command that writes
+thousands of lines to both streams at once, and checks that none is lost.
 
 ## internal/secrets
 

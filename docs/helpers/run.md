@@ -40,6 +40,8 @@ elsewhere it's left out. A failure always shows the output, indented under its l
     ...terraform's output...
 ```
 
+Its stdout and stderr are shown together, in the order they were written.
+
 A command ended by a signal says which one: `==> make: FAILED (exit 143, SIGTERM) in 30.0s`.
 
 `-v` (`--verbose`) streams the output in CI too, and `-q` (`--quiet`) keeps only the status lines

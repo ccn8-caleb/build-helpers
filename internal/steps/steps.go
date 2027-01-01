@@ -189,7 +189,7 @@ func (r Reporter) RunTimed(name string, pass map[int]string, summary func(out st
 	if r.Mode == Verbose {
 		fmt.Fprintf(r.W, "==> %s\n", name)
 		tail := &tailBuffer{max: 64 << 10}
-		execx.Stdout, execx.Stderr = io.MultiWriter(oldOut, tail), io.MultiWriter(oldErr, tail)
+		execx.Stdout, execx.Stderr = execx.Tee(tail)
 		res.Err = fn()
 		res.Output = tail.String()
 	} else {

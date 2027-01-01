@@ -105,7 +105,10 @@ Commands never call `os/exec` directly. They use:
 - `Combined(...)`: captures both, interleaved. Used when several tools run in parallel, so each
   one's output can be printed as a block.
 
-All of them first check that the tool is on `PATH` (`terraform not found on PATH` is clearer than
+- `Tee(w)`: writers for both streams that also write to `w`. Use it, not two writers of your own: the two streams
+  are copied at the same time, and lines would be lost.
+
+All of them but `Tee` first check that the tool is on `PATH` (`terraform not found on PATH` is clearer than
 an exec error), log the command as `+ terraform fmt -check ...` on stderr, and cancel with the
 context.
 

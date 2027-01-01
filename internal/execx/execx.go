@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,6 +19,36 @@ var (
 	Stdout io.Writer = os.Stdout
 	Stderr io.Writer = os.Stderr
 )
+
+// Tee returns writers for a command's stdout and stderr that write to
+// [Stdout] and [Stderr], and both also to w.
+//
+// A command's two streams are copied at the same time, unless they have the
+// same writer: then it gets one pipe for both. So when Stdout and Stderr are
+// the same (a step's output that is captured), Tee returns one writer, which
+// also keeps the output in the order it was written. When they differ, w is
+// written to by one at a time, so it doesn't need a lock of its own.
+func Tee(w io.Writer) (stdout, stderr io.Writer) {
+	if Stdout == Stderr {
+		both := io.MultiWriter(Stdout, w)
+		return both, both
+	}
+	shared := &lockedWriter{w: w}
+	return io.MultiWriter(Stdout, shared), io.MultiWriter(Stderr, shared)
+}
+
+// lockedWriter lets two streams write to w, one at a time.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+// Write writes p to w when no other write is going on.
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
 
 // grace is how long a tool that's told to stop may take to do it, before
 // it's killed.
