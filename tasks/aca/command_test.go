@@ -92,6 +92,63 @@ func TestDeployCommandAzFails(t *testing.T) {
 	}
 }
 
+func TestDeployCommandPinnedTraffic(t *testing.T) {
+	env := clitest.New(t)
+	pinned := withTraffic(t, app(Container{"myapp-api", "reg/api:old"}), "Multiple", pinnedTraffic)
+	env.On("az", clitest.Reply{Stdout: jsonOf(t, pinned)}, "containerapp show")
+	r := env.Run(Command(), "aca", "deploy", "-g", "rg", "-a", "myapp-api", "-i", "reg/api:new")
+	env.Expect(r, 1)
+	env.MustNotCall("az", "containerapp update")
+	if strings.Contains(r.Stderr, "Warning:") || !strings.Contains(r.Stderr, "--allow-no-traffic") {
+		t.Errorf("want the flag named, and no warning about it:\n%s", r.Stderr)
+	}
+	if r.Stdout != "" || !strings.Contains(r.Stderr, "myapp-api: not deployed: the app's traffic is pinned to myapp-api--rev1 (100%)") {
+		t.Errorf("stdout %q, stderr:\n%s", r.Stdout, r.Stderr)
+	}
+}
+
+// With --allow-no-traffic the pinned app gets its revision, and a warning
+// that a flag hides once and a variable for good.
+func TestDeployCommandAllowNoTraffic(t *testing.T) {
+	const hide = "BH_HIDE_NO_TRAFFIC_WARNING"
+	for _, tt := range []struct {
+		name, env string
+		args      []string
+		warns     bool
+	}{
+		{"warns", "", nil, true},
+		{"variable", "true", nil, false},
+		{"variable set to false", "false", nil, true},
+		{"flag", "", []string{"--hide-no-traffic-warning"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := clitest.New(t)
+			env.Set(hide, tt.env)
+			before := withTraffic(t, app(Container{"myapp-api", "reg/api:old"}), "Multiple", pinnedTraffic)
+			env.On("az", clitest.Reply{Stdout: jsonOf(t, before), Once: true}, "containerapp show")
+			env.On("az", clitest.Reply{Stdout: jsonOf(t, rolled(before))}, "containerapp show")
+			env.On("az", clitest.Reply{Stdout: jsonOf(t, rolled(before))}, "containerapp update")
+			env.On("az", clitest.Reply{Stdout: jsonOf(t, rev("myapp-api--rev2", "Provisioned", "Running", "Healthy", 1))}, "revision show")
+
+			r := env.Run(Command(), append([]string{"aca", "deploy", "-g", "rg", "-a", "myapp-api", "-i", "reg/api:new", "--allow-no-traffic"}, tt.args...)...)
+			env.Expect(r, 0)
+			if r.Stdout != "myapp-api--rev2\n" {
+				t.Errorf("stdout = %q, want only the revision", r.Stdout)
+			}
+			if got := strings.Contains(r.Stderr, "Warning: with --allow-no-traffic"); got != tt.warns {
+				t.Errorf("warned: %v, want %v:\n%s", got, tt.warns, r.Stderr)
+			}
+			if tt.warns && !strings.Contains(r.Stderr, hide+"=true") {
+				t.Errorf("the warning doesn't say how to hide it:\n%s", r.Stderr)
+			}
+			// The fact itself is always logged.
+			if want := "will get 0% of the traffic; the rest stays on myapp-api--rev1 (100%)"; !strings.Contains(r.Stderr, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+			}
+		})
+	}
+}
+
 func TestCommandUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{"aca", "deploy", "-g", "rg", "-a", "myapp-api"}, // no --image

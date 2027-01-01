@@ -64,6 +64,16 @@ func (t *target) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&t.failFast, "fail-fast", true, "fail as soon as a replica can't pull its image or keeps crashing")
 }
 
+// noTrafficWarning is what --allow-no-traffic prints, unless it's hidden: what
+// can go wrong when it's used without thinking, or left in a pipeline.
+const noTrafficWarning = `Warning: with --allow-no-traffic, a deploy can succeed although nobody gets the new version.
+  - Left in a pipeline, it hides that the traffic is pinned to an old revision.
+  - bh doesn't move the traffic. When you do, naming a revision pins the app again.
+  - Old revisions stay active. One with a minimum of 1 or more replicas can keep running, and
+    costing money, until you deactivate it.
+To never show this again, set BH_HIDE_NO_TRAFFIC_WARNING=true in your shell profile or CI variables.
+`
+
 // deployCmd is `bh aca deploy`: [Client.Deploy] within --timeout. It prints
 // the revision even when the wait fails, since the revision exists by then.
 func deployCmd() *cobra.Command {
@@ -71,6 +81,8 @@ func deployCmd() *cobra.Command {
 		t                target
 		image, container string
 		wait             bool
+		allowNoTraffic   bool
+		hideWarning      bool
 	)
 	cmd := &cobra.Command{
 		Use:   "deploy",
@@ -86,17 +98,28 @@ func deployCmd() *cobra.Command {
 			"If Azure rejects the image outright, such as one in a registry the app can't pull from,\n" +
 			"the previous image is put back, because Azure would otherwise reject every later update\n" +
 			"to the app, even one that only scales it.\n\n" +
+			"If the app's traffic is pinned to other revisions (multiple-revision mode), it fails\n" +
+			"without deploying, because the new revision would get no requests. To deploy one on\n" +
+			"purpose, to try it before you move the traffic, pass --allow-no-traffic. That prints a\n" +
+			"warning about what to look out for; BH_HIDE_NO_TRAFFIC_WARNING=true hides it for good.\n\n" +
 			"With one container in the app, --container isn't needed. With several, it defaults to\n" +
 			"the container named like the app. Prints the revision name.",
 		Example: "  bh aca deploy -g myapp-rg -a myapp-api -i myregistry.azurecr.io/myapp-api:main__1a2b3c4d-42\n" +
 			"  # with CONTAINER_GROUP and CONTAINER_SERVICE set as CI variables:\n" +
-			"  bh aca deploy -i \"$IMAGE\" --timeout 20m",
+			"  bh aca deploy -i \"$IMAGE\" --timeout 20m\n" +
+			"  # traffic pinned to an older revision: start the new one without any\n" +
+			"  bh aca deploy -g myapp-rg -a myapp-api -i \"$IMAGE\" --allow-no-traffic",
 		Args:              cli.Args(cobra.NoArgs),
 		ValidArgsFunction: cli.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 			defer cancel()
-			res, err := t.client(cmd).Deploy(ctx, t.group, t.app, container, image, nil, wait)
+			if allowNoTraffic && !hideWarning {
+				fmt.Fprint(cmd.ErrOrStderr(), noTrafficWarning)
+			}
+			c := t.client(cmd)
+			c.AllowNoTraffic = allowNoTraffic
+			res, err := c.Deploy(ctx, t.group, t.app, container, image, nil, wait)
 			if res.Revision != "" {
 				fmt.Fprintln(cmd.OutOrStdout(), res.Revision)
 			}
@@ -114,6 +137,9 @@ func deployCmd() *cobra.Command {
 	cli.FlagEnv(cmd, "container", "CONTAINER_NAME")
 	_ = cmd.RegisterFlagCompletionFunc("container", cobra.NoFileCompletions)
 	cmd.Flags().BoolVar(&wait, "wait", true, "wait for the revision; --wait=false returns once the app is updated")
+	cmd.Flags().BoolVar(&allowNoTraffic, "allow-no-traffic", false, "deploy even if the app's traffic is pinned, so the new revision gets no requests")
+	cmd.Flags().BoolVar(&hideWarning, "hide-no-traffic-warning", false, "don't print the warning about --allow-no-traffic")
+	cli.FlagEnv(cmd, "hide-no-traffic-warning", "BH_HIDE_NO_TRAFFIC_WARNING")
 	return cmd
 }
 

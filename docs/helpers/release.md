@@ -117,6 +117,9 @@ would otherwise reject the change to 0 as well ([details](aca.md#deploy-an-image
 updating the app when the deploy fails, `bh`
 [waits for that](aca.md#when-azure-is-still-updating-the-app) before it sets the minimum to 0.
 
+If the app's traffic is pinned to an older revision, `deploy` fails without deploying, in either mode
+([details](aca.md#when-the-apps-traffic-is-pinned)).
+
 When you're done with it (typically after the real deploy), [`bh release cleanup`](/reference/bh/release/cleanup/)
 scales it to 0. On ECS and Kubernetes it waits until the tasks or pods have stopped. On Container Apps it sets the minimum
 replicas to 0 (if it isn't already) and waits until the new revision is provisioned, even if its image

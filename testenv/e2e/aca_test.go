@@ -126,6 +126,62 @@ func waitApart(t *testing.T, tg target, image string) {
 	})
 }
 
+// pinnedTraffic pins the pre-environment's traffic to its current revision,
+// where a new one would get no requests: bh must refuse to deploy and change
+// nothing. With --allow-no-traffic it must deploy, and leave the traffic where
+// it is. Then it runs the command bh suggests, after which bh must deploy
+// without the flag.
+// image is one the app can run.
+func pinnedTraffic(t *testing.T, tg target, image string) {
+	t.Run("deploy_pinned_traffic", func(t *testing.T) {
+		group := tg.env["CONTAINER_GROUP"]
+		az := func(args ...string) {
+			t.Helper()
+			args = append([]string{"containerapp"}, append(args, "-g", group, "-n", tg.pre, "-o", "none")...)
+			if r := run(t, nil, "az", args...); r.code != 0 {
+				t.Fatalf("az %s failed", strings.Join(args[:3], " "))
+			}
+		}
+		latest := func() (revision string) {
+			t.Helper()
+			tg.acaShow(t, tg.pre, "properties.latestRevisionName", &revision)
+			return revision
+		}
+		deploy := func(args ...string) result {
+			return run(t, with(tg.env, map[string]string{"CONTAINER_SERVICE": tg.pre}), bh,
+				append([]string{"aca", "deploy", "-i", image, "--timeout", "10m"}, args...)...)
+		}
+		defer az("revision", "set-mode", "--mode", "single")
+		az("revision", "set-mode", "--mode", "multiple")
+		before := latest()
+		az("ingress", "traffic", "set", "--revision-weight", before+"=100")
+		if r := deploy(); r.code != 1 || !strings.Contains(r.stderr, "pinned to "+before+" (100%)") {
+			t.Errorf("exit %d, want 1, because the traffic is pinned", r.code)
+		}
+		if now := latest(); now != before {
+			t.Errorf("the latest revision is %s, want still %s", now, before)
+		}
+		if r := deploy("--allow-no-traffic"); r.code != 0 || !strings.Contains(r.stderr, "Warning: with --allow-no-traffic") {
+			t.Errorf("with --allow-no-traffic: exit %d, want 0 and a warning", r.code)
+		}
+		if latest() == before {
+			t.Error("--allow-no-traffic made no new revision")
+		}
+		var traffic []struct {
+			RevisionName string `json:"revisionName"`
+			Weight       int    `json:"weight"`
+		}
+		tg.acaShow(t, tg.pre, "properties.configuration.ingress.traffic", &traffic)
+		if len(traffic) != 1 || traffic[0].RevisionName != before || traffic[0].Weight != 100 {
+			t.Errorf("the traffic is %+v, want still all on %s", traffic, before)
+		}
+		az("ingress", "traffic", "set", "--revision-weight", "latest=100")
+		if r := deploy("--wait=false"); r.code != 0 {
+			t.Errorf("with the traffic on the latest revision: exit %d, want 0", r.code)
+		}
+	})
+}
+
 // twoContainersScaling gives the main app a sidecar and an HTTP scale rule
 // with 1 to 3 replicas, then checks that a deploy changes one container's
 // image and nothing else: on a quiet app, on one that's scaled out, and

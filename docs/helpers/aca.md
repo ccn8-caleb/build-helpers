@@ -27,7 +27,8 @@ bh aca deploy -g myapp-rg -a myapp-api -i myregistry.azurecr.io/myapp-api:main__
    `--image` changes when there are several isn't documented.
 3. `az containerapp update --container-name <c> --image <image>` changes the image, which creates a
    new revision. In the default single-revision mode, Container Apps moves traffic to it once it's
-   ready and deprovisions the old one.
+   ready and deprovisions the old one. In multiple-revision mode, your
+   [traffic rules](#when-the-apps-traffic-is-pinned) decide.
 4. Unless you pass `--wait=false`, it [waits for the new revision](#how-waiting-works).
 
 If the image is already the one running and nothing else changes, Azure may not create a revision.
@@ -65,6 +66,57 @@ myapp-api: new revision myapp-api--x7k2p9q
 myapp-api: revision myapp-api--x7k2p9q: Provisioning, Processing, health None, 0 replicas
 myapp-api: revision myapp-api--x7k2p9q: Provisioned, Running, health Healthy, 1 replicas
 ```
+
+### When the app's traffic is pinned
+
+In multiple-revision mode an app has traffic rules. They send requests to the latest revision, to revisions
+by name, or to a mix. If they only name revisions, a new one is started and healthy, but gets no requests:
+the old version stays live. So `deploy` checks the rules first, and if the new revision would get nothing, it
+changes nothing and exits `1`:
+
+```text
+bh aca deploy: myapp-api: not deployed: the app's traffic is pinned to myapp-api--0000017 (100%), so a new revision would get none. To deploy without traffic on purpose, use bh aca deploy --allow-no-traffic. To send all traffic to the latest revision, now and after every deploy, run: az containerapp ingress traffic set --name myapp-api --resource-group myapp-rg --revision-weight latest=100
+```
+
+`bh` doesn't move the traffic itself, since somebody may have pinned it on purpose, to hold back a bad
+version for example. The suggested command moves it **at once** to the latest revision there is now, so check
+that one first. Going back to single-revision mode
+(`az containerapp revision set-mode --mode single`) works too.
+
+- **Traffic split between the latest revision and others:** `deploy` goes ahead and says what share the new
+  revision gets.
+- **An app without ingress** has no traffic rules, so there's nothing to check.
+
+`bh release deploy` refuses in the same way, and has no flag to allow it. `bh aca scale` and `bh aca wait`
+don't look at traffic.
+
+### Deploy without traffic on purpose
+
+To try a new version before anybody gets it, keep the traffic on the current revision and pass
+`--allow-no-traffic`:
+
+```sh
+bh aca deploy -g myapp-rg -a myapp-api -i "$IMAGE" --allow-no-traffic
+```
+
+`deploy` starts the revision, waits until it's healthy as usual, and leaves the traffic where it is. Give the
+revision a label (`az containerapp revision label add`) to get an address for it, try it there, then move the
+traffic with `az containerapp ingress traffic set`.
+
+Whenever you use the flag, `bh` prints on stderr what to look out for:
+
+```text
+Warning: with --allow-no-traffic, a deploy can succeed although nobody gets the new version.
+  - Left in a pipeline, it hides that the traffic is pinned to an old revision.
+  - bh doesn't move the traffic. When you do, naming a revision pins the app again.
+  - Old revisions stay active. One with a minimum of 1 or more replicas can keep running, and
+    costing money, until you deactivate it.
+To never show this again, set BH_HIDE_NO_TRAFFIC_WARNING=true in your shell profile or CI variables.
+```
+
+The variable hides the warning for good; `--hide-no-traffic-warning` hides it for one command. The line saying
+what share of the traffic the new revision gets is always logged. To stop an old revision, use
+`az containerapp revision deactivate`.
 
 ## How waiting works
 
@@ -183,6 +235,7 @@ already has doesn't.
 | `CONTAINER_GROUP` | `--group`, `-g` | The app's resource group |
 | `CONTAINER_SERVICE` | `--app`, `-a` | The container app's name |
 | `CONTAINER_NAME` | `--container` | Container to update, for apps with several |
+| `BH_HIDE_NO_TRAFFIC_WARNING` | `--hide-no-traffic-warning` | `true` hides the [`--allow-no-traffic` warning](#deploy-without-traffic-on-purpose) |
 
-These are the same variables [`bh release`](release.md) uses, so one set of pipeline variables
+The first three are also what [`bh release`](release.md) uses, so one set of pipeline variables
 works for both.
