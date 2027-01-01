@@ -75,16 +75,30 @@ type Record struct {
 	Outcome  string `json:"outcome"`
 	// Signal names the signal that ended the command, such as SIGTERM.
 	Signal string `json:"signal,omitempty"`
-	// Error says why the command couldn't be started, with Outcome Error.
+	// Error says why the command couldn't be started, with Outcome Error,
+	// or why a step of bh's own failed when no exit code can say it.
 	Error string `json:"error,omitempty"`
 	// Summary is a tool's own summary when bh recognises one, such as
 	// terraform test's counts.
-	Summary   map[string]int `json:"summary,omitempty"`
-	BhVersion string         `json:"bh_version"`
+	Summary map[string]int `json:"summary,omitempty"`
+	// Messages are the known messages in a failed command's output, when
+	// the output itself isn't shown: bh run --messages.
+	Messages []string `json:"messages,omitempty"`
+	// Secrets says what a step that read secrets read, without values.
+	Secrets   *Secrets `json:"secrets,omitempty"`
+	BhVersion string   `json:"bh_version"`
 	// BhBuild is the commit bh was built from (with "-modified" for
 	// uncommitted changes), or its release tag when that's all it knows.
 	BhBuild string `json:"bh_build,omitempty"`
 	CI      *CI    `json:"ci,omitempty"`
+}
+
+// Secrets is what `bh run --vals` read for a command: names only, never a
+// value or an address, which can hold a credential too. How many came from
+// each store is the record's Summary.
+type Secrets struct {
+	Variables   []string `json:"variables"`
+	ValsVersion string   `json:"vals_version,omitempty"`
 }
 
 // CI is the pipeline a record was made in. It's left out of records made

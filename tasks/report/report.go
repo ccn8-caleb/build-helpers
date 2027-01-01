@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -220,6 +221,9 @@ func details(r records.Record) string {
 	}
 	if s := tools.FormatSummary(r.Summary); s != "" {
 		parts = append(parts, s)
+	}
+	for _, m := range r.Messages {
+		parts = append(parts, strconv.Quote(m))
 	}
 	return strings.Join(parts, "; ")
 }

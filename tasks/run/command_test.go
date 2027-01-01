@@ -1,15 +1,20 @@
 package run
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/ccn8-caleb/build-helpers/internal/ci"
 	"github.com/ccn8-caleb/build-helpers/internal/clitest"
+	"github.com/ccn8-caleb/build-helpers/internal/execx"
 	"github.com/ccn8-caleb/build-helpers/internal/report"
 )
 
@@ -286,4 +291,263 @@ func TestRunUsage(t *testing.T) {
 	if !strings.Contains(r.Stderr, "put the command after --") {
 		t.Errorf("stderr:\n%s", r.Stderr)
 	}
+}
+
+// valsFile writes a --vals file and a fake vals that reads it as out.
+func valsFile(t *testing.T, env *clitest.Env, content, out string) string {
+	t.Helper()
+	path := filepath.Join(env.Dir(), "env.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env.On("vals", clitest.Reply{Stdout: "Version: 0.54.0\n"}, "version")
+	env.On("vals", clitest.Reply{Stdout: out}, "eval -f "+path+" -o json")
+	return path
+}
+
+func TestRunVals(t *testing.T) {
+	root := dirs(t, "a/", "b/")
+	env := clitest.New(t)
+	rep := filepath.Join(env.Dir(), "bh.json")
+	env.Set("LOG_LEVEL", "debug")
+	file := valsFile(t, env, "DB_PASSWORD: ref+openbao://secret/shop/db#/password\nPIN: ref+awsssm://shop/pin\nLOG_LEVEL: info\n",
+		`{"DB_PASSWORD":"hunter2","PIN":"12","LOG_LEVEL":"info"}`)
+	env.On("migrate", clitest.Reply{Script: `echo "$DB_PASSWORD $PIN $LOG_LEVEL" >> "$HOME/saw"`, Exit: 7})
+
+	// In two directories: read once, and given to both.
+	r := env.Run(Command(), "run", "--report", rep, "--vals", file, "--allow-weak", "DB_PASSWORD", "--allow-weak", "PIN", "-C", root, "--each", "*", "--", "migrate")
+	env.Expect(r, 1)
+	if got := read(t, filepath.Join(env.Dir(), "saw")); got != "hunter2 12 info\nhunter2 12 info\n" {
+		t.Errorf("the command saw %q", got)
+	}
+	for _, want := range []string{"==> secrets: ok in ", " (1 awsssm, 1 openbao)\n", "already set, and replaced by " + file + ": LOG_LEVEL\n",
+		"the output of migrate isn't shown, as it could hold a secret\n", "a: migrate: FAILED (exit 7)"} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+		}
+	}
+	recs := readReport(t, rep)
+	if len(recs) != 3 {
+		t.Fatalf("records: %+v", recs)
+	}
+	got := recs[0]
+	if got.Name != "secrets" || got.Outcome != report.OK || got.RunID != recs[1].RunID || got.Secrets == nil ||
+		!reflect.DeepEqual(*got.Secrets, report.Secrets{Variables: []string{"DB_PASSWORD", "LOG_LEVEL", "PIN"}, ValsVersion: "0.54.0"}) ||
+		!reflect.DeepEqual(got.Summary, map[string]int{"openbao": 1, "awsssm": 1}) {
+		t.Errorf("the secrets' record: %+v", got)
+	}
+	if recs[1].Name != "migrate" || recs[1].ExitCode != 7 || recs[1].Secrets != nil {
+		t.Errorf("the command's record: %+v", recs[1])
+	}
+	if got := read(t, rep); strings.Contains(got, "shop/db") {
+		t.Errorf("the report has an address:\n%s", got)
+	}
+}
+
+// TestRunValsShowsNoOutput has a command print its secrets in many forms,
+// one of them as a summary bh would otherwise show. Rather than look for each
+// form, it checks that what bh prints is the same, apart from durations, as
+// for a command that prints nothing.
+func TestRunValsShowsNoOutput(t *testing.T) {
+	leak := `
+echo "$S $PIN"; echo "$S" >&2
+printf %s "$S" | base64; printf %s "$S" | od -An -tx1; printf %s "$S" | rev 2>/dev/null
+printf %s "$S" | tr a-z A-Z; printf %s "$S" | sed 's/./& /g'; printf '%s\n' "$S" | fold -w 3
+echo "Plan: $PIN to add, 1 $S."
+env; set -x; : "$S"; set +x
+for f in "$GITHUB_STEP_SUMMARY" "$GITHUB_ENV" "$GITHUB_OUTPUT" "$GITHUB_STATE"; do [ -z "$f" ] || echo "$S" >> "$f"; done
+`
+	durations := regexp.MustCompile(`in \d+\.\ds`)
+	for _, platform := range []string{"", "GITHUB_ACTIONS", "GITLAB_CI"} {
+		for _, args := range [][]string{nil, {"--quiet"}} {
+			for _, exit := range []int{0, 2, 3} {
+				var shown []string
+				for _, script := range []string{leak, ":"} {
+					env := clitest.New(t)
+					if platform != "" {
+						env.Set(platform, "true")
+					}
+					page := filepath.Join(env.Dir(), "page")
+					for _, name := range []string{"GITHUB_STEP_SUMMARY", "GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_STATE"} {
+						env.Set(name, page)
+					}
+					env.Set("BH_REPORT", filepath.Join(env.Dir(), "bh.json"))
+					file := valsFile(t, env, "S: ref+openbao://a/b#/c\nPIN: ref+openbao://a/b#/d\n", `{"S":"hunterx","PIN":"94817"}`)
+					env.On("terraform", clitest.Reply{Script: script, Exit: exit})
+					argv := append(append([]string{"run", "--vals", file, "--allow-weak", "S", "--allow-weak", "PIN"}, args...), "--", "terraform", "plan", "-detailed-exitcode")
+					r := env.Run(Command(), argv...)
+					env.Expect(r, exit)
+					if got := read(t, page); got != "" {
+						t.Errorf("written to GitHub's files: %q", got)
+					}
+					rec := readReport(t, filepath.Join(env.Dir(), "bh.json"))[1]
+					if rec.Summary != nil || rec.Error != "" {
+						t.Errorf("record: %+v", rec)
+					}
+					shown = append(shown, strings.ReplaceAll(durations.ReplaceAllString(r.Stdout+r.Stderr, "in X"), env.Dir(), "HOME"))
+				}
+				if shown[0] != shown[1] {
+					t.Errorf("%s %v exit %d: the command's output shows:\n%s\nwant:\n%s", platform, args, exit, shown[0], shown[1])
+				}
+			}
+		}
+	}
+}
+
+// TestRunValsMessages has a command fail after printing some of the listed
+// messages, next to its secrets.
+func TestRunValsMessages(t *testing.T) {
+	durations := regexp.MustCompile(`in \d+\.\ds`)
+	run := func(list, script string, exit int) (string, report.Record) {
+		t.Helper()
+		env := clitest.New(t)
+		rep, known := filepath.Join(env.Dir(), "bh.json"), filepath.Join(env.Dir(), "known.txt")
+		os.WriteFile(known, []byte(list), 0o600)
+		file := valsFile(t, env, "S: ref+openbao://a/b#/c\nURL: pg://u:ref+openbao://a/b#/d+@h/x\n", `{"S":"Hunter2","URL":"pg://u:p4ssw0rd@h/x"}`)
+		env.On("migrate", clitest.Reply{Script: script, Exit: exit})
+		r := env.Run(Command(), "run", "--report", rep, "--vals", file, "--allow-weak", "S", "--allow-weak", "URL", "--messages", known, "--", "migrate")
+		env.Expect(r, exit)
+		recs := readReport(t, rep)
+		return strings.ReplaceAll(durations.ReplaceAllString(r.Stdout+r.Stderr, "in X"), env.Dir(), "HOME"), recs[len(recs)-1]
+	}
+
+	// In the order they came, from both streams, and nothing else of the output.
+	script := `echo "== step 2: backfill ($S)"; sleep 0.1; echo "pq: $URL: connection refused" >&2; sleep 0.1; echo "step 2: backfill"`
+	out, rec := run("# steps\nconnection refused\nstep 1: schema\n\nstep 2: backfill\n", script, 3)
+	if !strings.HasSuffix(out, "==> migrate: FAILED (exit 3) in X\n    its output had \"step 2: backfill\", \"connection refused\"\n") {
+		t.Errorf("output:\n%s", out)
+	}
+	if !reflect.DeepEqual(rec.Messages, []string{"step 2: backfill", "connection refused"}) {
+		t.Errorf("record: %+v", rec)
+	}
+	// A pass says nothing about them.
+	if out, rec = run("connection refused\n", script, 0); strings.Contains(out, "its output had") || rec.Messages != nil {
+		t.Errorf("a pass: %+v\n%s", rec, out)
+	}
+
+	// A guess at a secret looks the same whether it's right or wrong, on its
+	// own in the list or not, though the command prints the secret.
+	leak := `echo "$S $URL"; env`
+	for _, rest := range []string{"", "never printed\n"} {
+		wrong, _ := run(rest+"Wrong99\n", leak, 3)
+		if !strings.Contains(wrong, "its output had none of the known messages\n") {
+			t.Errorf("output:\n%s", wrong)
+		}
+		for _, guess := range []string{"Hunter2", "hunter2", "S=Hunter2", "Hunter", "p4ssw0rd", "u:p4ssw0rd@", "4ssw0rd"} {
+			if got, rec := run(rest+guess+"\n", leak, 3); got != wrong || rec.Messages != nil {
+				t.Errorf("the guess %q shows: %+v\n%s", guess, rec, got)
+			}
+		}
+	}
+}
+
+func TestRunValsWeak(t *testing.T) {
+	env := clitest.New(t)
+	rep := filepath.Join(env.Dir(), "bh.json")
+	file := valsFile(t, env, "PW: ref+openbao://a/b#/c\nPIN: ref+openbao://a/b#/d\nKEY: ref+openbao://a/b#/e\nMODE: dev\n",
+		`{"PW":"changeme-1234","PIN":"94817","KEY":"q8Vz-Tm3k-Yw6r","MODE":"dev"}`)
+	env.On("migrate", clitest.Reply{})
+	run := func(args ...string) clitest.Result {
+		return env.Run(Command(), append(append([]string{"run", "--report", rep, "--vals", file}, args...), "--", "migrate")...)
+	}
+
+	// The weak ones are named, without saying why; a setting isn't a secret.
+	r := run()
+	env.Expect(r, 1)
+	const want = "below the minimum for a secret: PIN, PW; what that is: https://"
+	if !strings.Contains(r.Stderr, want) || !strings.Contains(r.Stderr, "so migrate didn't start") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+	if rec := readReport(t, rep)[0]; rec.Outcome != report.Failed || !strings.HasPrefix(rec.Error, want) {
+		t.Errorf("record: %+v", rec)
+	}
+	// An exception is for its own variable only, and has to be one.
+	r = run("--allow-weak", "PIN")
+	env.Expect(r, 1)
+	if !strings.Contains(r.Stderr, "below the minimum for a secret: PW;") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+	env.Expect(run("--allow-weak", "PIN", "--allow-weak", "PW", "--allow-weak", "MODE"), 1)
+	env.MustNotCall("migrate")
+	env.Expect(run("--allow-weak", "PIN", "--allow-weak", "PW"), 0)
+	env.MustCall("migrate")
+}
+
+// TestRunValsStopped: stopping bh shows a captured command's output at once,
+// but never one that got secrets.
+func TestRunValsStopped(t *testing.T) {
+	env := clitest.New(t)
+	file := valsFile(t, env, "S: ref+openbao://a/b#/c\n", `{"S":"q8Vz-Tm3k-Yw6r"}`)
+	env.On("migrate", clitest.Reply{Script: fmt.Sprintf(
+		`trap 'echo "saved $S"; exit 7' TERM; echo "$S"; kill -TERM %d; while :; do sleep 0.05; done`, os.Getpid())})
+	t.Setenv("GITHUB_ACTIONS", "true") // so that output would be captured
+	ctx, stop := execx.WithSignals(context.Background())
+	defer stop()
+	cmd := Command()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	oldOut, oldErr := execx.Stdout, execx.Stderr
+	execx.Stdout, execx.Stderr = &out, &out
+	defer func() { execx.Stdout, execx.Stderr = oldOut, oldErr }()
+	cmd.SetArgs([]string{"--vals", file, "--", "migrate"})
+	if err := cmd.ExecuteContext(ctx); err == nil || err.Error() != "stopped: got SIGTERM" {
+		t.Errorf("err = %v", err)
+	}
+	if !strings.Contains(out.String(), "==> migrate: told to stop (got SIGTERM)") || !strings.Contains(out.String(), "==> migrate: FAILED (exit 7)") {
+		t.Errorf("output:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "q8Vz") || strings.Contains(out.String(), "saved") {
+		t.Errorf("the command's output is shown:\n%s", out.String())
+	}
+}
+
+func TestRunValsFails(t *testing.T) {
+	env := clitest.New(t)
+	rep := filepath.Join(env.Dir(), "bh.json")
+	env.On("migrate", clitest.Reply{})
+	file := filepath.Join(env.Dir(), "env.yaml")
+	os.WriteFile(file, []byte("X: ref+openbao://secret/a#/b\n"), 0o600)
+	run := func() clitest.Result {
+		return env.Run(Command(), "run", "--report", rep, "--vals", file, "--", "migrate")
+	}
+
+	// No vals; vals fails, quoting a secret; a secret is empty. Each time the
+	// command doesn't start.
+	env.Expect(run(), 1)
+	env.On("vals", clitest.Reply{Stdout: "hunter2", Stderr: "expand openbao://secret/a#/b: cannot unmarshal !!str `hunter2` as yaml\n", Exit: 1, Once: true}, "eval")
+	r := run()
+	env.Expect(r, 1)
+	if strings.Contains(r.Stdout+r.Stderr, "hunter2") || !strings.Contains(r.Stderr, "X (openbao): the secret has no keys") ||
+		!strings.Contains(r.Stderr, "can't use the secrets in "+file+", so migrate didn't start") {
+		t.Errorf("stderr:\n%s", r.Stderr)
+	}
+	env.On("vals", clitest.Reply{Stdout: `{"X":""}`}, "eval")
+	env.Expect(run(), 1)
+	env.MustNotCall("migrate")
+
+	recs := readReport(t, rep)
+	if len(recs) != 3 {
+		t.Fatalf("records: %+v", recs)
+	}
+	if recs[0].Outcome != report.Error || recs[0].ExitCode != 127 || !strings.Contains(recs[0].Error, "install it from") {
+		t.Errorf("without vals: %+v", recs[0])
+	}
+	if recs[1].Outcome != report.Failed || recs[1].ExitCode != 1 || !strings.HasPrefix(recs[1].Error, "X (openbao): ") {
+		t.Errorf("vals failed: %+v", recs[1])
+	}
+	if recs[2].Outcome != report.Failed || recs[2].Error != "X: the secret is empty" {
+		t.Errorf("an empty secret: %+v", recs[2])
+	}
+
+	// An unset variable for the file's name doesn't run without the secrets,
+	// and -v can't ask for the output.
+	env.Expect(env.Run(Command(), "run", "--vals", "", "--", "migrate"), 2)
+	env.Expect(env.Run(Command(), "run", "-v", "--vals", file, "--", "migrate"), 2)
+	env.Expect(env.Run(Command(), "run", "--messages", file, "--", "migrate"), 2)
+	env.Expect(env.Run(Command(), "run", "--allow-weak", "X", "--", "migrate"), 2)
+	env.Expect(env.Run(Command(), "run", "--grace", "0s", "--", "migrate"), 2)
+	env.Expect(env.Run(Command(), "run", "--vals", file, "--messages", "", "--", "migrate"), 2)
+	env.Expect(env.Run(Command(), "run", "--vals", file, "--messages", "nosuchfile", "--", "migrate"), 1)
+	env.MustNotCall("migrate")
 }
