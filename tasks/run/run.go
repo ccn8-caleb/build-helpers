@@ -22,6 +22,7 @@ import (
 	"github.com/ccn8-caleb/build-helpers/internal/cli"
 	"github.com/ccn8-caleb/build-helpers/internal/report"
 	"github.com/ccn8-caleb/build-helpers/internal/runner"
+	"github.com/ccn8-caleb/build-helpers/internal/secrets"
 	"github.com/ccn8-caleb/build-helpers/internal/steps"
 )
 
@@ -30,6 +31,8 @@ type options struct {
 	each           []string
 	reportFile     string
 	chdir, name    string
+	vals, messages string
+	allowWeak      []string
 	quiet, verbose bool
 }
 
@@ -54,11 +57,25 @@ func Command() *cobra.Command {
 			"-v streams it and --quiet keeps only the status lines and failures.\n\n" +
 			"For terraform and tofu in CI, bh sets TF_IN_AUTOMATION=1 and TF_INPUT=0 unless they're\n" +
 			"already set. When bh recognises a tool's summary (terraform test, plan and apply), it's\n" +
-			"added to the status line and the record.",
+			"added to the status line and the record.\n\n" +
+			"--vals FILE gives COMMAND secrets from OpenBao, AWS, Azure and other stores. FILE is a\n" +
+			"vals file (https://github.com/helmfile/vals) of NAME: value lines, where a value can be\n" +
+			"an address such as ref+openbao://secret/shop/db#/password. bh has vals read them, as a\n" +
+			"step of its own, and sets them for COMMAND only. If one can't be read or is empty,\n" +
+			"COMMAND doesn't start and bh exits 1.\n\n" +
+			"With --vals, COMMAND's output isn't shown, whether it passes or fails: it could hold a\n" +
+			"secret in a form nothing can recognise. Its exit code and duration still are. So give\n" +
+			"--vals to the one step that needs the secrets, and do the rest in others.\n\n" +
+			"A secret that's clearly too weak stops COMMAND from starting too. --allow-weak NAME\n" +
+			"makes an exception for one variable, such as a PIN.\n\n" +
+			"--messages FILE helps when it fails. FILE lists messages to look for, one on each line,\n" +
+			"such as \"connection refused\" or the names of your script's steps. bh says which of them\n" +
+			"were in the output, and nothing else of it.",
 		Example: "  bh run -- terraform test -filter=tests/eks.tftest.hcl -verbose\n" +
 			"  bh run --each 'modules/*/*' --report bh-report.json -- terraform test\n" +
 			"  bh run -C infra --name plan -- terraform plan -out tfplan\n" +
-			"  bh run -- kubectl rollout status deploy/api -n prod",
+			"  bh run -- kubectl rollout status deploy/api -n prod\n" +
+			"  bh run --vals env.yaml --messages known.txt -- ./migrate.sh",
 		Args: cobra.ArbitraryArgs,
 		ValidArgsFunction: func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 			return nil, cobra.ShellCompDirectiveDefault
@@ -69,6 +86,22 @@ func Command() *cobra.Command {
 			}
 			if o.quiet && o.verbose {
 				return cli.Usagef("--quiet and -v can't be used together")
+			}
+			if o.vals != "" && o.verbose {
+				return cli.Usagef("-v can't be used with --vals, which doesn't show the command's output")
+			}
+			if o.vals == "" && len(o.allowWeak) > 0 {
+				return cli.Usagef("--allow-weak goes with --vals")
+			}
+			if o.vals == "" && cmd.Flags().Changed("messages") {
+				return cli.Usagef("--messages goes with --vals; without it, the command's output is shown")
+			}
+			if o.messages == "" && cmd.Flags().Changed("messages") {
+				return cli.Usagef("--messages needs a file")
+			}
+			if o.vals == "" && cmd.Flags().Changed("vals") {
+				// An unset variable in a pipeline, say: don't run without the secrets.
+				return cli.Usagef("--vals needs a file")
 			}
 			return o.run(cmd.Context(), cmd, args)
 		},
@@ -85,6 +118,12 @@ func Command() *cobra.Command {
 	_ = cmd.MarkFlagDirname("chdir")
 	f.StringVar(&o.name, "name", "", "the step's name in status lines and records (default: the command's leading words)")
 	_ = cmd.RegisterFlagCompletionFunc("name", cobra.NoFileCompletions)
+	f.StringVar(&o.vals, "vals", "", "give the command the variables and secrets in this vals file, and don't show its output")
+	_ = cmd.MarkFlagFilename("vals", "yaml", "yml", "json")
+	f.StringArrayVar(&o.allowWeak, "allow-weak", nil, "with --vals: accept the secret in this variable though it's weak (repeatable)")
+	_ = cmd.RegisterFlagCompletionFunc("allow-weak", cobra.NoFileCompletions)
+	f.StringVar(&o.messages, "messages", "", "with --vals: when the command fails, say which of the messages in this file its output had")
+	_ = cmd.MarkFlagFilename("messages")
 	f.BoolVarP(&o.quiet, "quiet", "q", false, "only status lines, and a failed run's output")
 	f.BoolVarP(&o.verbose, "verbose", "v", false, "stream the command's output, in CI too")
 	return cmd
@@ -115,6 +154,11 @@ func (o options) run(ctx context.Context, cmd *cobra.Command, argv []string) err
 	r := &runner.Runner{
 		Reporter: steps.Reporter{W: stderr, Mode: o.mode(env)}, Env: env, Stdin: cmd.InOrStdin(),
 		ReportFile: o.reportFile, Warn: stderr, Who: cmd.CommandPath(),
+	}
+	if o.vals != "" {
+		if err := o.readSecrets(ctx, r, name); err != nil {
+			return err
+		}
 	}
 	var failed, changed []string
 	lastCode := 0
@@ -161,6 +205,45 @@ func (o options) run(ctx context.Context, cmd *cobra.Command, argv []string) err
 		return &cli.ExitError{Code: lastCode}
 	}
 	fmt.Fprintf(stderr, "==> %s: ok in all %d directories\n", name, len(dirs))
+	return nil
+}
+
+// readSecrets reads the --vals file as a step of its own, before the
+// command called name, and has r give the command what's in it and keep the
+// command's output to itself. It's read once, however many directories the
+// command runs in.
+func (o options) readSecrets(ctx context.Context, r *runner.Runner, name string) error {
+	var messages []string
+	if o.messages != "" {
+		var err error
+		if messages, err = secrets.ReadMessages(o.messages); err != nil {
+			return cli.Failf("%v", err)
+		}
+	}
+	var set *secrets.Set
+	res := r.Work("secrets", ".", secrets.Argv(o.vals), func(rec *report.Record) error {
+		var err error
+		if set, err = secrets.Load(ctx, o.vals); err != nil {
+			return err
+		}
+		if err := set.CheckStrength(o.allowWeak); err != nil {
+			return err
+		}
+		rec.Summary = set.Stores
+		rec.Secrets = &report.Secrets{Variables: set.Names, ValsVersion: secrets.Version(ctx)}
+		return nil
+	})
+	if ctx.Err() != nil {
+		return cli.Failf("stopped: %v", ctx.Err())
+	}
+	if !res.Passed() {
+		return cli.Failf("can't use the secrets in %s, so %s didn't start", o.vals, name)
+	}
+	if names := set.Replaces(os.LookupEnv); len(names) > 0 {
+		fmt.Fprintf(r.Warn, "%s: already set, and replaced by %s: %s\n", r.Who, o.vals, strings.Join(names, ", "))
+	}
+	fmt.Fprintf(r.Warn, "%s: the output of %s isn't shown, as it could hold a secret\n", r.Who, name)
+	r.Vars, r.Withhold, r.Messages = set.Env(), true, set.Tellable(messages)
 	return nil
 }
 

@@ -18,6 +18,7 @@ internal/ci/       which CI system is running: branch, commit and pipeline numbe
 internal/steps/    reporting commands that work through many directories: a line per step, output on failure
 internal/report/   JSON run reports: records of commands run, appended to a file
 internal/tools/    what bh knows about particular tools: safe flags, CI variables, exit codes, summary lines
+internal/secrets/  a command's secrets for bh run --vals, read with vals and never shown
 internal/clitest/  fake command-line tools, for testing commands
 internal/runner/   running commands as timed, recorded steps: bh run, bh terraform fmt-check, validate-all and test-all
 tasks/run/         bh run: any command, timed and reported
@@ -161,7 +162,18 @@ runs one or more commands as one `RunTimed` step, stopping at the first that doe
 records each command that ran, all under one run ID. `Echo` prints each command line first, as
 `execx` does, for steps of several commands (`bh terraform validate-all` and `test-all`: init,
 then validate or test).
-`ReportErr` says whether a record was lost, which should fail the command.
+`ReportErr` says whether a record was lost, which should fail the command. `Runner.Work` does the same for
+something `bh` does itself with a tool whose output mustn't be shown, such as reading secrets.
+
+## `internal/secrets`
+
+Reads a command's secrets with `vals`, for `bh run --vals`
+([decision 006](../decisions/006-read-secrets-with-vals-in-bh-run.md)). `bh` has no code for any store: `vals`
+knows them, and signs in to them. `secrets.Load` returns a `Set`; give its `Env` to the runner's `Vars`, and set
+the runner's `Withhold`, so the command's output is thrown away. For the known
+messages to look for in it, use only what `Set.Tellable` returns. `Set.CheckStrength` refuses plainly weak
+secrets, and is for the caller to run before it uses them. Nothing that came from a store or from `vals`
+may be in an error, a log or a record: only names, and `bh`'s own words.
 
 ## `internal/tools`
 

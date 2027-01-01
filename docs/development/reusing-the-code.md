@@ -88,14 +88,14 @@ but can't tell bad usage (`2`) from a failed check (`1`).
 ## Use the internal packages
 
 Go doesn't let another module import anything under `internal/`. That covers `cli`, `execx`, `ci`,
-`steps`, `tools`, `runner`, `report`, `workload` and `clitest`. It's deliberate, for now: what can be imported
+`steps`, `tools`, `runner`, `report`, `secrets`, `workload` and `clitest`. It's deliberate, for now: what can be imported
 has to be kept stable, and these packages still change as `bh` grows.
 
 Until that changes, you can:
 
 - **Copy a package.** `ci`, `cli`, `execx`, `tools`, `workload` and `version` import nothing else from
   this repository, so each can be copied by itself. `clitest` needs `cli` and `execx`, `steps` needs `ci`
-  and `execx`, `report` needs `ci` and `tools`, and `runner` needs `ci`, `execx`, `report`, `steps`,
+  and `execx`, `report` needs `ci` and `tools`, `secrets` needs `execx`, and `runner` needs `ci`, `execx`, `report`, `steps`,
   `tools` and `version`.
 - **Fork the repository** and add your groups to it, in `tasks/` and `internal/app/app.go`. Code in the
   fork can use `internal/`, and new files of your own rarely conflict with updates.

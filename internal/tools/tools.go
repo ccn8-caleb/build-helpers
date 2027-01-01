@@ -44,6 +44,7 @@ var table = map[string]Tool{
 	"go":        {LongFlags: true, Safe: set("-run", "-tags", "-timeout", "-count")},
 	"kubectl": {Safe: set("-n", "--namespace", "--context", "-l", "--selector", "-f", "--filename",
 		"-k", "--kustomize", "-c", "--container", "--timeout")},
+	"vals": {LongFlags: true, Subcommand: true, Safe: set("-f", "-o")},
 	"helm": {Safe: set("-n", "--namespace", "--kube-context", "-f", "--values", "--version", "--timeout")},
 }
 

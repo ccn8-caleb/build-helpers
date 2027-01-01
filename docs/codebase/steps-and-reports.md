@@ -1,6 +1,6 @@
 # Steps, runs and reports
 
-How `bh` shows and records the commands it runs. Four packages build on each other, and two command
+How `bh` shows and records the commands it runs. Five packages build on each other, and two command
 groups use them:
 
 ```text
@@ -8,14 +8,16 @@ internal/steps    a status line per step, with the output kept until it's needed
 internal/tools    what bh knows about particular tools
 internal/report   the JSON record of a command               (uses tools)
 internal/runner   runs commands as steps, and records them   (uses all three)
+internal/secrets  reads a command's secrets with vals
 
-tasks/run         bh run, built on the runner
+tasks/run         bh run, built on the runner and secrets
 tasks/report      bh report, which reads the records back
 ```
 
 The commands' behaviour is in [Running any command](../helpers/run.md) and
 [Reports](../helpers/report.md), and the reasoning in
-[decision 004](../decisions/004-wrap-tools-with-bh-run.md).
+[decision 004](../decisions/004-wrap-tools-with-bh-run.md), and for secrets
+[decision 006](../decisions/006-read-secrets-with-vals-in-bh-run.md).
 
 ## internal/steps
 
@@ -139,7 +141,22 @@ doesn't pass, and adds a record for each one that ran.
 `command` runs one command and fills in its record. The outcome is `ok`, `changes`, `failed`, or
 `error` when it couldn't start (exit code 127, as in a shell). `exec` starts the process: with bh's
 own stdin, so prompts work, with extra variables from `AutomationEnv`, and with a copy of the output
-going to `tail`, which keeps the end of it for the summary.
+going to `tail`, which keeps the end of it for the summary. `bh run --vals` changes that with two
+fields: `Vars` adds the secrets to the environment, and `Withhold` sends the output to the null device instead,
+and takes away the variables in `githubFiles`, through which a step can show something on GitHub. With `Messages`, the output goes to a `finder` instead, and
+`Step` prints what it found when the command fails.
+
+[`Runner.Work`](/code/internal/runner/#func-runner-work) is a step that `bh` does itself with the help of a
+tool, such as reading secrets: it gets a status line and a record like a command's, but the tool's output
+goes to `bh`, or nowhere, and not to the log. `record`, `add` and `warnLost` are what it shares with `Step`: starting a
+record, writing it, and saying so when it couldn't be written.
+
+### `internal/runner/finder.go`
+
+`finder` looks for known messages in output that isn't shown, and keeps only which ones it found. Output arrives in
+pieces, so each stream keeps the end of the last piece, one byte too short to hold a whole message. Stdout and
+stderr are searched apart, and share one list of what was found, in order.
+`internal/runner/finder_test.go` checks it with the output cut up in different ways.
 
 ### `internal/runner/tools.go`
 
@@ -157,6 +174,63 @@ Applies what [`internal/tools`](#internaltools) knows to a run, and fills in the
 `internal/runner/runner_test.go` runs steps with real shell commands; `internal/runner/tools_test.go`
 checks the exit codes, the CI variables and the record fields.
 
+## internal/secrets
+
+What `bh run --vals` needs to give a command secrets without ever showing one.
+
+### `internal/secrets/secrets.go`
+
+It has one entry point, [`Load`](/code/internal/secrets/#func-load), which reads a
+`vals` file and every secret in it, and returns a [`Set`](/code/internal/secrets/#type-set). It:
+
+1. reads the file as it is, for the names and addresses (`readFile`)
+2. runs `vals eval` and decodes the JSON it prints. `run` catches its messages as well as its output, so
+   nothing from `vals` reaches the log
+3. if `vals` failed, has `explain` say why. That picks a sentence of `bh`'s own from `reasons`, by what `vals`'
+   message contains, and adds the names of the variables whose address is in it. `vals`' own words are never
+   used, since they can quote a secret
+4. checks each variable (`newSet`). It's an error if a secret is empty (`secretsIn` also finds an
+   empty password inside a URL), if a value isn't a single one (`text`), or if the address is still there,
+   which is what `vals` does with a store it doesn't know
+
+`address` is `vals`' own pattern for finding an address in a value. A variable without one is a setting, not a
+secret, so it isn't counted.
+
+The `Set` then answers what `bh run` asks: `Env` for the command, and `Replaces` for variables that were already
+set. [`Version`](/code/internal/secrets/#func-version) is for the record.
+
+### `internal/secrets/messages.go`
+
+For `--messages`. [`ReadMessages`](/code/internal/secrets/#func-readmessages) reads the list, and refuses messages
+so short that a list of them could spell out a secret.
+[`Set.Tellable`](/code/internal/secrets/#func-set-tellable) leaves out every message that overlaps a secret, a
+part of one (the password in a URL) or a line of one. Nobody is told which, since "this one was left out" would
+confirm a guess as well as "this one was found" does. For the same reason it returns an empty list, not nil, when
+all are left out: the caller then says "none", as it does for any other list.
+
+### `internal/secrets/strength.go`
+
+Refuses secrets that are plainly weak. [`Set.CheckStrength`](/code/internal/secrets/#func-set-checkstrength) names
+the variables that have one, except those given to `--allow-weak`. It never says what's wrong with a secret, since
+whoever reads the log would know what to guess. It checks what `secretsIn` found, so the password in a URL is
+checked without the URL.
+
+`isWeak` is the rule: at least `minLength` characters, and at least `minEffective` by `effective`, which counts an
+easy part as one. `period` finds a secret that repeats itself, `sequence` a run such as `1234` or `aaa`, and `word` a
+word from `commonWords`, also with the `lookalikes` in it (`p@ssw0rd`). To refuse another word, add it to that list.
+The rule is explained to users in [Weak secrets](../helpers/run.md#weak-secrets), which the error links to
+(`StrengthDocs`), so change them together.
+
+### The rule, and its tests
+
+**When you change this package,** keep to its one rule: an error, a note or a record holds names, and words
+written here, and nothing that came from a store, from `vals` or from the file's values.
+
+`internal/secrets/secrets_test.go` gives it `vals`' real messages with a secret added to each, and checks that
+none of it comes back. `internal/secrets/messages_test.go` checks the list, and what may be told.
+`internal/secrets/strength_test.go` has secrets that must be refused and that must pass, the examples in the user's
+page, and thousands of random ones, which must always pass.
+
 ## tasks/run
 
 `tasks/run/run.go` is `bh run`, a thin layer on the runner:
@@ -165,13 +239,18 @@ checks the exit codes, the CI variables and the record fields.
    `bh`'s flags and the tool's never mix.
 2. `run` picks the directories: the current one, `-C`'s, or every match of `--each` (`matchDirs`).
    No match is a failure, so a check can't pass by checking nothing.
-3. It runs one step per directory, going on after a failure but not after Ctrl-C.
-4. It works out the exit code. For one directory that's the tool's own. With `--each` it's `1` if any
+3. With `--vals`, `readSecrets` reads the secrets as a first step, gives them to the runner and has it
+   withhold the command's output. If reading fails, or a secret is too weak, nothing runs.
+4. It runs one step per directory, going on after a failure but not after Ctrl-C.
+5. It works out the exit code. For one directory that's the tool's own. With `--each` it's `1` if any
    failed, or the tool's "changes" code if some had changes and none failed.
 
 `mode` streams the output on your machine, so prompts work, and prints status lines in CI.
 
-`tasks/run/command_test.go` covers exit codes, signals, `--each` and lost reports.
+`tasks/run/command_test.go` covers exit codes, signals, `--each`, `--vals` and lost reports. `TestRunValsShowsNoOutput`
+runs a command that prints its secrets in a dozen forms, and checks that `bh` prints exactly what it does for a
+command that prints nothing. `TestRunValsMessages` puts guesses at a secret in the list, and checks that right and
+wrong ones look the same. `TestRunValsWeak` checks that an exception counts for its own variable only.
 
 ## tasks/report
 

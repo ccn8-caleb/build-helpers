@@ -24,6 +24,10 @@ tflint          .                FAILED   0.0s      tflint: not found on PATH
 - **FILE** is the report to read: `BH_REPORT` when it's left out, and `-` for stdin.
 - **DETAILS** holds what a record adds to its outcome: why the command couldn't start, its exit
   code and signal when they aren't 0, and the tool's [summary](run.md#output).
+- **A `secrets` step** is [`bh run --vals`](run.md#secrets) reading secrets. DETAILS has how many came from
+  each kind of store (`2 openbao`), or which variable failed and why. The command that got the secrets has no
+  summary, as its output isn't shown. If it failed with [`--messages`](run.md#known-messages), DETAILS has the
+  known messages that were in its output.
 - **A JOB column** comes first when the records come from more than one CI job (a report passed
   between jobs as an artifact), as the job's name and pipeline number (`deploy #212`), or `local`.
 

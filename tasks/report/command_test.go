@@ -59,6 +59,17 @@ tflint          .                FAILED   0.0s      tflint: not found on PATH
 	}
 }
 
+func TestSummaryMessages(t *testing.T) {
+	failed := rec("./migrate.sh", ".", records.Failed, 4100)
+	failed.ExitCode, failed.Messages = 7, []string{"step 2: backfill", "connection refused"}
+	env := clitest.New(t)
+	r := env.Run(Command(), "report", "summary", write(t, failed))
+	env.Expect(r, 0)
+	if !strings.Contains(r.Stdout, `exit 7; "step 2: backfill"; "connection refused"`) {
+		t.Errorf("stdout:\n%s", r.Stdout)
+	}
+}
+
 func TestSummaryMarkdown(t *testing.T) {
 	env := clitest.New(t)
 	// BH_REPORT names the report when no FILE is given.
