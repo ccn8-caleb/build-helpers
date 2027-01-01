@@ -237,6 +237,11 @@ check 3.5). The GitOps check is quick because Flux installs the add-ons in about
 it also waits about 3 minutes for the new load balancer's DNS name to resolve. The two clouds can
 run at the same time.
 
+Azure takes longer since the Container Apps checks were added. On 2027-01-01 a run with both targets took
+**52 minutes**: 5 to create, 19 for the tests (Container Apps 12, AKS 1.5, the GitOps check 4.5, and half a
+minute for the idle app at the end) and 23 to destroy. Scaling back in and going idle both wait for Azure's
+cool-down. That run didn't have the two checks that scale down during an unfinished update yet.
+
 ### Keeping a record of a run
 
 A local run leaves nothing behind but its output, so save it if you want to show what was tested:

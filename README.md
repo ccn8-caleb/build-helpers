@@ -251,8 +251,8 @@ TF_VAR_enable_aks=false make e2e-azure
 | --- | --- | --- |
 | Amazon ECS | 0.1.7, 2026-12-02, passed | 23 minutes |
 | Amazon EKS | 0.1.7, 2026-12-02, passed | 21 minutes |
-| Azure Kubernetes Service | 0.1.7, 2026-12-02, passed | 15 minutes |
-| Azure Container Apps | PR #47, 2026-12-09, passed | 32 minutes |
+| Azure Kubernetes Service | after PR #75, 2027-01-01, passed | 52 minutes, both Azure targets together |
+| Azure Container Apps | after PR #75, 2027-01-01, passed | (the same run) |
 
 These create billed resources, so they run by hand, not in CI. Setup, costs and cleanup:
 [Reference environments and real-cloud tests](docs/guides/reference-environments.md).
