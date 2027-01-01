@@ -766,3 +766,84 @@ func TestWaitLatestDuringUpdate(t *testing.T) {
 		t.Errorf("waited with %q, want the new revision", got)
 	}
 }
+
+// withTraffic is a with the configuration Azure gives an app in mode with
+// these traffic rules, in the JSON the API uses.
+func withTraffic(t *testing.T, a App, mode, traffic string) App {
+	t.Helper()
+	cfg := `{"activeRevisionsMode":"` + mode + `","ingress":` + traffic + `}`
+	if err := json.Unmarshal([]byte(cfg), &a.Properties.Configuration); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// The rules as recorded on real Container Apps, after az containerapp ingress
+// traffic set --revision-weight with a revision's name.
+const pinnedTraffic = `{"traffic":[{"revisionName":"myapp-api--rev1","weight":100}]}`
+
+func TestNewRevisionTraffic(t *testing.T) {
+	for _, tt := range []struct {
+		name, mode, ingress string
+		percent             int
+		rest                string
+	}{
+		{"single", "Single", `{"traffic":[{"latestRevision":true,"weight":100}]}`, 100, ""},
+		{"single ignores the rules", "Single", pinnedTraffic, 100, ""},
+		{"multiple, all to the latest", "Multiple", `{"traffic":[{"latestRevision":true,"weight":100}]}`, 100, ""},
+		{"pinned", "Multiple", pinnedTraffic, 0, "myapp-api--rev1 (100%)"},
+		{"pinned to two", "Multiple", `{"traffic":[{"revisionName":"a","weight":80},{"revisionName":"b","weight":20}]}`, 0, "a (80%), b (20%)"},
+		{"split", "Multiple", `{"traffic":[{"latestRevision":true,"weight":20},{"revisionName":"a","weight":80}]}`, 20, "a (80%)"},
+		{"a revision at 0 doesn't count", "Multiple", `{"traffic":[{"latestRevision":true,"weight":100},{"revisionName":"a","weight":0}]}`, 100, ""},
+		{"no ingress", "Multiple", `null`, 100, ""},
+		{"no rules", "Multiple", `{"traffic":null}`, 100, ""},
+	} {
+		percent, rest := NewRevisionTraffic(withTraffic(t, app(), tt.mode, tt.ingress))
+		if percent != tt.percent || rest != tt.rest {
+			t.Errorf("%s: %d%%, rest %q; want %d%%, rest %q", tt.name, percent, rest, tt.percent, tt.rest)
+		}
+	}
+}
+
+// A new revision would be healthy and get no requests, so nothing is
+// deployed, and the error says how to change that.
+func TestDeployPinnedTraffic(t *testing.T) {
+	f := &fakeAZ{
+		app:       withTraffic(t, app(Container{"web", "reg/api:old"}), "Multiple", pinnedTraffic),
+		newRev:    "myapp-api--rev2",
+		revisions: []Revision{rev("myapp-api--rev2", "Provisioned", "Running", "Healthy", 1)},
+	}
+	var log bytes.Buffer
+	one := 1
+	res, err := f.client(&log).Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:new", &one, true)
+	if err == nil {
+		t.Fatal("the deploy succeeded, though nobody would reach the new revision")
+	}
+	for _, want := range []string{"not deployed", "pinned to myapp-api--rev1 (100%)",
+		"az containerapp ingress traffic set --name myapp-api --resource-group rg --revision-weight latest=100"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	if res.Revision != "" || len(f.calls) != 1 {
+		t.Errorf("result %+v after calls %q, want only the app read", res, f.calls)
+	}
+}
+
+// A split is somebody's choice, so the deploy goes ahead, and says so.
+func TestDeploySplitTraffic(t *testing.T) {
+	f := &fakeAZ{
+		app: withTraffic(t, app(Container{"web", "reg/api:old"}), "Multiple",
+			`{"traffic":[{"latestRevision":true,"weight":20},{"revisionName":"myapp-api--rev0","weight":80}]}`),
+		newRev:    "myapp-api--rev2",
+		revisions: []Revision{rev("myapp-api--rev2", "Provisioned", "Running", "Healthy", 1)},
+	}
+	var log bytes.Buffer
+	res, err := f.client(&log).Deploy(context.Background(), "rg", "myapp-api", "", "reg/api:new", nil, true)
+	if err != nil || res.Revision != "myapp-api--rev2" {
+		t.Fatalf("result %+v, err %v", res, err)
+	}
+	if want := "will get 20% of the traffic; the rest stays on myapp-api--rev0 (80%)"; !strings.Contains(log.String(), want) {
+		t.Errorf("log lacks %q:\n%s", want, log.String())
+	}
+}

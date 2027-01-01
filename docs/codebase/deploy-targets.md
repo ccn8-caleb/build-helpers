@@ -79,7 +79,8 @@ From top to bottom:
 
 The commands, built like ECS's. `target` holds the flags all three share and creates their client;
 [`AddGroupFlag`](/code/tasks/aca/#func-addgroupflag) is exported for `bh release`. `waitCmd` looks up
-the latest revision first, then waits for that one.
+the latest revision first, then waits for that one. `noTrafficWarning` is what `deployCmd` prints for
+`--allow-no-traffic`, unless the flag or variable that hides it is set.
 
 ### `tasks/aca/client.go`
 
@@ -90,7 +91,8 @@ the latest revision first, then waits for that one.
    while Azure is updating the app, because until then the app shows its old values.
 3. **Changing.** [`Update`](/code/tasks/aca/#type-update) describes a change, and its `Args` turns that
    into an `az` command line. `SelectContainer` always names the container, since which one `az` picks
-   by itself isn't documented.
+   by itself isn't documented. [`NewRevisionTraffic`](/code/tasks/aca/#func-newrevisiontraffic) works out
+   from the app's traffic rules how many requests a new revision would get.
 4. **Judging.** A [`Goal`](/code/tasks/aca/#type-goal) says how much a wait asks for. A deploy wants
    `Healthy`. Scaling up wants `Ready`. Scaling to zero only wants `Provisioned`, because it may be
    switching off a broken image that never becomes ready.
@@ -105,11 +107,12 @@ the latest revision first, then waits for that one.
    line, with the help of `oneLine`. A line it can't read is shown as it is, so a change in Azure's
    format never hides the cause.
 7. **The whole flow.** [`Deploy`](/code/tasks/aca/#func-client-deploy) can set the minimum replicas in
-   the same update as the image, so that a canary starts with something to check. If that update fails
-   and the app is now `Failed`, Azure rejected it and will reject every later one as well, so `putBack`
-   applies the previous image and minimum again. It goes by the state alone, because the app still
-   shows its old image, and names both values, because Azure remembers the rejected ones. Like
-   `ship`'s scale-down, it has a time limit of its own (`putBackTimeout`).
+   the same update as the image, so that a canary starts with something to check. It stops before changing
+   anything if the new revision would get no traffic, unless `AllowNoTraffic` is set. If the update fails and the app is now `Failed`,
+   Azure rejected it and will reject every later one as well, so `putBack` applies the previous image and
+   minimum again. It goes by the state alone, because the app still shows its old image, and names both
+   values, because Azure remembers the rejected ones. Like `ship`'s scale-down, it has a time limit of its
+   own (`putBackTimeout`).
    [`SetMinReplicas`](/code/tasks/aca/#func-client-setminreplicas) does nothing if the count is already
    right.
 

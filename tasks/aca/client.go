@@ -29,6 +29,9 @@ type Client struct {
 	// container that can't start and won't recover (see FatalReasons),
 	// instead of when Container Apps gives up about 10 minutes later.
 	FailFast bool
+	// AllowNoTraffic lets Deploy create a revision that gets no requests,
+	// because the app's traffic is pinned to others.
+	AllowNoTraffic bool
 }
 
 // NewClient returns a Client that runs the real az CLI.
@@ -69,7 +72,8 @@ type App struct {
 		LatestRevisionName      string `json:"latestRevisionName"`
 		LatestReadyRevisionName string `json:"latestReadyRevisionName"`
 		Configuration           struct {
-			ActiveRevisionsMode string `json:"activeRevisionsMode"` // Single (default) or Multiple
+			ActiveRevisionsMode string   `json:"activeRevisionsMode"` // Single (default) or Multiple
+			Ingress             *Ingress `json:"ingress"`             // nil when the app takes no requests
 		} `json:"configuration"`
 		Template struct {
 			Containers []Container `json:"containers"`
@@ -79,6 +83,19 @@ type App struct {
 			} `json:"scale"`
 		} `json:"template"`
 	} `json:"properties"`
+}
+
+// Ingress is how requests reach an app.
+type Ingress struct {
+	Traffic []TrafficWeight `json:"traffic"`
+}
+
+// TrafficWeight sends a share of an app's requests to one revision: a fixed
+// one, by name, or whichever is the latest.
+type TrafficWeight struct {
+	LatestRevision bool   `json:"latestRevision"`
+	RevisionName   string `json:"revisionName"` // empty with LatestRevision
+	Weight         int    `json:"weight"`       // percent
 }
 
 // Container is one container in an app's template.
@@ -212,6 +229,30 @@ func SelectContainer(containers []Container, container, app string) (name, image
 		return "", "", fmt.Errorf("the app: %w", err)
 	}
 	return containers[i].Name, containers[i].Image, nil
+}
+
+// NewRevisionTraffic returns the percentage of the app's requests that a new
+// revision would get, and which revisions get the rest, for messages.
+//
+// That's 100 in single-revision mode, where Azure moves all traffic to a new
+// revision once it's ready, and for an app without ingress, which has no
+// traffic to share out. In multiple-revision mode it's what the traffic rules
+// give the latest revision: nothing, if they only name fixed revisions.
+func NewRevisionTraffic(a App) (percent int, rest string) {
+	cfg := a.Properties.Configuration
+	if !strings.EqualFold(cfg.ActiveRevisionsMode, "Multiple") || cfg.Ingress == nil || len(cfg.Ingress.Traffic) == 0 {
+		return 100, ""
+	}
+	var others []string
+	for _, t := range cfg.Ingress.Traffic {
+		switch {
+		case t.LatestRevision:
+			percent += t.Weight
+		case t.Weight > 0:
+			others = append(others, fmt.Sprintf("%s (%d%%)", t.RevisionName, t.Weight))
+		}
+	}
+	return percent, strings.Join(others, ", ")
 }
 
 // State is where a rollout stands.
@@ -519,6 +560,11 @@ type DeployResult struct {
 // may create no new revision; Deploy then follows the existing latest
 // revision.
 //
+// It changes nothing, and returns an error, when the app's traffic is pinned
+// to other revisions ([NewRevisionTraffic]): the new one would be healthy, but
+// nobody would reach it. AllowNoTraffic deploys it all the same. Moving
+// traffic is left to whoever pinned it.
+//
 // It waits for an update that's still running first. If its own update fails
 // because Azure rejects it, Deploy puts the app back as it was (putBack)
 // before it returns the error.
@@ -530,6 +576,15 @@ func (c *Client) Deploy(ctx context.Context, group, app, container, image string
 	name, prev, err := SelectContainer(before.Properties.Template.Containers, container, app)
 	if err != nil {
 		return DeployResult{}, err
+	}
+	switch percent, rest := NewRevisionTraffic(before); {
+	case percent == 0 && rest != "" && !c.AllowNoTraffic:
+		return DeployResult{PreviousImage: prev}, fmt.Errorf("%s: not deployed: the app's traffic is pinned to %s, so a new revision would get none. "+
+			"To deploy without traffic on purpose, use bh aca deploy --allow-no-traffic. "+
+			"To send all traffic to the latest revision, now and after every deploy, run: "+
+			"az containerapp ingress traffic set --name %s --resource-group %s --revision-weight latest=100", app, rest, app, group)
+	case rest != "":
+		fmt.Fprintf(c.Log, "%s: the new revision will get %d%% of the traffic; the rest stays on %s\n", app, percent, rest)
 	}
 	fmt.Fprintf(c.Log, "%s: %s -> %s\n", app, prev, image)
 	after, err := c.UpdateApp(ctx, group, app, Update{Image: image, Container: name, MinReplicas: minReplicas})

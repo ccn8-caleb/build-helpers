@@ -469,6 +469,7 @@ func TestAzure(t *testing.T) {
 			t.Fatal("pushing the good image again failed")
 		}
 		first, second := out["DOCKER_REGISTRY_URI"]+"/"+out["DEST_IMAGE"]+":"+tag, strings.TrimSpace(r.stdout)
+		pinnedTraffic(t, aca, second)
 		waitApart(t, aca, second)
 		twoContainersScaling(t, aca, first, second)
 	})

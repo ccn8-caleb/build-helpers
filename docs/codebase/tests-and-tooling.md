@@ -57,7 +57,10 @@ in, and `run` and `with` are helpers.
 
 ### `testenv/e2e/aca_test.go`
 
-What only Container Apps can show, on the main app after the scenarios. `waitApart` deploys and waits as two
+What only Container Apps can show, after the scenarios. `pinnedTraffic` pins the pre-environment's traffic to
+its current revision, where `bh` must refuse to deploy unless it gets `--allow-no-traffic`, then runs the command `bh` suggests and
+deploys again.
+The rest uses the main app. `waitApart` deploys and waits as two
 commands. `twoContainersScaling` adds a sidecar and a scale rule through `az rest`, then compares the app's
 template (`acaTemplate`) before and after each deploy: only one image may differ. The sidecar is the first
 container, so a deploy that took the first one would be caught. `load` is the light traffic that makes the

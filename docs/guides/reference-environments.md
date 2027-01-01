@@ -40,12 +40,16 @@ pipeline variables taken from `terraform output`:
    pre-environment is scaled back to 0. On ECS and Container Apps the log shows the container's exit
    code. On EKS and AKS it shows the container's own last log line.
 
-Container Apps get four more. Two use an image in a registry the apps can't pull from, which Azure
+Container Apps get more. Two use an image in a registry the apps can't pull from, which Azure
 [rejects while it updates the app](../helpers/aca.md#deploy-an-image). A canary of it fails, and the
 pre-environment is back on its previous image at 0. `bh aca deploy` of it on the main app fails too, and
 the app can still be scaled to 0 and back to 1. Two more scale the pre-environment to 0 while Azure is
 [still updating it](../helpers/aca.md#when-azure-is-still-updating-the-app): after a canary whose time ran
 out, and during an update that something else started.
+
+One more pins the pre-environment's traffic to its current revision. `bh aca deploy` must
+[refuse and change nothing](../helpers/aca.md#when-the-apps-traffic-is-pinned), must deploy with
+`--allow-no-traffic` without moving the traffic, and must work without the flag after the command it suggests.
 
 The main app is then used for what the shared scenarios don't show:
 
@@ -257,7 +261,7 @@ run at the same time.
 Azure takes longer since the Container Apps checks were added. On 2027-01-01 a run with both targets took
 **52 minutes**: 5 to create, 19 for the tests (Container Apps 12, AKS 1.5, the GitOps check 4.5, and half a
 minute for the idle app at the end) and 23 to destroy. Scaling back in and going idle both wait for Azure's
-cool-down. That run didn't have the two checks that scale down during an unfinished update yet.
+cool-down. That run didn't have the checks for an unfinished update and for pinned traffic yet.
 
 ### Keeping a record of a run
 
