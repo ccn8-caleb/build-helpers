@@ -8,6 +8,45 @@ without one. `bh --version` and the docs site also show the build (commit hash).
 moves for a milestone called out on purpose. The 0.x series is **alpha**: commands, flags and
 output may still change between releases.
 
+## [0.3.1] — 2027-01-01 — Secrets for `bh run`, and cancelled jobs that stop safely
+
+`bh run` can now give a command its secrets, straight from OpenBao or a cloud secret store, without ever showing them. It also stops commands safely: a cancelled job gives `terraform apply` time to save its state and release its lock. It no longer drops lines from a command's output, and when a job dies, the log and the report say more about what happened. **Two things change in how `bh run` behaves:** a cancelled command now gets time to finish instead of being killed at once, and in CI the output of a long command is shown while it runs.
+
+### Added
+
+- **The log and the report say when a job died under `bh run`.** In CI, a command's output is shown as it comes once
+  it has run for 30 seconds or written 1 MB, so what it wrote isn't lost with bh. When a program was killed because
+  the job ran out of memory, bh says so. And a report has each command from the moment it starts: one that bh
+  didn't see end stays `unfinished`, which `bh report summary` shows in a later step. See [Output](https://build-docs.concatn8.com/helpers/run/#output).
+- **bh notices a cancelled GitHub job without `exec`.** GitHub signals only the step's shell. bh now sees that the
+  shell is gone, and gives the command time to stop safely. See [On
+  GitHub](https://build-docs.concatn8.com/helpers/run/#on-github).
+- **`bh run --vals FILE` gives a command its secrets** from OpenBao, AWS Secrets Manager, AWS Parameter
+  Store, Azure Key Vault and the other stores that [`vals`](https://github.com/helmfile/vals) reads. `vals`
+  has to be installed. The command's output isn't shown, since it could hold a secret in a form nothing can
+  recognise; its exit code and duration are. `--messages FILE` lists known messages, such as
+  `connection refused`, and bh says which of them a failed command's output had. If a secret can't be
+  read, is empty or is clearly too weak (under 12 characters, or mostly common words and runs such as `1234`),
+  the command doesn't start; `--allow-weak NAME` makes an exception for one variable. See [Secrets](https://build-docs.concatn8.com/helpers/run/#secrets).
+
+### Fixed
+
+- **Setting up OpenBao for the real-cloud tests.** The guide needed a tool that is no longer in
+  Kintsugi's public repository. It now uses OpenBao's own `bao` commands, which work with any OpenBao
+  server, and compares OpenBao with your own `aws` and `az` sign-ins. `baoenv`'s error messages no
+  longer point to the old tool either.
+- **A cancelled GitLab job no longer breaks a `terraform apply`.** GitLab signals every process in the job itself, and
+  terraform quits without saving at a second signal. So bh doesn't send one there, and waits for the command to stop.
+- **`bh run` no longer loses output.** In CI, when a command wrote a lot to stdout and stderr at the same
+  time, lines could be missing from the log, broken or out of order, and the summary on the status line could be
+  wrong. With `-v`, a line could end up inside another. And when another program had made the log non-blocking, as
+  Node.js does, most of a long output could be missing. This also goes for the `bh terraform` commands that run
+  on it: `fmt-check`, `validate-all` and `test-all`.
+- **Stopping `bh run` no longer kills the command at once.** Ctrl-C or a cancelled job could leave `terraform apply`
+  without its state saved and with its lock held. bh now tells the command to stop and waits for as long as it
+  writes output. It ends a command that has been silent for a minute, or for `--grace`. See [Stopping a
+  command](https://build-docs.concatn8.com/helpers/run/#stopping-a-command).
+
 ## [0.3.0] — 2027-01-01 — `bh align`, a Get started lesson, and deploys that tell the truth
 
 The 0.3.0 milestone: `bh` can now check whole repositories, not just build and deploy from them. `bh align` finds the ones that have drifted from a policy you keep as data. New users get a ten-minute first lesson, and the docs site explains every file of the code. Deploys are also more honest: on Azure Container Apps, `bh` no longer reports success when nobody gets the new version, or when an app scaled to 0 keeps running. **If you use multiple-revision mode there, some deploys and cleanups that used to pass will now fail,** with the commands that fix it.

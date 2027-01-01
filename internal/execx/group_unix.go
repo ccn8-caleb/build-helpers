@@ -41,3 +41,15 @@ func terminate(p *os.Process, group bool) error {
 
 // killGroup ends what's left of the process's group.
 func killGroup(p *os.Process) { _ = syscall.Kill(-p.Pid, syscall.SIGKILL) }
+
+// signalTo sends a signal to the process, or to its whole group.
+func signalTo(p *os.Process, group bool, sig os.Signal) {
+	if s, ok := sig.(syscall.Signal); ok && group {
+		_ = syscall.Kill(-p.Pid, s)
+		return
+	}
+	_ = p.Signal(sig)
+}
+
+// groupAlive reports whether anything of the process's group is left.
+func groupAlive(p *os.Process) bool { return syscall.Kill(-p.Pid, 0) == nil }

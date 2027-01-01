@@ -24,18 +24,26 @@ tflint          .                FAILED   0.0s      tflint: not found on PATH
 - **FILE** is the report to read: `BH_REPORT` when it's left out, and `-` for stdin.
 - **DETAILS** holds what a record adds to its outcome: why the command couldn't start, its exit
   code and signal when they aren't 0, and the tool's [summary](run.md#output).
+- **`UNFINISHED`** is a command that bh didn't see the end of: bh was killed with it, as when a job is cancelled or
+  out of memory, or it's still running. Its duration is `?`.
+- **`out of memory`** in DETAILS means that the system killed a program for that reason while the command ran.
+- **A `secrets` step** is [`bh run --vals`](run.md#secrets) reading secrets. DETAILS has how many came from
+  each kind of store (`2 openbao`), or which variable failed and why. The command that got the secrets has no
+  summary, as its output isn't shown. If it failed with [`--messages`](run.md#known-messages), DETAILS has the
+  known messages that were in its output.
 - **A JOB column** comes first when the records come from more than one CI job (a report passed
   between jobs as an artifact), as the job's name and pipeline number (`deploy #212`), or `local`.
 
 `--format markdown` (`-o markdown`) prints a heading that says whether everything passed, and the
-table with a mark for each outcome: ✅ ok, 🟡 changes, ❌ failed or couldn't start. Pipe it into
+table with a mark for each outcome: ✅ ok, 🟡 changes, ❌ failed, couldn't start or didn't finish. Pipe it into
 [`bh github summary`](github.md) for the job's summary page, or `bh github comment` for the pull
 request.
 
 ### In a pipeline
 
 Name the report once for the job, and summarise it in a last step that runs even when an earlier
-one failed. Every step's record is written as it ends, so the summary shows the failed step too:
+one failed or the job was cancelled. Every step's record is written as it starts and again as it ends, so the summary
+shows the failed step too, and one that was killed:
 
 ```yaml
 env:

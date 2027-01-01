@@ -189,10 +189,17 @@ administrator of an account or subscription kept for testing:
   az vm list-usage -l eastus --query "[?contains(name.value,'DSv4')]" -o table          # quota left
   ```
 
-The narrower e2e identities from the [bootstrap templates](#running-from-github-actions) can't be
-used with your own sign-in: only the GitHub workflow (through OIDC) and OpenBao (through its own
-identity) can assume them. To run locally with those narrower rights, use
-[credentials from OpenBao](#local-credentials-from-openbao).
+**There are two ways to give a run its credentials:**
+
+| | Your own `aws` and `az` sign-ins | [OpenBao](#local-credentials-from-openbao) |
+| --- | --- | --- |
+| Turned on with | Nothing: it's the default | `E2E_SECRETS=openbao` |
+| Rights | Whatever you signed in with, usually an administrator | Only the restricted e2e identities, the ones GitHub Actions uses |
+| How long they last | As long as your sign-in | One run, 3 hours at most |
+| Setup | None | An OpenBao server, the [bootstrap templates](#running-from-github-actions) and four steps, once |
+
+Start with your own sign-ins. Your sign-in can't take on the restricted identities itself: only the
+GitHub workflow (through OIDC) and OpenBao (through its own identity) can.
 
 ```sh
 make e2e-aws       # create the AWS environment, run the tests, destroy it
@@ -287,12 +294,14 @@ page in the Actions tab keeps the full log, and links it to the commit it tested
 
 ## Local credentials from OpenBao
 
-Instead of your own `aws` and `az` sign-ins, local runs can get **short-lived** credentials from
-Kintsugi's development OpenBao (`kintsugi/infra/openbao`). They're issued for the same restricted
-e2e identities as the GitHub workflow uses, and they last one run:
+Instead of your own `aws` and `az` sign-ins, local runs can get **short-lived** credentials from an
+[OpenBao](https://openbao.org) server, the open-source fork of HashiCorp Vault that you host
+yourself. They're issued for the same restricted e2e identities as the GitHub workflow uses, and
+they last one run. After the [one-time setup](#one-time-setup):
 
 ```sh
-export OPENBAO_TOKEN_FILE=~/projects/concatn8/kintsugi/infra/openbao/secrets/build-helpers-token
+export OPENBAO_ADDR=http://127.0.0.1:8200                     # the default
+export OPENBAO_TOKEN_FILE=~/.config/bh-e2e/openbao-token      # made in step 4 of the setup
 E2E_SECRETS=openbao make e2e-aws
 E2E_SECRETS=openbao make e2e-azure
 ```
@@ -319,21 +328,80 @@ see while `az` runs, because `az` has no way to read it from stdin.
 
 ### One-time setup
 
-This takes four steps: the engines in OpenBao, the engines' identities in each cloud, OpenBao
-taking over their keys, and a consumer for build-helpers. The OpenBao steps use Kintsugi's
-`baosetup` (run them from `kintsugi/infra/openbao`). Each step can safely be run again.
+Four steps: install the cloud engines in OpenBao, create the engines' identities in each cloud, give
+OpenBao their keys, and give build-helpers a token. They use OpenBao's own `bao` command, so they
+work with any OpenBao 2.x server where you're an administrator. For one cloud only, leave out the
+other's commands.
 
-**1. Install the engines in OpenBao.** In OpenBao 2.x the AWS and Azure secrets engines are
-external plugins. This downloads pinned releases, checks them against SHA-256 digests recorded in
-`baosetup`, then registers and mounts them:
+> **What's been tested:** on 2027-01-01, these commands on OpenBao 2.7.3, with a stand-in for AWS's
+> API: OpenBao replaced the first key, and `baoenv` got credentials and revoked them. The Azure
+> engine was installed and configured, but its steps from the key rotation on need a real tenant.
+> Neither has run against a real cloud yet.
+
+**Don't have a server?** Kintsugi's
+[platform services example](https://github.com/ccn8-caleb/kintsugi/blob/master/examples/platform-services/README.md)
+starts one on your machine with Docker Compose. Leave only `secrets` in its `COMPOSE_PROFILES` if you
+don't want its monitoring. It's for one machine, not production: plain HTTP, and the key that
+unseals the data sits next to it. Run the steps below in its directory, with this in place of an
+installed `bao`:
 
 ```sh
-go run ./cmd/baosetup -cloud-engines
+bao() { docker compose run --rm -T bao "$@"; }      # bao as the server's administrator
+```
+
+**1. Install the engines.** In OpenBao 2.x the AWS and Azure secrets engines are external plugins,
+which the server only runs from its `plugin_directory`. Download them, and check them against the
+SHA-256 digests the releases publish:
+
+```sh
+mkdir -p plugins
+R=https://github.com/openbao/openbao-plugins/releases/download
+curl -fLO $R/secrets-aws-v0.3.3/openbao-plugin-secrets-aws_linux_amd64_v1.tar.gz
+curl -fLO $R/secrets-azure-v0.23.1/openbao-plugin-secrets-azure_linux_amd64_v1.tar.gz
+sha256sum -c <<'EOF'
+468030d8462a154e3e66c9b7e7df951c8e37973aec0e6ab3df37af567c4af825  openbao-plugin-secrets-aws_linux_amd64_v1.tar.gz
+d95d43232ef2a8e4894111cc249e69bec6854727a61a89d885d470bc8ffa89e4  openbao-plugin-secrets-azure_linux_amd64_v1.tar.gz
+EOF
+```
+
+**Go on only if both lines say `OK`.** On an Arm machine, use the `linux_arm64_v8` files and the
+digests in each release's `checksums-secrets-<engine>.txt`. Then unpack them. The archives don't
+mark the plugins as executable, and OpenBao fails with `permission denied` if you don't:
+
+```sh
+for e in aws azure; do
+  tar -xzf openbao-plugin-secrets-${e}_linux_amd64_v1.tar.gz -C plugins openbao-plugin-secrets-${e}_linux_amd64_v1
+done
+chmod 755 plugins plugins/openbao-plugin-*
+```
+
+Point the server at that directory. With Kintsugi's example, these two files do it:
+
+```sh
+echo 'plugin_directory = "/openbao/plugins"' > plugins.hcl
+cat > compose.override.yaml <<'EOF'
+services:
+  openbao:
+    volumes:
+      - ./plugins:/openbao/plugins:ro
+      - ./plugins.hcl:/openbao/config/plugins.hcl:ro
+EOF
+docker compose up -d
+```
+
+Last, register each plugin by its digest, so OpenBao refuses to run a changed file, and turn it on:
+
+```sh
+for e in aws azure; do
+  p=openbao-plugin-secrets-${e}_linux_amd64_v1
+  bao plugin register -sha256="$(sha256sum plugins/$p | cut -d' ' -f1)" -command=$p secret secrets-$e
+  bao secrets enable -path=$e secrets-$e
+done
 ```
 
 **2. Create the engines' identities** by applying the bootstrap templates with
-`openbao_engine = true` (the default). See the [GitHub Actions setup](#running-from-github-actions)
-below, which uses the same templates:
+`openbao_engine = true` (the default). The [GitHub Actions setup](#running-from-github-actions)
+below uses the same templates, and has the commands:
 
 - **AWS:** an IAM user, `bh-e2e-openbao`, that can only assume the e2e role and rotate its own key.
 - **Azure:** an app registration, `bh-e2e-openbao`, with Microsoft Graph's
@@ -346,30 +414,56 @@ below, which uses the same templates:
   need more, `openbao_graph_permission = "Application.ReadWrite.All"` is the fallback, and it
   reaches every app registration in the tenant.
 
-**3. Hand OpenBao the identities' first keys,** piped straight from the cloud CLI, never stored
-in a file. OpenBao then **rotates** each one at once, so the key you piped in stops working and
-only OpenBao knows the one in use:
+**3. Give OpenBao the identities' first keys,** piped straight from the cloud CLI (through `jq`), so
+they're never in a file or your shell's history. OpenBao then **rotates** each one at once: the key
+you piped in stops working, and only OpenBao knows the one in use. `NX` is the same directory as in
+the GitHub Actions setup:
 
 ```sh
-BH=~/projects/concatn8/infra-nexus/environments/bh-e2e/bootstrap   # the clone from the GitHub Actions setup
-aws iam create-access-key --user-name "$(terraform -chdir=$BH/aws output -raw OPENBAO_AWS_USER)" \
-  | go run ./cmd/baosetup -aws-root
-az ad app credential reset --id "$(terraform -chdir=$BH/azure output -raw OPENBAO_AZURE_APP_ID)" \
-    --display-name openbao-bootstrap --years 1 \
-  | go run ./cmd/baosetup -azure-root -azure-subscription "$(terraform -chdir=$BH/azure output -raw E2E_AZURE_SUBSCRIPTION_ID)"
+NX=~/projects/concatn8/infra-nexus/environments/bh-e2e
+
+# AWS
+aws iam create-access-key --user-name "$(terraform -chdir=$NX/bootstrap/aws output -raw OPENBAO_AWS_USER)" |
+  jq '{access_key: .AccessKey.AccessKeyId, secret_key: .AccessKey.SecretAccessKey, region: "us-east-1"}' |
+  bao write aws/config/root -
+bao write -f aws/config/rotate-root
+
+# Azure
+az ad app credential reset --id "$(terraform -chdir=$NX/bootstrap/azure output -raw OPENBAO_AZURE_APP_ID)" \
+    --display-name openbao-bootstrap --years 1 |
+  jq --arg sub "$(terraform -chdir=$NX/bootstrap/azure output -raw E2E_AZURE_SUBSCRIPTION_ID)" \
+    '{client_id: .appId, client_secret: .password, tenant_id: .tenant, subscription_id: $sub}' |
+  bao write azure/config -
+bao write -f azure/rotate-root
 ```
 
-**4. Set up build-helpers as a consumer.** This writes its engine roles, a policy that can read
-only its own credentials and `secret/kintsugi/build-helpers/…`, and its token in
-`secrets/build-helpers-token`:
+A new key can take a few minutes to work. If a `rotate-root` fails, wait a minute and run that one
+line again: **until it succeeds, the first key still works.** OpenBao's own Azure secret lasts about
+six months (`root_password_ttl`), so run `bao write -f azure/rotate-root` again before then.
+
+**4. Give build-helpers a role in each engine, and a token** that can use those roles and nothing else
+in OpenBao:
 
 ```sh
-go run ./cmd/baosetup -consumer build-helpers \
-  -consumer-aws-role-arn "$(terraform -chdir=$BH/aws output -raw E2E_AWS_ROLE_ARN)" \
-  -consumer-azure-app-object-id "$(terraform -chdir=$BH/azure output -raw E2E_AZURE_APP_OBJECT_ID)"
+bao write aws/roles/build-helpers credential_type=assumed_role default_sts_ttl=3h max_sts_ttl=3h \
+  role_arns="$(terraform -chdir=$NX/bootstrap/aws output -raw E2E_AWS_ROLE_ARN)"
+bao write azure/roles/build-helpers ttl=3h max_ttl=3h \
+  application_object_id="$(terraform -chdir=$NX/bootstrap/azure output -raw E2E_AZURE_APP_OBJECT_ID)"
+
+bao policy write build-helpers-e2e - <<'EOF'
+path "aws/creds/build-helpers"   { capabilities = ["read"] }
+path "azure/creds/build-helpers" { capabilities = ["read"] }
+path "azure/config"              { capabilities = ["read"] }   # the tenant and subscription, not the secret
+path "sys/leases/revoke/aws/creds/build-helpers/*"   { capabilities = ["update"] }
+path "sys/leases/revoke/azure/creds/build-helpers/*" { capabilities = ["update"] }
+EOF
+
+mkdir -p ~/.config/bh-e2e
+(umask 077; bao token create -orphan -no-default-policy -policy=build-helpers-e2e -ttl=768h \
+  -field=token > ~/.config/bh-e2e/openbao-token)
 ```
 
-Running `baosetup` again later renews the token.
+The token lasts 32 days, the longest OpenBao allows by default. Run the last command again for a new one.
 
 ## Running from GitHub Actions
 
@@ -461,9 +555,8 @@ None of the environments configure a backend, so Terraform keeps its state in a 
 A remote backend isn't worth it for the test environments: it would add a bucket or storage
 account to create and lock for state that lives about half an hour.
 
-The bootstrap state is different. Keep it backed up, for example in a password manager or in
-OpenBao's KV store under the project's own path (`secret/kintsugi/build-helpers/…`). Losing it
-doesn't remove the identities: you'd have to `terraform import` them or delete them by hand. If
+The bootstrap state is different. Keep it backed up, for example in a password manager or a
+secret store. Losing it doesn't remove the identities: you'd have to `terraform import` them or delete them by hand. If
 the bootstrap ends up applied for good (for the GitHub workflow), the next step would be a remote
 backend for the two bootstraps: an S3 bucket for AWS and a storage container for Azure.
 

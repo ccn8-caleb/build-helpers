@@ -99,7 +99,7 @@ a first check in a pipeline, and needs only Go. In short:
 
 | Group | What it's for |
 | --- | --- |
-| [`bh run`](docs/helpers/run.md) | Any command unchanged (`bh run -- terraform test`), with a status line, a JSON record of each run, and the same command across many directories |
+| [`bh run`](docs/helpers/run.md) | Any command unchanged (`bh run -- terraform test`), with a status line, a JSON record of each run, the same command across many directories, and secrets from OpenBao, AWS, Azure and others (`--vals`) |
 | [`bh report`](docs/helpers/report.md) | A job's report as a table of steps, outcomes and durations, as text or markdown for the job summary |
 | [`bh terraform`](docs/helpers/terraform.md) (`tf`) | Formatting and validation checks and every directory's tests across a repository, test coverage (tested directories and validation rules), plan summaries for pull requests, a "no destroys" gate |
 | [`bh github`](docs/helpers/github.md) (`gh`) | Step outputs, env vars, job summaries, and pull request comments that update in place |

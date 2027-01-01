@@ -28,6 +28,7 @@ account and no cluster.
 | Deploy a container to Azure Container Apps | [Deploying to Azure Container Apps](guides/gitlab-ci.md#deploying-to-azure-container-apps) |
 | Deploy a container to Kubernetes | [Deploying to Kubernetes](guides/gitlab-ci.md#deploying-to-kubernetes-aks-eks) |
 | Catch unpinned images and invalid manifests | [Lint images](helpers/kubernetes.md#lint-image-references) and [validate manifests](helpers/kubernetes.md#validate-manifests) |
+| Give a pipeline step a secret from OpenBao, AWS or Azure, without showing it | [Secrets](helpers/run.md#secrets) |
 | See which step of a job failed, and which is slow | [Reports](helpers/report.md#in-a-pipeline) |
 
 **Look something up**
@@ -70,7 +71,7 @@ explains its commands' rules, output and edge cases.
 
 | Group | Alias | What it's for |
 | --- | --- | --- |
-| [`bh run`](helpers/run.md) | | Any command, unchanged: timed, recorded in a JSON report, and run across many directories |
+| [`bh run`](helpers/run.md) | | Any command, unchanged: timed, recorded in a JSON report, run across many directories, and given secrets from a store |
 | [`bh report`](helpers/report.md) | | A report's commands as a table of steps, outcomes and durations, in text or markdown |
 | [`bh github`](helpers/github.md) | `gh` | Step outputs, env vars, job summaries and update-in-place PR comments in GitHub Actions |
 | [`bh terraform`](helpers/terraform.md) | `tf` | Formatting and validation checks, every directory's tests, plan summaries and a "no destroys" gate |

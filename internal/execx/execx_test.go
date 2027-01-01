@@ -88,3 +88,24 @@ func TestDir(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTee(t *testing.T) {
+	oldOut, oldErr := execx.Stdout, execx.Stderr
+	defer func() { execx.Stdout, execx.Stderr = oldOut, oldErr }()
+
+	// Two writers: each gets its own stream, and w gets both.
+	var a, b, w bytes.Buffer
+	execx.Stdout, execx.Stderr = &a, &b
+	stdout, stderr := execx.Tee(&w)
+	stdout.Write([]byte("out "))
+	stderr.Write([]byte("err "))
+	if a.String() != "out " || b.String() != "err " || w.String() != "out err " {
+		t.Errorf("stdout %q, stderr %q, w %q", a.String(), b.String(), w.String())
+	}
+
+	// One writer for both stays one, so that os/exec uses one pipe.
+	execx.Stdout, execx.Stderr = &a, &a
+	if stdout, stderr = execx.Tee(&w); stdout != stderr {
+		t.Error("two writers for one destination")
+	}
+}

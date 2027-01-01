@@ -18,6 +18,7 @@ internal/ci/       which CI system is running: branch, commit and pipeline numbe
 internal/steps/    reporting commands that work through many directories: a line per step, output on failure
 internal/report/   JSON run reports: records of commands run, appended to a file
 internal/tools/    what bh knows about particular tools: safe flags, CI variables, exit codes, summary lines
+internal/secrets/  a command's secrets for bh run --vals, read with vals and never shown
 internal/clitest/  fake command-line tools, for testing commands
 internal/runner/   running commands as timed, recorded steps: bh run, bh terraform fmt-check, validate-all and test-all
 tasks/run/         bh run: any command, timed and reported
@@ -60,7 +61,7 @@ it complete.
 ## How a command runs
 
 1. `cmd/bh/main.go` builds the command tree with `app.NewRoot()` and hands it to
-   `cli.Execute`, with a context that is cancelled on Ctrl-C or `SIGTERM`.
+   `cli.Execute`, with a context that is cancelled on Ctrl-C or `SIGTERM` (`execx.WithSignals`).
 2. [Cobra](https://github.com/spf13/cobra) parses the arguments, finds the command, parses its
    flags and validates its positional arguments.
 3. The command's `RunE` does the work and returns an error, or `nil`.
@@ -104,7 +105,13 @@ Commands never call `os/exec` directly. They use:
 - `Combined(...)`: captures both, interleaved. Used when several tools run in parallel, so each
   one's output can be printed as a block.
 
-All of them first check that the tool is on `PATH` (`terraform not found on PATH` is clearer than
+- `Tee(w)`: writers for both streams that also write to `w`. Use it, not two writers of your own: the two streams
+  are copied at the same time, and lines would be lost.
+
+- `Patient(w)`: for writing to the log yourself. It waits when the log is full.
+- `StartWrapped(ctx, cmd, ...)`: for a command the user chose, which may not be killed halfway. The runner uses it.
+
+The ones that run a tool for `bh` first check that the tool is on `PATH` (`terraform not found on PATH` is clearer than
 an exec error), log the command as `+ terraform fmt -check ...` on stderr, and cancel with the
 context.
 
@@ -131,7 +138,8 @@ a line per directory instead of every tool's full output:
   it), `summary` returns the note itself, and `Verbose` prints a header, streams the output and
   keeps its last 64 KiB for `summary`. `pass` maps exit codes that count as passing to the word
   shown instead of `ok` (`{2: "changes"}` for `terraform plan -detailed-exitcode`). It returns a
-  `steps.Result` (duration, output, error, status) for the run's record.
+  `steps.Result` (duration, output, error, status) for the run's record. With `LiveAfter` and `LiveSize`, it stops
+  holding the output of a step that runs long or writes a lot, and shows it as it comes.
 
 The status lines match `bh kubernetes rollout-wait`'s, which groups its parallel output itself
 with `execx.Combined`.
@@ -146,7 +154,8 @@ GitLab's `CI_COMMIT_REF_SLUG` rules to a branch name.
 ## `internal/report`
 
 The records `bh run` writes with `--report` ([format](../helpers/run.md#reports)).
-`report.Append` reads the file, adds records and replaces it in one rename; it refuses a file that
+`report.Append` reads the file, adds records and replaces it in one rename. A finished record takes the place of the
+`unfinished` one from when its command started. `Append` refuses a file that
 isn't a report of its schema. `report.CommandWords` is the only way a command line gets into a
 record: it keeps the program, leading plain words, flag names and the values of flags known to
 be safe for the tools it knows ([`internal/tools`](#internaltools)), and counts what it leaves out.
@@ -161,7 +170,18 @@ runs one or more commands as one `RunTimed` step, stopping at the first that doe
 records each command that ran, all under one run ID. `Echo` prints each command line first, as
 `execx` does, for steps of several commands (`bh terraform validate-all` and `test-all`: init,
 then validate or test).
-`ReportErr` says whether a record was lost, which should fail the command.
+`ReportErr` says whether a record was lost, which should fail the command. `Runner.Work` does the same for
+something `bh` does itself with a tool whose output mustn't be shown, such as reading secrets.
+
+## `internal/secrets`
+
+Reads a command's secrets with `vals`, for `bh run --vals`
+([decision 006](../decisions/006-read-secrets-with-vals-in-bh-run.md)). `bh` has no code for any store: `vals`
+knows them, and signs in to them. `secrets.Load` returns a `Set`; give its `Env` to the runner's `Vars`, and set
+the runner's `Withhold`, so the command's output is thrown away. For the known
+messages to look for in it, use only what `Set.Tellable` returns. `Set.CheckStrength` refuses plainly weak
+secrets, and is for the caller to run before it uses them. Nothing that came from a store or from `vals`
+may be in an error, a log or a record: only names, and `bh`'s own words.
 
 ## `internal/tools`
 

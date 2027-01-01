@@ -59,6 +59,17 @@ tflint          .                FAILED   0.0s      tflint: not found on PATH
 	}
 }
 
+func TestSummaryMessages(t *testing.T) {
+	failed := rec("./migrate.sh", ".", records.Failed, 4100)
+	failed.ExitCode, failed.Messages = 7, []string{"step 2: backfill", "connection refused"}
+	env := clitest.New(t)
+	r := env.Run(Command(), "report", "summary", write(t, failed))
+	env.Expect(r, 0)
+	if !strings.Contains(r.Stdout, `exit 7; "step 2: backfill"; "connection refused"`) {
+		t.Errorf("stdout:\n%s", r.Stdout)
+	}
+}
+
 func TestSummaryMarkdown(t *testing.T) {
 	env := clitest.New(t)
 	// BH_REPORT names the report when no FILE is given.
@@ -86,6 +97,32 @@ func TestSummaryMarkdown(t *testing.T) {
 	r = env.Run(Command(), "report", "summary", "-o", "markdown", write(t, rec("a", ".", records.OK, 1)))
 	if !strings.HasPrefix(r.Stdout, "### bh report: the command passed\n") || !strings.Contains(r.Stdout, "1 command: 1 ok;") {
 		t.Errorf("one passed: %q", r.Stdout)
+	}
+}
+
+// TestSummaryUnfinished: a command that bh didn't see the end of stands out,
+// and so does one that ran out of memory.
+func TestSummaryUnfinished(t *testing.T) {
+	oom := rec("test", ".", records.Failed, 1000)
+	oom.ExitCode, oom.Signal, oom.OutOfMemory = 137, "SIGKILL", true
+	killed := rec("apply", ".", records.Unfinished, 0)
+	killed.ExitCode = -1
+	path := write(t, rec("init", ".", records.OK, 1000), oom, killed)
+	env := clitest.New(t)
+	r := env.Run(Command(), "report", "summary", path)
+	env.Expect(r, 0)
+	for _, want := range []string{"exit 137 (SIGKILL); out of memory\n", "UNFINISHED  ?", "the job was cancelled or killed",
+		"3 commands: 1 ok, 1 failed, 1 didn't finish; 2.0s in all"} {
+		if !strings.Contains(r.Stdout, want) {
+			t.Errorf("no %q in:\n%s", want, r.Stdout)
+		}
+	}
+	r = env.Run(Command(), "report", "summary", "-o", "markdown", path)
+	env.Expect(r, 0)
+	for _, want := range []string{"### bh report: 2 of 3 commands failed or didn't finish\n", "| ❌ | apply |"} {
+		if !strings.Contains(r.Stdout, want) {
+			t.Errorf("no %q in:\n%s", want, r.Stdout)
+		}
 	}
 }
 

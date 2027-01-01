@@ -206,8 +206,10 @@ func addReport(cmd *cobra.Command, file *string) {
 // directories: its steps are reported as [reporter]'s, with each command
 // line echoed so a failure shows which one failed.
 func stepRunner(cmd *cobra.Command, verbose bool, reportFile string) *runner.Runner {
+	rep := reporter(cmd, verbose)
+	rep.LiveAfter, rep.LiveSize = steps.DefaultLiveAfter, steps.DefaultLiveSize
 	return &runner.Runner{
-		Reporter: reporter(cmd, verbose), Env: ci.Detect(nil), ReportFile: reportFile, Echo: true,
+		Reporter: rep, Env: ci.Detect(nil), ReportFile: reportFile, Echo: true,
 		Warn: cmd.ErrOrStderr(), Who: cmd.CommandPath(),
 	}
 }
